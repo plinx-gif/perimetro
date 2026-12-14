@@ -12,12 +12,10 @@ from __future__ import annotations
 
 import base64
 import ipaddress
-import json
 import subprocess
 import sys
 import time
 import uuid
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import redis
@@ -38,6 +36,8 @@ from perimetro.core.verification import DnsTxtLookup, VerificationChallenge
 from perimetro.orchestrator.dispatch import dispatch
 from perimetro.orchestrator.planner import plan_job
 from perimetro.orchestrator.resolution import DnsResolver
+from perimetro.scanners.jsonl_parsers import parse_httpx, parse_nuclei
+from perimetro.scanners.nmap_parser import parse_nmap_xml
 
 ROOT = Path(__file__).resolve().parents[2]
 SECRETS = ROOT / "secrets"
@@ -88,27 +88,24 @@ def outcome_stdout(report: ResultMessage) -> bytes:
     return base64.b64decode(o.stdout_b64)
 
 
+# Os mesmos parsers que o processador usa: o CI valida-os contra saída real.
 def check_nmap(raw: bytes) -> bool:
-    root = ET.fromstring(raw)  # noqa: S314
-    open_ports = {
-        p.get("portid")
-        for p in root.iter("port")
-        if (s := p.find("state")) is not None and s.get("state") == "open"
-    }
-    print("nmap: portas abertas", sorted(open_ports))
+    services = parse_nmap_xml(raw, frozenset({LAB_IP}))
+    open_ports = sorted(str(s.port) for s in services if s.state == "open")
+    print("nmap: portas abertas", open_ports)
     return "443" in open_ports
 
 
 def check_httpx(raw: bytes) -> bool:
-    rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
-    print("httpx:", [(r.get("status_code"), r.get("title"), r.get("webserver")) for r in rows])
-    return any(r.get("status_code") == 200 for r in rows)
+    rows = parse_httpx(raw, LAB_IP)
+    print("httpx:", [(r.status_code, r.title, r.webserver) for r in rows])
+    return any(r.status_code == 200 for r in rows)
 
 
 def check_nuclei(raw: bytes) -> bool:
-    ids = sorted({json.loads(line)["template-id"] for line in raw.splitlines() if line.strip()})
-    print("nuclei:", ids)
-    return "git-config" in ids
+    matches = parse_nuclei(raw, LAB_IP)
+    print("nuclei:", sorted({(x.template_id, x.severity) for x in matches}))
+    return any(x.template_id == "git-config" for x in matches)
 
 
 def main() -> int:

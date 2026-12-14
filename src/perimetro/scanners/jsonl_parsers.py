@@ -1,0 +1,223 @@
+"""Interpretação segura da saída JSONL do httpx e do nuclei.
+
+A saída vem de um worker, que é tratado como não confiável (pode estar comprometido),
+e descreve servidores hostis. Por isso:
+
+* limites de tamanho total, número de linhas e tamanho por linha antes do parsing;
+* cada linha tem de ser um objeto JSON; uma linha inválida rejeita o passo inteiro
+  (fail closed: saída corrompida não é "meio aceite");
+* só aceita resultados para o IP do alvo (``expected_ip``): um worker não consegue
+  atribuir achados a outro ativo;
+* todos os textos passam por ``clean_text`` com limite; URLs por ``safe_url``;
+  identificadores (template, CVE, tags) são validados por expressão regular;
+* valores extraídos (podem ser credenciais do cliente) ficam truncados: ``redact``.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlsplit
+
+from perimetro.core.errors import ScanOutputError
+from perimetro.core.sanitize import clean_text, safe_url
+
+MAX_HTTPX_BYTES = 5 * 1024 * 1024
+MAX_NUCLEI_BYTES = 20 * 1024 * 1024
+MAX_LINE_BYTES = 1024 * 1024
+MAX_HTTPX_LINES = 64
+MAX_NUCLEI_LINES = 5000
+MAX_EXTRACTED = 10
+
+SEVERITIES = frozenset({"info", "low", "medium", "high", "critical", "unknown"})
+_TEMPLATE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,31}$")
+_CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,7}$")
+
+
+@dataclass(frozen=True, slots=True)
+class HttpObservation:
+    ip: str
+    port: int
+    scheme: str
+    status_code: int
+    title: str
+    webserver: str
+    technologies: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class NucleiMatch:
+    ip: str
+    port: int
+    template_id: str
+    name: str
+    severity: str
+    tags: tuple[str, ...]
+    cves: tuple[str, ...]
+    cvss_score: float | None
+    matched_at: str
+    extracted: tuple[str, ...]
+
+
+def _lines(data: bytes, max_bytes: int, max_lines: int, tool: str) -> list[dict[str, Any]]:
+    if len(data) > max_bytes:
+        raise ScanOutputError(f"saída do {tool} acima do limite")
+    rows: list[dict[str, Any]] = []
+    for raw in data.splitlines():
+        if not raw.strip():
+            continue
+        if len(raw) > MAX_LINE_BYTES:
+            raise ScanOutputError(f"linha do {tool} acima do limite")
+        if len(rows) >= max_lines:
+            raise ScanOutputError(f"demasiadas linhas na saída do {tool}")
+        try:
+            row = json.loads(raw)
+        except (ValueError, RecursionError) as exc:
+            raise ScanOutputError(f"JSON inválido na saída do {tool}") from exc
+        if not isinstance(row, dict):
+            raise ScanOutputError(f"linha do {tool} não é um objeto")
+        rows.append(row)
+    return rows
+
+
+def _canonical_ip(value: object) -> str:
+    if not isinstance(value, str):
+        raise ScanOutputError("IP em falta")
+    try:
+        return str(ipaddress.ip_address(value.strip("[]")))
+    except ValueError as exc:
+        raise ScanOutputError("IP inválido") from exc
+
+
+def _port(value: object) -> int:
+    try:
+        port = int(str(value))
+    except ValueError as exc:
+        raise ScanOutputError("porta não numérica") from exc
+    if not 1 <= port <= 65535:
+        raise ScanOutputError("porta fora do intervalo")
+    return port
+
+
+def _require_ip(row: dict[str, Any], key: str, expected_ip: str) -> str:
+    ip = _canonical_ip(row.get(key))
+    if ip != expected_ip:
+        raise ScanOutputError(f"resultado para IP fora do plano: {ip}")
+    return ip
+
+
+def _str_list(value: object, pattern: re.Pattern[str], limit: int) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise ScanOutputError("lista esperada")
+    items = [v for v in value if isinstance(v, str) and pattern.fullmatch(v)]
+    return tuple(dict.fromkeys(items))[:limit]
+
+
+def parse_httpx(data: bytes, expected_ip: str) -> list[HttpObservation]:
+    out: list[HttpObservation] = []
+    for row in _lines(data, MAX_HTTPX_BYTES, MAX_HTTPX_LINES, "httpx"):
+        ip = _require_ip(row, "host", expected_ip)
+        scheme = row.get("scheme")
+        if scheme not in ("http", "https"):
+            raise ScanOutputError("esquema inválido no httpx")
+        status = row.get("status_code")
+        if not isinstance(status, int) or not 100 <= status <= 599:
+            raise ScanOutputError("código HTTP inválido")
+        tech = row.get("tech") or []
+        if not isinstance(tech, list):
+            raise ScanOutputError("tech tem de ser uma lista")
+        out.append(
+            HttpObservation(
+                ip=ip,
+                port=_port(row.get("port")),
+                scheme=scheme,
+                status_code=status,
+                title=clean_text(row.get("title"), 256),
+                webserver=clean_text(row.get("webserver"), 256),
+                technologies=tuple(dict.fromkeys(clean_text(t, 64) for t in tech[:32] if t)),
+            )
+        )
+    return out
+
+
+def redact(value: object) -> str:
+    """Dados extraídos podem ser credenciais do cliente (o template git-config extrai
+    utilizador:palavra-passe). Guarda-se só o início e o tamanho: chega para o cliente
+    reconhecer o que vazou, sem o Perímetro passar a guardar o segredo."""
+    text = clean_text(value, 256)
+    if len(text) <= 4:
+        return "…"
+    return f"{text[:4]}… ({len(text)} car.)"
+
+
+def _cvss(value: object) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ScanOutputError("CVSS inválido")
+    if not 0 <= value <= 10:
+        raise ScanOutputError("CVSS fora do intervalo")
+    return round(float(value), 1)
+
+
+def _match_port(row: dict[str, Any], matched_at: str) -> int:
+    if row.get("port") is not None:
+        return _port(row.get("port"))
+    parts = urlsplit(matched_at)
+    if parts.port:
+        return parts.port
+    return 443 if parts.scheme == "https" else 80
+
+
+def parse_nuclei(data: bytes, expected_ip: str) -> list[NucleiMatch]:
+    seen: set[tuple[str, str]] = set()
+    out: list[NucleiMatch] = []
+    for row in _lines(data, MAX_NUCLEI_BYTES, MAX_NUCLEI_LINES, "nuclei"):
+        ip = _require_ip(row, "ip", expected_ip)
+        template_id = row.get("template-id")
+        if not isinstance(template_id, str) or not _TEMPLATE_ID_RE.fullmatch(template_id):
+            raise ScanOutputError("template-id inválido")
+        info = row.get("info")
+        if not isinstance(info, dict):
+            raise ScanOutputError("info em falta no nuclei")
+        severity = info.get("severity")
+        if severity not in SEVERITIES:
+            raise ScanOutputError("severidade inválida")
+        classification = info.get("classification") or {}
+        if not isinstance(classification, dict):
+            raise ScanOutputError("classification inválida")
+        cves = tuple(
+            c.upper()
+            for c in _str_list(
+                classification.get("cve-id"), re.compile(r"(?i)^cve-\d{4}-\d{4,7}$"), 8
+            )
+        )
+        matched_at = safe_url(row.get("matched-at")) or ""
+        key = (template_id, matched_at)
+        if key in seen:
+            continue  # o nuclei emite uma linha por matcher; um achado por template+URL
+        seen.add(key)
+        extracted = row.get("extracted-results") or []
+        if not isinstance(extracted, list):
+            raise ScanOutputError("extracted-results tem de ser uma lista")
+        out.append(
+            NucleiMatch(
+                ip=ip,
+                port=_match_port(row, matched_at),
+                template_id=template_id,
+                name=clean_text(info.get("name"), 256),
+                severity=str(severity),
+                tags=_str_list(info.get("tags"), _TAG_RE, 16),
+                cves=tuple(c for c in cves if _CVE_RE.fullmatch(c)),
+                cvss_score=_cvss(classification.get("cvss-score")),
+                matched_at=matched_at,
+                extracted=tuple(redact(e) for e in extracted[:MAX_EXTRACTED]),
+            )
+        )
+    return out

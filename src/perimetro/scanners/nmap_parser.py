@@ -1,6 +1,8 @@
 """Interpretação segura do XML do Nmap.
 
-* defusedxml com DTD proibido: bloqueia XXE e "billion laughs".
+* defusedxml com DTD proibido: bloqueia XXE e "billion laughs". O nmap real escreve
+  sempre ``<!DOCTYPE nmaprun>`` (sem subconjunto interno); só essa declaração exata é
+  retirada antes do parsing, qualquer outra DTD continua a rejeitar o XML.
 * Limite de tamanho antes do parsing.
 * Todos os campos de texto passam por clean_text; números são validados.
 * Só aceita resultados para IP que constem do plano (verificação feita pelo chamador
@@ -22,6 +24,7 @@ from perimetro.core.errors import ScanOutputError
 from perimetro.core.sanitize import clean_text
 
 MAX_XML_BYTES = 10 * 1024 * 1024
+_NMAP_DOCTYPE = b"<!DOCTYPE nmaprun>"
 MAX_PORTS_PER_HOST = 65535
 
 
@@ -85,6 +88,9 @@ def _host_ip(host: Element, expected_ips: frozenset[str]) -> str | None:
 def parse_nmap_xml(data: bytes, expected_ips: frozenset[str]) -> list[ServiceObservation]:
     if len(data) > MAX_XML_BYTES:
         raise ScanOutputError("XML do Nmap acima do limite")
+    head = data[:512]
+    if head.count(_NMAP_DOCTYPE) == 1:
+        data = data.replace(_NMAP_DOCTYPE, b"", 1)
     try:
         root = ElementTree.fromstring(data, forbid_dtd=True)
     except (DefusedXmlException, ElementTree.ParseError) as exc:
