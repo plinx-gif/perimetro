@@ -1,3 +1,7 @@
+# CodeQL num repositório privado sem GitHub Advanced Security: não é possível enviar os
+# resultados para o separador Security. A análise corre na mesma, o SARIF fica no runner
+# e o job falha se houver algum resultado. Quando o repositório ficar público, mudar
+# "upload" para "always" e dar a permissão security-events: write.
 name: codeql
 
 on:
@@ -16,7 +20,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      security-events: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,3 +30,20 @@ jobs:
           languages: python
           queries: security-extended
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          upload: never
+          output: ${{ runner.temp }}/codeql
+      - name: falhar se houver resultados
+        run: |
+          python3 - "$RUNNER_TEMP/codeql" <<'PY'
+          import json, pathlib, sys
+          results = []
+          for sarif in pathlib.Path(sys.argv[1]).glob("*.sarif"):
+              for run in json.loads(sarif.read_text())["runs"]:
+                  results += run.get("results", [])
+          for r in results:
+              loc = r["locations"][0]["physicalLocation"]
+              print(f'{r["ruleId"]}: {loc["artifactLocation"]["uri"]}:{loc["region"]["startLine"]} {r["message"]["text"]}')
+          print(f"CodeQL: {len(results)} resultado(s)")
+          sys.exit(1 if results else 0)
+          PY
