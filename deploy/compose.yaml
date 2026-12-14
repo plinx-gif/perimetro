@@ -9,7 +9,8 @@
 #   dns-upstream resolver para a Internet (fora da tabela da zona de scan).
 #
 # Nenhum serviço monta o socket Docker. Segredos via Docker secrets (ficheiros 0600).
-# Preparar: python3 deploy/scripts/init_secrets.py secrets && sudo nft -f deploy/nftables/scan-egress.nft
+# Preparar: sudo bash deploy/scripts/host_prereqs.sh (br_netfilter) &&
+#   python3 deploy/scripts/init_secrets.py secrets && sudo nft -f deploy/nftables/scan-egress.nft
 
 x-hardening: &hardening
   read_only: true

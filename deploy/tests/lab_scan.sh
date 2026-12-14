@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 ROOT="$(cd .. && pwd)"
 COMPOSE=(docker compose -f compose.yaml -f lab/compose.lab.yaml)
 
+bash scripts/host_prereqs.sh
 python3 scripts/init_secrets.py "$ROOT/secrets" >/dev/null
 nft delete table inet perimetro_scan 2>/dev/null || true
 nft -f nftables/scan-egress.nft

@@ -12,10 +12,9 @@ cd "$(dirname "$0")/.."
 ROOT="$(cd .. && pwd)"
 
 # Sem br_netfilter, o tráfego entre contentores da mesma bridge não passa pelo nftables
-# e o movimento lateral na zona de scan deixaria de ser filtrado. Falha fechado.
-if [ "$(sysctl -n net.bridge.bridge-nf-call-iptables 2>/dev/null)" != "1" ]; then
-  echo "FALHA: net.bridge.bridge-nf-call-iptables tem de ser 1 (modprobe br_netfilter)"; exit 1
-fi
+# e o movimento lateral na zona de scan deixaria de ser filtrado. Ativa-o e confirma;
+# se não for possível, falha fechado.
+bash scripts/host_prereqs.sh
 
 # Idempotente: cria o que faltar e acerta grupos e permissões.
 python3 scripts/init_secrets.py "$ROOT/secrets" >/dev/null
