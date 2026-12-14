@@ -42,7 +42,8 @@ from perimetro.core.verification import (
 from perimetro.orchestrator.resolution import Resolver, confirmed_ptr_names
 
 TOOLS_BY_STATE: dict[AuthorizationState, tuple[Tool, ...]] = {
-    AuthorizationState.ACTIVE: (Tool.NAABU, Tool.NMAP, Tool.HTTPX, Tool.NUCLEI),
+    # naabu fica fora do MVP (ADR 0010): o nmap -sT faz a descoberta de portas.
+    AuthorizationState.ACTIVE: (Tool.NMAP, Tool.HTTPX, Tool.NUCLEI),
     AuthorizationState.PASSIVE: (Tool.HTTPX,),
 }
 MAX_HOSTNAMES = 512

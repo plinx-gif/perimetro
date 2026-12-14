@@ -61,7 +61,7 @@ def main() -> int:
     )
     job = uuid.uuid4()
     target = m.Target(
-        hostname="www.exemplo.pt", ip=IP, state=AuthorizationState.ACTIVE, tools=(m.Tool.NAABU,)
+        hostname="www.exemplo.pt", ip=IP, state=AuthorizationState.ACTIVE, tools=(m.Tool.NMAP,)
     )
     manifest = m.build_manifest(
         key_id="orq-1",
@@ -89,7 +89,7 @@ def main() -> int:
                 hostname="www.exemplo.pt",
                 ip="81.92.200.66",
                 state=AuthorizationState.ACTIVE,
-                tools=(m.Tool.NAABU,),
+                tools=(m.Tool.NMAP,),
             )
         ],
     )

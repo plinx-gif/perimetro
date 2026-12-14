@@ -146,7 +146,7 @@ def test_egress_role_is_narrow(broker: tuple[int, Path]) -> None:
 
 def _planned() -> PlannedJob:
     target = Target(
-        hostname="www.exemplo.pt", ip="81.92.200.10", state=S.ACTIVE, tools=(Tool.NAABU, Tool.HTTPX)
+        hostname="www.exemplo.pt", ip="81.92.200.10", state=S.ACTIVE, tools=(Tool.NMAP, Tool.HTTPX)
     )
     return PlannedJob(token="orq-1.e30.e30", targets=(target,), skipped=(), expires_at=0)
 
@@ -160,7 +160,7 @@ def test_dispatch_waits_for_egress_ack(broker: tuple[int, Path]) -> None:
     assert orch.exists("perimetro:q:ports") == 0  # nada enviado sem confirmação
     assert eg.blpop(["perimetro:q:egress"], timeout=1) is not None
     eg.set(f"perimetro:egress:ack:{job}", "1", ex=60)
-    assert dispatch(orch, _planned(), job) == [Tool.NAABU, Tool.HTTPX]
+    assert dispatch(orch, _planned(), job) == [Tool.NMAP, Tool.HTTPX]
     assert client(broker, "worker-ports").blpop(["perimetro:q:ports"], timeout=1) is not None
     assert client(broker, "worker-web").blpop(["perimetro:q:web"], timeout=1) is not None
 

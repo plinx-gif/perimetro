@@ -135,7 +135,7 @@ def test_planner_assigns_tools_by_authorization_state() -> None:
     assert planned is not None
     by_host = {t.hostname: t for t in planned.targets}
     assert by_host["www.exemplo.pt"].state is S.ACTIVE
-    assert m.Tool.NAABU in by_host["www.exemplo.pt"].tools
+    assert m.Tool.NMAP in by_host["www.exemplo.pt"].tools
     # Sem prova de propriedade do IP e via CDN partilhada: só sonda HTTP passiva.
     assert by_host["loja.exemplo.pt"].tools == (m.Tool.HTTPX,)
     assert by_host["cdn.exemplo.pt"].tools == (m.Tool.HTTPX,)
@@ -200,9 +200,9 @@ def _run(
 def test_worker_runs_only_plan_targets() -> None:
     resolver = FakeResolver({"www.exemplo.pt": [[OWNED]], "loja.exemplo.pt": [[FOREIGN]]})
     token = _plan(resolver, ["www.exemplo.pt", "loja.exemplo.pt"])
-    runner, _ = _run(token, m.Tool.NAABU, WorkerRole.PORTS, resolver)
-    # O naabu só corre no alvo ACTIVE; o alvo PASSIVE nunca é varrido.
-    assert [c.argv[2] for c in runner.commands] == [OWNED]
+    runner, _ = _run(token, m.Tool.NMAP, WorkerRole.PORTS, resolver)
+    # O nmap só corre no alvo ACTIVE; o alvo PASSIVE nunca é varrido.
+    assert [c.argv[-1] for c in runner.commands] == [OWNED]
 
 
 def test_worker_role_cannot_run_other_tools() -> None:
@@ -232,7 +232,7 @@ def test_worker_rejects_forged_tampered_and_unknown_key_plans() -> None:
                         hostname="www.exemplo.pt",
                         ip="81.92.200.99",
                         state=S.ACTIVE,
-                        tools=(m.Tool.NAABU,),
+                        tools=(m.Tool.NMAP,),
                     )
                 ],
                 now=NOW,
@@ -245,7 +245,7 @@ def test_worker_rejects_forged_tampered_and_unknown_key_plans() -> None:
     ]
     for bad in attempts:
         with pytest.raises(StepError, match="plano recusado"):
-            _run(bad, m.Tool.NAABU, WorkerRole.PORTS, resolver)
+            _run(bad, m.Tool.NMAP, WorkerRole.PORTS, resolver)
 
 
 def test_worker_rejects_expired_plan() -> None:
@@ -254,7 +254,7 @@ def test_worker_rejects_expired_plan() -> None:
     with pytest.raises(StepError):
         execute_step(
             token=token,
-            tool=m.Tool.NAABU,
+            tool=m.Tool.NMAP,
             role=WorkerRole.PORTS,
             keyring=KEYRING,
             nonces=m.MemoryNonceStore(),
@@ -268,11 +268,11 @@ def test_same_step_cannot_run_twice() -> None:
     resolver = FakeResolver({"www.exemplo.pt": [[OWNED]]})
     token = _plan(resolver, ["www.exemplo.pt"])
     nonces = m.MemoryNonceStore()
-    _run(token, m.Tool.NAABU, WorkerRole.PORTS, resolver, nonces)
-    with pytest.raises(StepError, match="replay"):
-        _run(token, m.Tool.NAABU, WorkerRole.PORTS, resolver, nonces)
-    # Outro passo do mesmo plano continua permitido.
     _run(token, m.Tool.NMAP, WorkerRole.PORTS, resolver, nonces)
+    with pytest.raises(StepError, match="replay"):
+        _run(token, m.Tool.NMAP, WorkerRole.PORTS, resolver, nonces)
+    # Outro passo do mesmo plano continua permitido.
+    _run(token, m.Tool.HTTPX, WorkerRole.WEB, resolver, nonces)
 
 
 # --- Caos DNS ----------------------------------------------------------------------
@@ -283,7 +283,7 @@ def test_dns_rebinding_between_plan_and_execution_is_skipped() -> None:
     token = _plan(plan_resolver, ["www.exemplo.pt"])
     for new_answer in (["169.254.169.254"], ["127.0.0.1"], [FOREIGN], []):
         hostile = FakeResolver({"www.exemplo.pt": [new_answer]})
-        runner, report = _run(token, m.Tool.NAABU, WorkerRole.PORTS, hostile)
+        runner, report = _run(token, m.Tool.NMAP, WorkerRole.PORTS, hostile)
         assert runner.commands == []
         assert "DNS mudou" in report.outcomes[0].reason  # type: ignore[attr-defined]
 
@@ -306,7 +306,7 @@ def test_dns_chaos_ttl1_alternating_answers() -> None:
     # Seja qual for a resposta, o plano só contém IP públicos e os comandos só usam IP do plano.
     assert {t.ip for t in planned.targets} == {OWNED}
     for _ in range(6):
-        runner, _ = _run(planned.token, m.Tool.NAABU, WorkerRole.PORTS, chaos)
+        runner, _ = _run(planned.token, m.Tool.NMAP, WorkerRole.PORTS, chaos)
         for command in runner.commands:
             assert OWNED in command.argv
             assert "169.254.169.254" not in command.argv
@@ -369,9 +369,7 @@ def test_egress_refuses_forbidden_ip_even_if_signed() -> None:
         lab_mode=True,
         now=NOW,
         targets=[
-            m.Target(
-                hostname="lab.exemplo.pt", ip="10.0.0.5", state=S.ACTIVE, tools=(m.Tool.NAABU,)
-            )
+            m.Target(hostname="lab.exemplo.pt", ip="10.0.0.5", state=S.ACTIVE, tools=(m.Tool.NMAP,))
         ],
     )
     with pytest.raises(EgressError, match="lab"):
@@ -552,9 +550,7 @@ def _lab_token() -> str:
         lab_mode=True,
         now=NOW,
         targets=[
-            m.Target(
-                hostname="lab.exemplo.pt", ip="10.0.0.5", state=S.ACTIVE, tools=(m.Tool.NAABU,)
-            )
+            m.Target(hostname="lab.exemplo.pt", ip="10.0.0.5", state=S.ACTIVE, tools=(m.Tool.NMAP,))
         ],
     )
     return m.sign(manifest, KEY)
@@ -564,13 +560,13 @@ def test_lab_plans_need_local_authorization() -> None:
     token = _lab_token()
     resolver = FakeResolver({"lab.exemplo.pt": [["10.0.0.5"]]})
     with pytest.raises(StepError, match="lab"):
-        _run(token, m.Tool.NAABU, WorkerRole.PORTS, resolver)
+        _run(token, m.Tool.NMAP, WorkerRole.PORTS, resolver)
     with pytest.raises(EgressError, match="lab"):
         handle_plan(token, KEYRING, m.MemoryNonceStore(), apply=lambda _: None, now=NOW)
     runner = RecordingRunner()
     execute_step(
         token=token,
-        tool=m.Tool.NAABU,
+        tool=m.Tool.NMAP,
         role=WorkerRole.PORTS,
         keyring=KEYRING,
         nonces=m.MemoryNonceStore(),
@@ -589,7 +585,7 @@ def test_revoked_plan_is_refused_and_stops_midway() -> None:
     with pytest.raises(StepError, match="revogado"):
         execute_step(
             token=token,
-            tool=m.Tool.NAABU,
+            tool=m.Tool.NMAP,
             role=WorkerRole.PORTS,
             keyring=KEYRING,
             nonces=m.MemoryNonceStore(),
@@ -602,7 +598,7 @@ def test_revoked_plan_is_refused_and_stops_midway() -> None:
     # Revogado depois do primeiro alvo: o segundo já não corre.
     report = execute_step(
         token=token,
-        tool=m.Tool.NAABU,
+        tool=m.Tool.NMAP,
         role=WorkerRole.PORTS,
         keyring=KEYRING,
         nonces=m.MemoryNonceStore(),
@@ -696,7 +692,7 @@ def test_worker_exits_after_max_tasks() -> None:
 
     resolver = FakeResolver({"www.exemplo.pt": [[OWNED]]})
     msgs = [
-        encode(StepMessage(token=_plan(resolver, ["www.exemplo.pt"]), tool=m.Tool.NAABU))
+        encode(StepMessage(token=_plan(resolver, ["www.exemplo.pt"]), tool=m.Tool.NMAP))
         for _ in range(5)
     ] + [b"lixo"]
     client = FakeQueueClient(msgs)
@@ -772,3 +768,25 @@ def test_egress_service_grant_ack_and_revoke() -> None:
     assert any(k.startswith("perimetro:revoked:") for k in client.values)
     assert applied[-1].startswith("delete element")
     assert process_message(client, b"{}", KEYRING, **kwargs) == "refused"  # type: ignore[arg-type]
+
+
+def test_naabu_is_not_planned_nor_executable_in_mvp() -> None:
+    # ADR 0010: o naabu saiu do MVP; nenhum papel o executa e o planeador não o emite.
+    from perimetro.worker.execute import ROLE_TOOLS
+
+    assert all(m.Tool.NAABU not in tools for tools in ROLE_TOOLS.values())
+    resolver = FakeResolver({"www.exemplo.pt": [[OWNED]]})
+    planned = plan_job(
+        challenge=CHALLENGE,
+        txt_lookup=TXT_OK,
+        policy=POLICY,
+        hostnames=["www.exemplo.pt"],
+        resolver=resolver,
+        key=KEY,
+        job_id=uuid.uuid4(),
+        org_id=uuid.uuid4(),
+        now=NOW,
+    )
+    assert planned is not None
+    assert planned.targets
+    assert all(m.Tool.NAABU not in t.tools for t in planned.targets)

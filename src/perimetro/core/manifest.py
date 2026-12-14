@@ -113,7 +113,7 @@ class ScanParameters(_Strict):
     rate_pps: Annotated[int, Field(ge=1, le=MAX_RATE_PPS)] = 150
     top_ports: Annotated[int, Field(ge=1, le=MAX_TOP_PORTS)] = 1000
     nuclei_tags: tuple[str, ...] = ("cve", "exposure", "misconfig", "tech")
-    nuclei_templates_version: Annotated[str, Field(pattern=r"^v\d+\.\d+\.\d+$")] = "v10.3.5"
+    nuclei_templates_version: Annotated[str, Field(pattern=r"^v\d+\.\d+\.\d+$")] = "v10.5.3"
 
     @field_validator("nuclei_tags")
     @classmethod

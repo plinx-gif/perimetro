@@ -20,14 +20,6 @@ x-hardening: &hardening
   tmpfs:
     - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
 
-x-app: &app
-  <<: *hardening
-  image: perimetro/app:dev
-  build:
-    context: ..
-    dockerfile: deploy/docker/app.Dockerfile
-  user: "10001:10001"
-
 services:
   broker-scan:
     <<: *hardening
@@ -64,7 +56,12 @@ services:
     mem_limit: 128m
 
   worker-ports: &worker
-    <<: *app
+    <<: *hardening
+    image: perimetro/worker:dev
+    build:
+      context: ..
+      dockerfile: deploy/docker/worker.Dockerfile
+    user: "10001:10001"
     command: ["perimetro.worker.service"]
     environment: &worker-env
       PERIMETRO_ROLE: ports
@@ -74,6 +71,8 @@ services:
       PERIMETRO_RESOLVER: 172.31.250.53
       # Reinício a cada 50 tarefas: memória limpa e /tmp (tmpfs) vazio.
       PERIMETRO_MAX_TASKS: "50"
+      # O nuclei precisa de HOME gravável; /tmp é tmpfs e o rootfs é read-only.
+      HOME: /tmp
     secrets: [broker_worker-ports]
     volumes:
       - ../secrets/keyring:/etc/perimetro/keyring:ro

@@ -15,3 +15,4 @@ substitui-se por outra que a declare obsoleta.
 | [0007](0007-autenticacao-delegada-oidc.md) | Autenticação delegada num IdP OIDC com MFA | Aceite |
 | [0008](0008-cifra-de-envelope-por-tenant.md) | Cifra de envelope por tenant para as provas dos achados | Aceite |
 | [0009](0009-zona-de-scan-implementada.md) | Zona de scan: broker com ACL, controlador de egress e resolver recursivo | Aceite |
+| [0010](0010-ferramentas-dos-workers.md) | Ferramentas dos workers: proveniência fixada e naabu fora do MVP | Aceite |

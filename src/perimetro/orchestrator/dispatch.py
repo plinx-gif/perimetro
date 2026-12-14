@@ -25,7 +25,7 @@ from perimetro.orchestrator.planner import PlannedJob
 from perimetro.worker.execute import ROLE_TOOLS
 
 # Ordem dos passos: portas e serviços, depois web, depois vulnerabilidades.
-STEP_ORDER: tuple[Tool, ...] = (Tool.NAABU, Tool.NMAP, Tool.HTTPX, Tool.NUCLEI)
+STEP_ORDER: tuple[Tool, ...] = (Tool.NMAP, Tool.HTTPX, Tool.NUCLEI)
 
 
 class Broker(Protocol):

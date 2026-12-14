@@ -150,7 +150,7 @@ jobs:
           TRIVY: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
         run: |
           mkdir -p "$RUNNER_TEMP/scan"
-          for img in perimetro/app:dev perimetro/egress:dev perimetro/unbound:dev \
+          for img in perimetro/worker:dev perimetro/egress:dev perimetro/unbound:dev \
                      redis:8.4-alpine@sha256:0c0e8ac24792a847348f32f0f319315f450ce05b497cc5ca73aaaa60021e3b45; do
             name=$(echo "$img" | tr '/:@' '___')
             docker pull -q "$img" 2>/dev/null || true

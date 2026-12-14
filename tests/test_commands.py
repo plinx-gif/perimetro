@@ -76,4 +76,4 @@ def test_commands_use_signed_parameters():
     assert nmap[nmap.index("--top-ports") + 1] == "100"
     nuclei = c.nuclei_scan(MAN, "www.exemplo.pt", "81.92.200.10").argv
     assert nuclei[nuclei.index("-tags") + 1] == "cve"
-    assert nuclei[nuclei.index("-t") + 1].endswith("/v10.3.5")
+    assert nuclei[nuclei.index("-t") + 1].endswith("/v10.5.3")

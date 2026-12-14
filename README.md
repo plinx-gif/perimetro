@@ -16,8 +16,9 @@ e gravidade (CVSS).
 - **Nenhum scanner decide o próprio alvo.** O Orquestrador gera um plano de execução
   assinado (Ed25519, validade máxima de 2 h, nonce contra replay). Os workers só têm a
   chave pública.
-- **Sem privilégios.** naabu em connect scan e Nmap com `-sT`: nenhum contentor precisa de
-  `NET_RAW`. Ferramentas executadas sem shell, com ambiente vazio e timeouts rígidos.
+- **Sem privilégios.** Nmap em connect scan (`-sT`): nenhum contentor precisa de
+  `NET_RAW`. Binários com origem fixada por digest (ADR 0010), executados sem shell,
+  com ambiente vazio e timeouts rígidos.
 - **A saída dos alvos é não confiável.** XML com DTD proibido, texto sem controlos ANSI
   nem bidi, CSV protegido contra injeção de fórmulas, resultados fora do plano recusados.
 - **Prioridade explicável.** Escalões por regras (KEV nunca desce de P1) e uma justificação
