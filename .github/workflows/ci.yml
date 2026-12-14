@@ -153,7 +153,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/scan"
           for img in perimetro/app:dev perimetro/worker:dev perimetro/egress:dev perimetro/unbound:dev \
-                     postgres:16.16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6 \
+                     perimetro/postgres:dev \
                      redis:8.4-alpine@sha256:0c0e8ac24792a847348f32f0f319315f450ce05b497cc5ca73aaaa60021e3b45; do
             name=$(echo "$img" | tr '/:@' '___')
             docker pull -q "$img" 2>/dev/null || true

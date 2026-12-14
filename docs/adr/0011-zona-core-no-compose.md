@@ -19,7 +19,8 @@
 4. **Orquestrador e processador separados** e com utilizadores próprios no broker: o
    orquestrador escreve nas filas e lê confirmações do egress; o processador só retira
    resultados. Nenhum dos dois expõe portas.
-5. **PostgreSQL** fixado por digest, como utilizador 70, rootfs read-only, SCRAM-SHA-256,
+5. **PostgreSQL** oficial fixado por digest, sem o gosu (CVE-2025-68121; inútil a correr
+   já como utilizador 70), rootfs read-only, SCRAM-SHA-256,
    checksums de dados e registo de ligações.
 
 ## Riscos residuais
