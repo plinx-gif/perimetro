@@ -24,6 +24,23 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.12", "3.13"]
+    # PostgreSQL efémero para os testes de RLS e da API. Imagem fixada por digest.
+    # A palavra-passe só existe dentro do runner e é descartada com ele.
+    services:
+      postgres:
+        image: postgres:16.15-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+        env:
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PERIMETRO_REQUIRE_DB: "1"
+      PERIMETRO_TEST_ADMIN_DSN: host=localhost port=5432 user=postgres dbname=postgres password=ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:

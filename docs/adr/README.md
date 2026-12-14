@@ -13,3 +13,4 @@ substitui-se por outra que a declare obsoleta.
 | [0005](0005-isolamento-multi-tenant-rls.md) | Isolamento multi-tenant com RLS e dois papéis | Aceite |
 | [0006](0006-egress-em-duas-camadas.md) | Egress em duas camadas: bloqueio estático e allowlist por plano | Aceite |
 | [0007](0007-autenticacao-delegada-oidc.md) | Autenticação delegada num IdP OIDC com MFA | Aceite |
+| [0008](0008-cifra-de-envelope-por-tenant.md) | Cifra de envelope por tenant para as provas dos achados | Aceite |

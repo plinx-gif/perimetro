@@ -34,7 +34,7 @@ flowchart LR
 
 | Fronteira | O que a atravessa | Controlo principal | Teste |
 | --- | --- | --- | --- |
-| TB1 Utilizador para API | Pedidos HTTP | OIDC com MFA, RBAC por organização, CSP, limites de pedidos | Fase 1b: testes de IDOR e RBAC |
+| TB1 Utilizador para API | Pedidos HTTP | OIDC com MFA, RBAC por organização, RLS forçada, CSP, limites de pedidos (fase 1d, no Caddy) | `tests/test_api.py`, `tests/test_db_rls.py` |
 | TB2 Orquestrador para zona de scan | Planos de execução | Ed25519 com `key_id`, validade de 2 h, `nonce`, tetos nos parâmetros | `tests/test_manifest.py` |
 | TB3 Zona de scan para Processador | Resultados | Esquema, tamanho, alvos só do plano, sanitização | `tests/test_parsers_and_sanitize.py` |
 | TB4 Zona de scan para Internet | Tráfego de scan | nftables estático e allowlist por plano, resolver fixado | Fase 1c: teste de caos DNS e de worker comprometido |
@@ -50,7 +50,8 @@ flowchart LR
 | Docker | Separação de processos, sistema de ficheiros e rede | Isolamento de kernel: os contentores partilham o kernel do anfitrião | Endurecimento da ADR 0004, nada de socket Docker, microVMs na Fase 3 |
 | nftables | Bloqueio no kernel no momento da ligação | Controlo do conteúdo do tráfego permitido | Allowlist por plano e resolver fixado (ADR 0006) |
 | Ed25519 | Origem e integridade do plano | Autorização efetiva, frescura ou unicidade por si só | Revalidação no worker, validade curta, `nonce` (ADR 0002) |
-| OIDC + MFA | Autenticação forte delegada a um IdP testado | Autorização dentro da aplicação | RBAC na API (ADR 0007) |
+| OIDC + MFA | Autenticação forte delegada a um IdP testado | Autorização dentro da aplicação; MFA real quando o IdP declara `amr` sem a aplicar | RBAC na API e configuração do IdP auditada (ADR 0007) |
+| AES-256-GCM por tenant | Provas ilegíveis num dump ou backup sem a KEK; ciphertext preso à linha e ao tenant | Confidencialidade com a KEK e a BD comprometidas em conjunto; metadados em claro | KEK fora da BD, anfitrião endurecido (ADR 0008) |
 
 ## Testes de segurança por fase
 
