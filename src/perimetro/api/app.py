@@ -119,7 +119,8 @@ def current_actor(
 ) -> Actor:
     if credentials is None or credentials.scheme.lower() != "bearer":
         security_log.warning(
-            "autenticação em falta", extra={"ip": _client_ip(request), "rota": request.url.path}
+            "autenticação em falta",
+            extra={"ip": _client_ip(request), "rota": _log_safe(request.url.path)},
         )
         raise _UNAUTHORIZED
     services = _services(request)
@@ -129,7 +130,11 @@ def current_actor(
         # Motivo genérico (o do AuthError), nunca o token.
         security_log.warning(
             "autenticação recusada",
-            extra={"ip": _client_ip(request), "rota": request.url.path, "motivo": str(exc)},
+            extra={
+                "ip": _client_ip(request),
+                "rota": _log_safe(request.url.path),
+                "motivo": _log_safe(exc),
+            },
         )
         raise _UNAUTHORIZED from None
     user_id = services.db.resolve_user(principal.issuer, principal.subject, principal.email)
@@ -153,7 +158,7 @@ def org_transaction(
         if row is None:
             security_log.warning(
                 "acesso a organização sem ser membro",
-                extra={"user_id": str(actor.user_id), "org_id": str(org_id)},
+                extra={"user_id": str(actor.user_id), "org_id": _log_safe(org_id)},
             )
             raise _NOT_FOUND
         if _ROLE_BY_NAME[str(row["role"])] < minimum:
@@ -161,12 +166,18 @@ def org_transaction(
                 "papel insuficiente",
                 extra={
                     "user_id": str(actor.user_id),
-                    "org_id": str(org_id),
+                    "org_id": _log_safe(org_id),
                     "exigido": minimum.name,
                 },
             )
             raise HTTPException(status.HTTP_403_FORBIDDEN, "papel insuficiente")
         yield conn
+
+
+def _log_safe(value: object) -> str:
+    """Sem quebras de linha (o JsonFormatter já escapa tudo; isto é defesa em
+    profundidade e torna a sanitização visível à análise estática)."""
+    return str(value).replace("\r", "").replace("\n", "")[:256]
 
 
 def _client_ip(request: Request) -> str | None:
