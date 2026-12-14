@@ -1,0 +1,80 @@
+"""Administração da BD na linha de comandos (serviço db-init e operador).
+
+  python -m perimetro.db.cli init          # papéis, base de dados e migrações
+  python -m perimetro.db.cli create-org NOME ISSUER SUBJECT   # organização + 1.º admin
+
+``init`` usa o superutilizador só para criar papéis e a BD; as migrações correm como
+``perimetro_owner``. ``create-org`` corre como ``perimetro_app`` (sob RLS) e precisa da
+KEK para criar a chave de dados da organização.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+from pathlib import Path
+
+import psycopg
+
+from perimetro.core.config import db_dsn, secret_file
+from perimetro.core.crypto import load_master_key
+from perimetro.db.admin import create_organization
+from perimetro.db.bootstrap import OWNER_ROLE, bootstrap
+from perimetro.db.migrate import migrate
+from perimetro.db.session import Database
+
+
+def _wait(dsn: str) -> None:
+    for attempt in range(60):
+        try:
+            with psycopg.connect(dsn):
+                return
+        except psycopg.OperationalError:
+            if attempt == 59:
+                raise
+            time.sleep(1)
+
+
+def init() -> None:
+    admin = db_dsn("PERIMETRO_DB_ADMIN_USER", "PERIMETRO_DB_ADMIN_PASSWORD_FILE")
+    admin = psycopg.conninfo.make_conninfo(admin, dbname="postgres")
+    _wait(admin)
+    dbname = os.environ.get("PERIMETRO_DB_NAME", "perimetro")
+    bootstrap(
+        admin,
+        dbname,
+        secret_file("PERIMETRO_DB_OWNER_PASSWORD_FILE"),
+        secret_file("PERIMETRO_DB_PASSWORD_FILE"),
+    )
+    os.environ.setdefault("PERIMETRO_DB_OWNER_USER", OWNER_ROLE)
+    applied = migrate(db_dsn("PERIMETRO_DB_OWNER_USER", "PERIMETRO_DB_OWNER_PASSWORD_FILE"))
+    print(f"migrações aplicadas: {applied or 'nenhuma (atualizada)'}")
+
+
+def create_org(name: str, issuer: str, subject: str) -> None:
+    master = load_master_key(
+        os.environ.get("PERIMETRO_KEK_ID", "kek-1"), Path(os.environ["PERIMETRO_KEK_FILE"])
+    )
+    db = Database(db_dsn(), max_size=1)
+    db.open()
+    try:
+        user = db.resolve_user(issuer, subject, None)
+        print(create_organization(db, master, name, user))
+    finally:
+        db.close()
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["init"] and len(argv) == 1:
+        init()
+        return 0
+    if argv[:1] == ["create-org"] and len(argv) == 4:
+        create_org(*argv[1:])
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

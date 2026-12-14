@@ -528,3 +528,18 @@ def test_daily_scan_limit(api: tuple[TestClient, Database, FakeTxt], world: dict
         headers=_auth("analyst_a"),
     )
     assert r.status_code == 429
+
+
+def test_static_jwks_file(tmp_path: Any) -> None:
+    from perimetro.api.auth import StaticJwks
+
+    public = jwt.algorithms.RSAAlgorithm.to_jwk(_RSA.public_key(), as_dict=True)
+    public.update({"kid": "rsa-1", "alg": "RS256", "use": "sig"})
+    path = tmp_path / "jwks.json"
+    path.write_text(json.dumps({"keys": [public]}))
+    v = TokenVerifier(issuer=ISSUER, audience=AUDIENCE, keys=StaticJwks(str(path)))
+    assert v.verify(make_token("ana")).subject == "ana"
+    with pytest.raises(AuthError):
+        v.verify(make_token("ana", key=_EC, kid="ec-1", alg="ES256"))  # kid desconhecido
+    with pytest.raises(AuthError):
+        v.verify(make_token("ana", kid="outro"))

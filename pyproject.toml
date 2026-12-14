@@ -20,6 +20,7 @@ dependencies = [
     "pydantic>=2.9",
     "pyjwt[crypto]>=2.10",
     "redis>=8.2",
+    "uvicorn>=0.34",
 ]
 
 [project.optional-dependencies]

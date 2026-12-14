@@ -16,6 +16,7 @@ from typing import Any
 import psycopg
 from pydantic import ValidationError
 
+from perimetro.core.config import db_dsn
 from perimetro.core.crypto import CryptoError, MasterKey, load_master_key
 from perimetro.core.keys import load_keyring
 from perimetro.core.logs import setup_logging
@@ -84,8 +85,7 @@ def main() -> None:  # pragma: no cover - processo de longa duração, testado n
     master = load_master_key(
         os.environ.get("PERIMETRO_KEK_ID", "kek-1"), Path(os.environ["PERIMETRO_KEK_FILE"])
     )
-    dsn = Path(os.environ["PERIMETRO_DB_DSN_FILE"]).read_text("utf-8").strip()
-    db = Database(dsn, max_size=2)
+    db = Database(db_dsn(), max_size=2)
     db.open()  # recusa arrancar se o papel ou o esquema violarem a ADR 0005
     log.info("processador pronto")
     while True:

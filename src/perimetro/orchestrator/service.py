@@ -27,6 +27,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 from perimetro.core import manifest as m
+from perimetro.core.config import db_dsn
 from perimetro.core.logs import setup_logging
 from perimetro.core.netpolicy import IPNetwork, ScopePolicy
 from perimetro.core.queue import ACK_PREFIX, EGRESS_QUEUE, EgressMessage, encode
@@ -223,7 +224,7 @@ def main() -> None:  # pragma: no cover - processo de longa duração, testado n
         resolver=DnsResolver([resolver_ip]),
         lab_networks=_lab_networks(),
     )
-    db = Database(Path(os.environ["PERIMETRO_DB_DSN_FILE"]).read_text("utf-8").strip(), max_size=2)
+    db = Database(db_dsn(), max_size=2)
     db.open()
     log.info("orquestrador pronto", extra={"lab": cfg.lab_mode})
     serve(db, broker, cfg)

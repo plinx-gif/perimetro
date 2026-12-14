@@ -115,3 +115,19 @@ def jwks_source(jwks_url: str) -> SigningKeySource:
     if not jwks_url.startswith("https://"):
         raise ValueError("o JWKS tem de usar https")
     return jwt.PyJWKClient(jwks_url, cache_keys=True, lifespan=300, timeout=5)
+
+
+class StaticJwks:
+    """JWKS lido de um ficheiro: instalações sem acesso ao IdP a partir da API e
+    laboratório. Mesmas regras que o cliente remoto: a chave é escolhida pelo ``kid``."""
+
+    def __init__(self, path: str) -> None:
+        with open(path, encoding="utf-8") as fh:
+            self._set = jwt.PyJWKSet.from_json(fh.read())
+
+    def get_signing_key_from_jwt(self, token: str) -> Any:
+        kid = jwt.get_unverified_header(token).get("kid")
+        for key in self._set.keys:
+            if key.key_id == kid:
+                return key
+        raise jwt.PyJWKError("kid desconhecido")

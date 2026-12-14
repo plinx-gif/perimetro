@@ -1,0 +1,49 @@
+"""Configuração por ficheiros de segredos e linha de comandos da BD."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import psycopg
+import pytest
+
+from perimetro.core.config import db_dsn
+from perimetro.db import cli
+from perimetro.db.bootstrap import bootstrap
+
+from .conftest import DbEnv
+
+
+def test_dsn_escapes_password_and_reads_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pw = tmp_path / "pw"
+    pw.write_text("a b'c\\d=e\n")
+    monkeypatch.setenv("PERIMETRO_DB_PASSWORD_FILE", str(pw))
+    monkeypatch.setenv("PERIMETRO_DB_HOST", "db")
+    info = psycopg.conninfo.conninfo_to_dict(db_dsn())
+    assert info["password"] == "a b'c\\d=e"
+    assert (info["host"], info["user"], info["dbname"]) == ("db", "perimetro_app", "perimetro")
+
+
+def test_empty_secret_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pw = tmp_path / "pw"
+    pw.write_text("\n")
+    monkeypatch.setenv("PERIMETRO_DB_PASSWORD_FILE", str(pw))
+    with pytest.raises(ValueError, match="segredo vazio"):
+        db_dsn()
+
+
+def test_cli_usage() -> None:
+    assert cli.main([]) == 2
+    assert cli.main(["create-org", "só-um"]) == 2
+
+
+def test_bootstrap_is_idempotent(db_env: DbEnv) -> None:
+    # Nova execução sobre uma BD existente não falha (o db-init corre em cada arranque).
+    # Usa as mesmas palavras-passe para não estragar as ligações dos outros testes.
+    owner = psycopg.conninfo.conninfo_to_dict(db_env.owner_dsn)["password"]
+    app = psycopg.conninfo.conninfo_to_dict(db_env.app_dsn)["password"]
+    bootstrap(db_env.admin_dsn, db_env.dbname, str(owner), str(app))
+    with psycopg.connect(db_env.app_dsn) as conn:
+        assert conn.execute("SELECT current_user").fetchone() == ("perimetro_app",)

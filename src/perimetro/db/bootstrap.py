@@ -35,11 +35,16 @@ def bootstrap(admin_dsn: str, dbname: str, owner_password: str, app_password: st
                     "NOINHERIT NOREPLICATION PASSWORD {}"
                 ).format(verb, sql.Identifier(role), sql.Literal(password))
             )
-        conn.execute(
-            sql.SQL("CREATE DATABASE {} OWNER {}").format(
-                sql.Identifier(dbname), sql.Identifier(OWNER_ROLE)
+        # Idempotente: o serviço db-init do Compose corre em cada arranque.
+        if (
+            conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (dbname,)).fetchone()
+            is None
+        ):
+            conn.execute(
+                sql.SQL("CREATE DATABASE {} OWNER {}").format(
+                    sql.Identifier(dbname), sql.Identifier(OWNER_ROLE)
+                )
             )
-        )
         conn.execute(
             sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(sql.Identifier(dbname))
         )
