@@ -1,0 +1,172 @@
+"""Construção de comandos para as ferramentas de scan.
+
+Os argumentos são fixos por ferramenta e por perfil; só os alvos variam, e cada alvo
+tem de estar autorizado pelo plano assinado para aquela ferramenta. Não existe forma de
+passar flags arbitrárias: um ``Command`` só é criado pelas funções deste módulo.
+
+Escolhas de segurança (ver especificação):
+
+* naabu em connect scan (``-s c``) e Nmap em ``-sT``: nenhum contentor precisa de NET_RAW.
+* nuclei sem interactsh, sem atualização automática de templates e sem os protocolos
+  ``code``, ``headless``, ``javascript`` e ``file``; exclui ``dos``, ``fuzz``,
+  ``intrusive`` e ``bruteforce``.
+* httpx sem seguir redirects; o IP fixado é usado e o hostname vai só no cabeçalho Host.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from perimetro.core.errors import InvalidTargetError
+from perimetro.core.manifest import Manifest, Tool
+from perimetro.core.netpolicy import parse_ip
+
+RATE_PPS = 150  # pacotes/pedidos por segundo no perfil seguro
+TOP_PORTS = "1000"
+NUCLEI_TAGS = "cve,exposure,misconfig,tech"
+NUCLEI_EXCLUDED_TAGS = "dos,fuzz,intrusive,bruteforce,osint"
+NUCLEI_EXCLUDED_PROTOCOLS = "code,headless,javascript,file"
+
+
+@dataclass(frozen=True, slots=True)
+class Command:
+    tool: Tool
+    argv: tuple[str, ...]
+    timeout_seconds: int
+    max_output_bytes: int
+
+
+def _require(manifest: Manifest, hostname: str, ip: str, tool: Tool) -> None:
+    canonical_ip = str(parse_ip(ip))
+    if canonical_ip != ip or not manifest.allows(hostname, ip, tool):
+        raise InvalidTargetError(f"{tool} não autorizado para {hostname} ({ip}) neste plano")
+    if hostname.startswith("-") or ip.startswith("-"):
+        raise InvalidTargetError("alvo começa por '-'")
+
+
+def subfinder(manifest: Manifest) -> Command:
+    # Recolha passiva: só o domínio do âmbito, que o plano já validou.
+    if not any(Tool.SUBFINDER in t.tools for t in manifest.targets):
+        raise InvalidTargetError("subfinder não autorizado neste plano")
+    return Command(
+        Tool.SUBFINDER,
+        ("subfinder", "-d", manifest.scope, "-silent", "-oJ", "-duc", "-timeout", "30"),
+        timeout_seconds=600,
+        max_output_bytes=20 * 1024 * 1024,
+    )
+
+
+def nmap_service_scan(manifest: Manifest, hostname: str, ip: str) -> Command:
+    _require(manifest, hostname, ip, Tool.NMAP)
+    flag = "-6" if ":" in ip else "-4"
+    return Command(
+        Tool.NMAP,
+        (
+            "nmap",
+            flag,
+            "-sT",
+            "-sV",
+            "-Pn",
+            "-n",
+            "--top-ports",
+            TOP_PORTS,
+            "--max-rate",
+            str(RATE_PPS),
+            "--host-timeout",
+            "15m",
+            "--version-intensity",
+            "5",
+            "-oX",
+            "-",
+            ip,
+        ),
+        timeout_seconds=20 * 60,
+        max_output_bytes=10 * 1024 * 1024,
+    )
+
+
+def naabu_ports(manifest: Manifest, hostname: str, ip: str) -> Command:
+    _require(manifest, hostname, ip, Tool.NAABU)
+    return Command(
+        Tool.NAABU,
+        (
+            "naabu",
+            "-host",
+            ip,
+            "-s",
+            "c",
+            "-top-ports",
+            TOP_PORTS,
+            "-rate",
+            str(RATE_PPS),
+            "-json",
+            "-silent",
+            "-duc",
+        ),
+        timeout_seconds=15 * 60,
+        max_output_bytes=5 * 1024 * 1024,
+    )
+
+
+def httpx_probe(manifest: Manifest, hostname: str, ip: str, port: int = 443) -> Command:
+    _require(manifest, hostname, ip, Tool.HTTPX)
+    if not 1 <= port <= 65535:
+        raise InvalidTargetError("porta inválida")
+    host_ip = f"[{ip}]" if ":" in ip else ip
+    return Command(
+        Tool.HTTPX,
+        (
+            "httpx",
+            "-u",
+            f"{host_ip}:{port}",
+            "-H",
+            f"Host: {hostname}",
+            "-sni",
+            hostname,
+            "-json",
+            "-silent",
+            "-no-color",
+            "-tls-grab",
+            "-title",
+            "-tech-detect",
+            "-status-code",
+            "-rate-limit",
+            "10",
+            "-timeout",
+            "10",
+            "-duc",
+        ),
+        timeout_seconds=120,
+        max_output_bytes=5 * 1024 * 1024,
+    )
+
+
+def nuclei_scan(manifest: Manifest, hostname: str, ip: str, port: int = 443) -> Command:
+    _require(manifest, hostname, ip, Tool.NUCLEI)
+    if not 1 <= port <= 65535:
+        raise InvalidTargetError("porta inválida")
+    scheme = "https" if port in (443, 8443) else "http"
+    return Command(
+        Tool.NUCLEI,
+        (
+            "nuclei",
+            "-u",
+            f"{scheme}://{hostname}:{port}",
+            # O resolver da zona de scan só responde com o IP fixado no plano.
+            "-tags",
+            NUCLEI_TAGS,
+            "-etags",
+            NUCLEI_EXCLUDED_TAGS,
+            "-ept",
+            NUCLEI_EXCLUDED_PROTOCOLS,
+            "-no-interactsh",
+            "-disable-update-check",
+            "-rate-limit",
+            str(RATE_PPS),
+            "-jsonl",
+            "-silent",
+            "-no-color",
+        ),
+        timeout_seconds=30 * 60,
+        max_output_bytes=20 * 1024 * 1024,
+    )
