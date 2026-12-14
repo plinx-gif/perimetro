@@ -1,0 +1,61 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "perimetro"
+version = "0.1.0"
+description = "Gestão da superfície de ataque externa (EASM) para PME, com segurança desde a conceção."
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.12"
+dependencies = [
+    "cryptography>=44",
+    "defusedxml>=0.7.1",
+    "dnspython>=2.7",
+    "idna>=3.10",
+    "publicsuffixlist>=1.0",
+    "pydantic>=2.9",
+]
+
+[project.optional-dependencies]
+dev = [
+    "bandit>=1.8",
+    "mypy>=1.13",
+    "pip-audit>=2.7",
+    "pytest>=8.3",
+    "ruff>=0.8",
+    "types-defusedxml",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/perimetro"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# S = regras de segurança (flake8-bandit); B = bugbear; UP = sintaxe moderna.
+select = ["E", "F", "W", "I", "B", "S", "UP", "N", "SIM", "RUF", "PL", "TRY", "BLE"]
+ignore = ["PLR2004", "TRY003"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S104", "S105", "S106", "S108", "E501", "PLR0913", "PLC0415"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["publicsuffixlist.*"]
+ignore_missing_imports = true
+
+[tool.bandit]
+exclude_dirs = ["tests"]

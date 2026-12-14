@@ -1,0 +1,26 @@
+# Plano de desenvolvimento por fases
+
+Cada fase só termina quando passa o seu portão: testes verdes, CI verde (ruff, mypy
+estrito, bandit, Semgrep, CodeQL, gitleaks, pip-audit) e revisão de código.
+
+| Fase | Conteúdo | Portão | Estado |
+| --- | --- | --- | --- |
+| 0 | Repositório, licença AGPL-3.0, SECURITY.md, CI com Actions fixadas por SHA, lockfiles com hashes, pre-commit | CI verde no primeiro push | Feita |
+| 1a | Núcleo de segurança: domínio e PSL, verificação TXT, política de rede de 3 estados, plano assinado Ed25519, construção de comandos, runner isolado, parser Nmap, sanitização, feeds KEV/EPSS, priorização | 165 testes, cobertura dos vetores da revisão red team | Feita |
+| 1b | Modelo de dados canónico, migrações, PostgreSQL com FORCE RLS e dois papéis, API FastAPI com OIDC e RBAC, testes de isolamento com dois tenants | Testes de IDOR e de pool concorrente a falhar como esperado | Seguinte |
+| 1c | Orquestrador, broker de scan com ACL por papel, workers por função em contentores endurecidos, controlador de egress, resolver fixado, laboratório Docker | Teste de worker comprometido e teste de caos DNS | Por fazer |
+| 1d | Processador, painel React, relatório PDF sem rede, exportação CSV | ZAP baseline sem alertas altos | Por fazer |
+| 2 | Diferenças entre scans, agendamento, alertas, TLS e cabeçalhos, relatórios executivos | v1.0 com SBOM e imagens assinadas | Por fazer |
+
+## Rastreabilidade das 8 lacunas da revisão red team
+
+| Lacuna | Controlo | Teste de regressão |
+| --- | --- | --- |
+| TXT a autorizar scans ao IP de uma vítima | `netpolicy.decide`: IP só ACTIVE com bloco declarado ou PTR confirmado | `test_netpolicy.py::test_txt_does_not_authorize_victim_ip` |
+| Infraestrutura partilhada analisada | Sufixos CNAME e redes partilhadas dão PASSIVE | `test_shared_cname_never_active`, `test_shared_network_never_active` |
+| Verificação de sufixos públicos | PSL com `accept_unknown=False` | `test_domain.py::test_scope_rejects_public_suffix_and_unknown_tld` |
+| SSRF por redirect para rede interna | nftables com bloqueio estático e allowlist por plano; httpx sem redirects | `deploy/nftables/scan-egress.nft` (teste de integração na fase 1c) |
+| interactsh público | `-no-interactsh` fixo no comando | `test_commands.py::test_nuclei_hardened_flags` |
+| Redis partilhado com a zona de scan | Plano Ed25519 só com chave pública nos workers; broker separado na fase 1c | `test_manifest.py` (assinatura, replay, adulteração) |
+| SSRF no gerador de PDF | Contentor sem rede (fase 1d) | Por fazer na fase 1d |
+| Base de dados como lista de alvos | Cifra por tenant (fase 1b) | Por fazer na fase 1b |

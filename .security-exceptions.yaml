@@ -1,0 +1,11 @@
+# Exceções aprovadas a achados de segurança do CI.
+# Cada exceção exige responsável, justificação e data de expiração (máximo 90 dias).
+# Uma exceção expirada volta a bloquear o merge.
+#
+# exceptions:
+#   - id: CVE-2026-00000          # ou regra Semgrep / ID do bandit
+#     package: exemplo
+#     owner: "@responsavel"
+#     reason: "Não alcançável: a função vulnerável não é usada."
+#     expires: 2027-03-01
+exceptions: []

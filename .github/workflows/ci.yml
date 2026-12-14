@@ -1,0 +1,82 @@
+# Pipeline de qualidade e segurança. Todas as Actions estão fixadas por SHA de commit
+# (não por tag), para que uma tag reescrita num repositório comprometido não execute
+# código novo aqui. O Dependabot propõe as atualizações dos SHA.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: testes e análise estática (py${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: instalar dependências (hashes obrigatórios)
+        run: |
+          python -m pip install --require-hashes -r requirements/dev.lock
+          python -m pip install --no-deps -e .
+      - name: ruff
+        run: |
+          ruff check .
+          ruff format --check .
+      - name: mypy (estrito)
+        run: mypy
+      - name: bandit
+        run: bandit -q -c pyproject.toml -r src
+      - name: pytest
+        run: pytest
+      - name: pip-audit (SCA)
+        run: pip-audit --require-hashes -r requirements/dev.lock
+      - name: sem caracteres bidi ou invisíveis no código (Trojan Source)
+        run: |
+          if grep -rnP '[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FEFF}]' src tests; then
+            echo "caracteres bidi/invisíveis encontrados" && exit 1
+          fi
+
+  semgrep:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: semgrep/semgrep:1.189.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: semgrep scan --config p/python --config p/owasp-top-ten --config p/secrets --error --metrics=off
+
+  secrets:
+    name: segredos (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,12 @@
+# Ganchos locais: travam segredos e problemas de estilo antes do commit.
+# Revisões fixadas por SHA de commit.
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # v8.30.1
+    hooks:
+      - id: gitleaks
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: 38633d9dcfcefeec97cfd6ca7d3466f08dd696d4 # v0.17.7
+    hooks:
+      - id: ruff
+      - id: ruff-format
