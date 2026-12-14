@@ -18,6 +18,13 @@ SERVICES: dict[str, dict[str, Any]] = SPEC["services"]
 WORKERS = [name for name in SERVICES if name.startswith("worker-")]
 
 
+WRITABLE_VOLUMES = {
+    ("broker-scan", "broker-scan-data:/data"),
+    ("postgres", "postgres-data:/var/lib/postgresql/data"),
+}
+CORE = ("postgres", "db-init", "api", "orchestrator", "processor")
+
+
 def _networks(svc: dict[str, Any]) -> set[str]:
     nets = svc.get("networks", [])
     return set(nets)
@@ -34,10 +41,10 @@ def test_every_service_is_hardened(name: str) -> None:
     assert not svc.get("privileged", False)
     assert svc.get("pids_limit")
     assert svc.get("mem_limit")
-    assert "ports" not in svc, "nenhuma porta publicada na zona de scan"
+    assert "ports" not in svc, "nenhuma porta publicada no Compose de produção"
     for volume in svc.get("volumes", []):
         assert "docker.sock" not in volume
-        writable_ok = name == "broker-scan" and volume == "broker-scan-data:/data"
+        writable_ok = (name, volume) in WRITABLE_VOLUMES
         assert volume.endswith(":ro") or writable_ok, f"volume com escrita: {volume}"
     assert svc.get("pid") != "host" and svc.get("ipc") != "host"
     env = svc.get("environment", {})
@@ -112,10 +119,19 @@ def test_production_compose_has_no_lab() -> None:
 def test_lab_overlay_only_adds_lab_switches() -> None:
     lab = yaml.safe_load((COMPOSE.parent / "lab" / "compose.lab.yaml").read_text())
     for name, svc in lab["services"].items():
-        if name in ("lab-target", "resolver"):
+        if name in ("lab-target", "resolver", "api"):
+            continue
+        if name == "orchestrator":
+            assert svc["environment"] == {
+                "PERIMETRO_ALLOW_LAB": "1",
+                "PERIMETRO_LAB_NETWORKS": "172.31.250.100/32",
+            }
             continue
         assert set(svc) == {"environment"}, name
         assert svc["environment"] == {"PERIMETRO_ALLOW_LAB": "1"}, name
+    api = lab["services"]["api"]
+    assert api["ports"] == ["127.0.0.1:8000:8000"]  # nunca em todas as interfaces
+    assert all(v.endswith(":ro") for v in api["volumes"])
     target = lab["services"]["lab-target"]
     assert target["read_only"] is True and target["cap_drop"] == ["ALL"]
     assert "privileged" not in target and "volumes" not in target
@@ -124,3 +140,38 @@ def test_lab_overlay_only_adds_lab_switches() -> None:
 def test_vuln_worker_has_room_for_nuclei() -> None:
     # Medido no laboratório: 512 MB mata o nuclei por OOM (rc 137).
     assert SPEC["services"]["worker-vuln"]["mem_limit"] == "2g"
+
+
+def test_core_zone_is_separated_from_scan_zone() -> None:
+    for name in CORE:
+        nets = _networks(SERVICES[name])
+        assert "scan" not in nets, name  # nada da zona core na bridge filtrada dos workers
+    assert _networks(SERVICES["postgres"]) == {"core"}
+    assert _networks(SERVICES["db-init"]) == {"core"}
+    assert _networks(SERVICES["processor"]) == {"core", "scan-broker"}
+    assert _networks(SERVICES["orchestrator"]) == {"core", "core-dns", "scan-broker"}
+    assert _networks(SERVICES["api"]) == {"core", "core-dns", "edge"}
+    for name in WORKERS:
+        assert "core" not in _networks(SERVICES[name])
+    assert SPEC["networks"]["core"]["internal"] is True
+    assert SPEC["networks"]["core-dns"]["internal"] is True
+
+
+def test_each_secret_only_where_needed() -> None:
+    holders: dict[str, set[str]] = {}
+    for name, svc in SERVICES.items():
+        for secret in svc.get("secrets", []):
+            holders.setdefault(secret, set()).add(name)
+    assert holders["kek"] == {"processor"}
+    assert holders["signing_key"] == {"orchestrator"}
+    assert holders["postgres_admin"] == {"postgres", "db-init"}
+    assert holders["postgres_owner"] == {"db-init"}
+    assert holders["broker_processor"] == {"processor"}
+    assert holders["broker_orchestrator"] == {"orchestrator"}
+    assert SERVICES["api"]["secrets"] == ["postgres_app"]
+
+
+def test_core_services_wait_for_schema() -> None:
+    for name in ("api", "orchestrator", "processor"):
+        cond = SERVICES[name]["depends_on"]["db-init"]["condition"]
+        assert cond == "service_completed_successfully", name

@@ -1,12 +1,16 @@
-# Perímetro: implantação auto-alojada. Fase 1c: zona de scan (broker, resolver, workers,
-# controlador de egress). A API, o orquestrador e o PostgreSQL entram na fase 1d, na rede
-# interna "core", à qual os workers nunca são ligados.
+# Perímetro: implantação auto-alojada.
+#   Zona core: PostgreSQL, db-init, API, orquestrador e processador (rede interna "core").
+#   Zona de scan: broker, resolver, workers e controlador de egress.
+# Os workers nunca são ligados à rede core: não veem a BD, a API nem a KEK.
 #
 # Zonas de rede:
 #   scan-broker  interna: orquestrador, workers, broker de scan. Sem saída.
 #   scan         bridge br-perim-scan: workers e resolver. A saída é filtrada pela tabela
 #                nftables inet perimetro_scan (deploy/nftables/scan-egress.nft).
 #   dns-upstream resolver para a Internet (fora da tabela da zona de scan).
+#   core         interna: PostgreSQL e serviços core. Sem saída.
+#   core-dns     interna: orquestrador e API consultam o resolver (TXT e planeamento).
+#   edge         API exposta só ao proxy (Caddy, passo 6) / porta local do laboratório.
 #
 # Nenhum serviço monta o socket Docker. Segredos via Docker secrets (ficheiros 0600).
 # Preparar: sudo bash deploy/scripts/host_prereqs.sh (br_netfilter) &&
@@ -20,6 +24,21 @@ x-hardening: &hardening
   restart: unless-stopped
   tmpfs:
     - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+
+x-core-app: &core-app
+  <<: *hardening
+  image: perimetro/app:dev
+  build:
+    context: ..
+    dockerfile: deploy/docker/app.Dockerfile
+  user: "10001:10001"
+  mem_limit: 512m
+
+x-core-env: &core-env
+  PERIMETRO_DB_HOST: postgres
+  PERIMETRO_DB_NAME: perimetro
+  PERIMETRO_DB_USER: perimetro_app
+  PERIMETRO_DB_PASSWORD_FILE: /run/secrets/postgres_app
 
 services:
   broker-scan:
@@ -53,6 +72,8 @@ services:
     networks:
       scan:
         ipv4_address: 172.31.250.53
+      core-dns:
+        ipv4_address: 172.31.251.53
       dns-upstream: {}
     mem_limit: 128m
 
@@ -126,6 +147,102 @@ services:
       - ../secrets/keyring:/etc/perimetro/keyring:ro
     mem_limit: 128m
 
+  # --- Zona core ------------------------------------------------------------------
+
+  postgres:
+    <<: *hardening
+    image: postgres:16.16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+    user: "70:70"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --data-checksums"
+    command: ["postgres", "-c", "password_encryption=scram-sha-256", "-c", "log_connections=on",
+              "-c", "log_disconnections=on", "-c", "listen_addresses=*"]
+    secrets: [postgres_admin]
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+      - /var/run/postgresql:size=1m,uid=70,gid=70,mode=2775
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [core]
+    mem_limit: 512m
+
+  db-init:
+    <<: *core-app
+    restart: "no"
+    command: ["perimetro.db.cli", "init"]
+    # Grupo 70 só para ler a palavra-passe do superutilizador (0640 root:70).
+    group_add: ["70"]
+    environment:
+      <<: *core-env
+      PERIMETRO_SERVICE: db-init
+      PERIMETRO_DB_ADMIN_USER: postgres
+      PERIMETRO_DB_ADMIN_PASSWORD_FILE: /run/secrets/postgres_admin
+      PERIMETRO_DB_OWNER_PASSWORD_FILE: /run/secrets/postgres_owner
+    secrets: [postgres_admin, postgres_owner, postgres_app]
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [core]
+
+  api:
+    <<: *core-app
+    command: ["perimetro.api.main"]
+    environment:
+      <<: *core-env
+      PERIMETRO_SERVICE: api
+      PERIMETRO_RESOLVER: 172.31.251.53
+      PERIMETRO_OIDC_ISSUER: ${PERIMETRO_OIDC_ISSUER:-https://idp.invalid/realms/perimetro}
+      PERIMETRO_OIDC_AUDIENCE: ${PERIMETRO_OIDC_AUDIENCE:-perimetro-api}
+      PERIMETRO_OIDC_JWKS_URL: ${PERIMETRO_OIDC_JWKS_URL:-https://idp.invalid/realms/perimetro/protocol/openid-connect/certs}
+    secrets: [postgres_app]
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+    networks:
+      core: {}
+      core-dns: {}
+      edge: {}
+
+  orchestrator:
+    <<: *core-app
+    command: ["perimetro.orchestrator.service"]
+    environment:
+      <<: *core-env
+      PERIMETRO_SERVICE: orchestrator
+      PERIMETRO_RESOLVER: 172.31.251.53
+      PERIMETRO_BROKER_URL: redis://orchestrator@172.31.252.10:6379/0
+      PERIMETRO_BROKER_PASSWORD_FILE: /run/secrets/broker_orchestrator
+      PERIMETRO_SIGNING_KEY_FILE: /run/secrets/signing_key
+      PERIMETRO_SIGNING_KEY_ID: orq-1
+    secrets: [postgres_app, broker_orchestrator, signing_key]
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+      broker-scan: {condition: service_started}
+    networks: [core, core-dns, scan-broker]
+
+  processor:
+    <<: *core-app
+    command: ["perimetro.processor.service"]
+    environment:
+      <<: *core-env
+      PERIMETRO_SERVICE: processor
+      PERIMETRO_BROKER_URL: redis://processor@172.31.252.10:6379/0
+      PERIMETRO_BROKER_PASSWORD_FILE: /run/secrets/broker_processor
+      PERIMETRO_KEYRING_DIR: /etc/perimetro/keyring
+      PERIMETRO_KEK_FILE: /run/secrets/kek
+    secrets: [postgres_app, broker_processor, kek]
+    volumes:
+      - ../secrets/keyring:/etc/perimetro/keyring:ro
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+      broker-scan: {condition: service_started}
+    networks: [core, scan-broker]
+
 networks:
   scan-broker:
     internal: true
@@ -137,11 +254,30 @@ networks:
     ipam:
       config: [{subnet: 172.31.250.0/24}]
   dns-upstream: {}
+  core:
+    internal: true
+    ipam:
+      config: [{subnet: 172.31.253.0/24}]
+  core-dns:
+    internal: true
+    ipam:
+      config: [{subnet: 172.31.251.0/24}]
+  edge:
+    ipam:
+      config: [{subnet: 172.31.254.0/24}]
 
 volumes:
   broker-scan-data: {}
+  postgres-data: {}
 
 secrets:
+  postgres_admin: {file: ../secrets/postgres_admin.txt}
+  postgres_owner: {file: ../secrets/postgres_owner.txt}
+  postgres_app: {file: ../secrets/postgres_app.txt}
+  kek: {file: ../secrets/kek.b64}
+  signing_key: {file: ../secrets/signing-orq-1.pem}
+  broker_orchestrator: {file: ../secrets/broker_orchestrator.txt}
+  broker_processor: {file: ../secrets/broker_processor.txt}
   scan_broker_acl: {file: ../secrets/scan-broker.acl}
   broker_egress: {file: ../secrets/broker_egress.txt}
   broker_worker-ports: {file: ../secrets/broker_worker-ports.txt}

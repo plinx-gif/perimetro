@@ -15,7 +15,12 @@ from typing import Any
 
 from perimetro.core.sanitize import clean_text
 
-_STANDARD = frozenset(vars(logging.makeLogRecord({})).keys()) | {"message", "asctime"}
+# color_message: o uvicorn duplica a mensagem com códigos de cor de terminal.
+_STANDARD = frozenset(vars(logging.makeLogRecord({})).keys()) | {
+    "message",
+    "asctime",
+    "color_message",
+}
 _SENSITIVE = ("token", "password", "secret", "authorization", "key", "cookie")
 MAX_FIELDS = 32
 MAX_VALUE = 512

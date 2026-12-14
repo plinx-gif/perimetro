@@ -19,6 +19,15 @@ Corre no CI em cada push (`deploy/tests/lab_scan.sh`, job "zona de scan").
    HTTP 200 e o achado `git-config`, e prova que o alvo está inacessível ao worker antes
    do plano e depois da revogação.
 
+## Ponta a ponta pela API
+`deploy/tests/lab_api_e2e.sh` arranca a stack completa (core + zona de scan + lab) e
+`deploy/tests/api_e2e.py` faz o percurso de um cliente: organização criada pelo
+operador, domínio registado, TXT publicado (o resolver do lab é reiniciado), domínio
+verificado, scan pedido pela API, scan real, achado `git-config` em P1 na API. Verifica
+também 401 sem MFA, 404 entre organizações, scan recusado antes da verificação e que um
+worker não chega à BD, à API nem ao resolver core. O IdP é simulado com um JWKS local
+(`deploy/tests/lab_support.py`), só montado pela sobreposição do laboratório.
+
 ## O alvo
 `deploy/lab/target.py`: HTTPS na 443 com certificado gerado no arranque, cabeçalho
 `Server: nginx/1.18.0` e `/.git/config` exposto de propósito. Sem segredos: tudo o que

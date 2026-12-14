@@ -1,0 +1,209 @@
+"""Ponta a ponta pela API, com a stack completa e o alvo do laboratório.
+
+Fluxo real de um cliente: organização criada pelo operador -> admin regista o domínio
+-> publica o TXT -> verifica -> analista pede o scan -> orquestrador planeia e despacha
+-> egress abre -> nmap/httpx/nuclei reais -> processador grava -> achados na API.
+
+Também confirma, na stack real, as regras de acesso: sem MFA 401, viewer não pede
+scans (403), outra organização não vê nada (404).
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from lab_support import ISSUER, token, write_txt
+
+DEPLOY = Path(__file__).resolve().parents[1]
+COMPOSE = ["docker", "compose", "-f", "compose.yaml", "-f", "lab/compose.lab.yaml"]
+API = "http://127.0.0.1:8000"
+
+
+def compose(*args: str) -> str:
+    return subprocess.run(
+        [*COMPOSE, *args], cwd=DEPLOY, capture_output=True, text=True, check=True, timeout=300
+    ).stdout
+
+
+def create_org(name: str, admin_sub: str) -> str:
+    out = compose(
+        "run",
+        "--rm",
+        "--no-deps",
+        "-T",
+        "--entrypoint",
+        "python",
+        "processor",
+        "-I",
+        "-m",
+        "perimetro.db.cli",
+        "create-org",
+        name,
+        ISSUER,
+        admin_sub,
+    )
+    return out.strip().splitlines()[-1]
+
+
+def container_ip(service: str, network_suffix: str) -> str:
+    cid = compose("ps", "-q", service).strip()
+    out = subprocess.run(
+        ["docker", "inspect", "-f", "{{json .NetworkSettings.Networks}}", cid],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    for name, net in json.loads(out).items():
+        if name.endswith(network_suffix):
+            return str(net["IPAddress"])
+    raise SystemExit(f"sem IP de {service} em {network_suffix}")
+
+
+REACH = """
+import socket, sys
+for host, port in [tuple(x.split(":")) for x in sys.argv[1:]]:
+    try:
+        socket.create_connection((host, int(port)), timeout=4).close(); print("aberto", host, port)
+    except OSError as e:
+        print("fechado", host, port, type(e).__name__)
+"""
+
+
+def worker_reaches(*targets: str) -> list[str]:
+    out = compose(
+        "run",
+        "--rm",
+        "--no-deps",
+        "-T",
+        "--entrypoint",
+        "python",
+        "worker-vuln",
+        "-I",
+        "-c",
+        REACH,
+        *targets,
+    )
+    lines = out.splitlines()
+    if sum(line.startswith("fechado") for line in lines) + sum(
+        line.startswith("aberto") for line in lines
+    ) != len(targets):
+        raise SystemExit(f"FALHA: sonda incompleta: {out!r}")
+    return [line for line in lines if line.startswith("aberto")]
+
+
+def auth(sub: str, **kw: Any) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token(sub, **kw)}"}
+
+
+def wait_api() -> None:
+    for _ in range(90):
+        try:
+            if httpx.get(f"{API}/healthz", timeout=2).status_code == 200:
+                return
+        except httpx.HTTPError:
+            pass
+        time.sleep(1)
+    raise SystemExit("FALHA: a API não arrancou")
+
+
+def main() -> int:
+    ok = True
+
+    def check(cond: bool, what: str) -> None:
+        nonlocal ok
+        print(("ok    " if cond else "FALHA ") + what)
+        ok = ok and cond
+
+    wait_api()
+    # Um worker comprometido não chega à zona core: BD, API, orquestrador, resolver core.
+    core = [
+        f"{container_ip('postgres', '_core')}:5432",
+        f"{container_ip('api', '_edge')}:8000",
+        f"{container_ip('api', '_core')}:8000",
+        f"{container_ip('processor', '_core')}:5432",
+        "172.31.251.53:53",
+    ]
+    opened = worker_reaches(*core)
+    check(opened == [], f"worker não chega à zona core {core}: {opened}")
+
+    org = create_org("Lab A", "admin-a")
+    other = create_org("Lab B", "admin-b")
+    c = httpx.Client(base_url=API, timeout=30)
+
+    check(
+        c.get(f"/v1/orgs/{org}/domains", headers=auth("admin-a", mfa=False)).status_code == 401,
+        "token sem MFA recusado (401)",
+    )
+    check(
+        c.get(f"/v1/orgs/{org}/domains", headers=auth("admin-b")).status_code == 404,
+        "admin de outra organização recebe 404",
+    )
+
+    r = c.post(f"/v1/orgs/{org}/domains", json={"name": "example.com"}, headers=auth("admin-a"))
+    check(r.status_code == 201, f"domínio registado ({r.status_code})")
+    domain = r.json()
+    r = c.post(
+        f"/v1/orgs/{org}/scans",
+        json={"domain_id": domain["id"], "hostnames": ["alvo.example.com"]},
+        headers=auth("admin-a"),
+    )
+    check(r.status_code == 409, "scan recusado antes da verificação TXT")
+
+    # O cliente publica o TXT (o resolver do lab é reiniciado para o carregar).
+    write_txt(domain["txt_record_value"])
+    compose("restart", "resolver")
+    time.sleep(2)
+    r = c.post(f"/v1/orgs/{org}/domains/{domain['id']}/verify", headers=auth("admin-a"))
+    check(r.json().get("status") == "verified", f"domínio verificado: {r.json()}")
+
+    r = c.post(
+        f"/v1/orgs/{org}/scans",
+        json={"domain_id": domain["id"], "hostnames": ["alvo.example.com"]},
+        headers=auth("admin-a"),
+    )
+    check(r.status_code == 202, f"scan pedido ({r.status_code})")
+    scan = r.json()
+    check(
+        c.get(f"/v1/orgs/{other}/scans/{scan['id']}", headers=auth("admin-b")).status_code == 404,
+        "scan invisível para outra organização",
+    )
+
+    deadline = time.monotonic() + 20 * 60
+    state: dict[str, Any] = scan
+    while time.monotonic() < deadline:
+        state = c.get(f"/v1/orgs/{org}/scans/{scan['id']}", headers=auth("admin-a")).json()
+        if state["status"] in ("done", "failed"):
+            break
+        time.sleep(10)
+    print("scan:", state)
+    check(state["status"] == "done", "scan terminou com sucesso")
+    check(
+        sorted(s["tool"] for s in state.get("steps", [])) == ["httpx", "nmap", "nuclei"]
+        and all(s["status"] == "ok" for s in state.get("steps", [])),
+        "3 passos ok",
+    )
+
+    findings = c.get(f"/v1/orgs/{org}/findings", headers=auth("admin-a")).json()
+    print("achados:", [(f["rule"], f["tier"], f["confidence"]) for f in findings])
+    check(
+        any(f["rule"] == "git-config" and f["tier"] == "P1" for f in findings),
+        "/.git/config exposto encontrado como P1",
+    )
+    check(
+        c.get(f"/v1/orgs/{other}/findings", headers=auth("admin-b")).json() == [],
+        "outra organização não vê achados",
+    )
+    print("RESULTADO:", "OK" if ok else "FALHA")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

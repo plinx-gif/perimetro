@@ -32,3 +32,13 @@ def test_sensitive_fields_are_masked() -> None:
 
 def test_long_values_are_truncated() -> None:
     assert len(str(_format("x", campo="a" * 10_000)["campo"])) == 512
+
+
+def test_uvicorn_color_message_is_dropped() -> None:
+    import json
+    import logging
+
+    from perimetro.core.logs import JsonFormatter
+
+    record = logging.makeLogRecord({"msg": "pronto", "color_message": "\x1b[32mpronto\x1b[0m"})
+    assert "color_message" not in json.loads(JsonFormatter().format(record))

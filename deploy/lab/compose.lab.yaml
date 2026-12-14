@@ -14,6 +14,22 @@ services:
     entrypoint: ["unbound", "-d", "-c", "/etc/unbound/lab.conf"]
     volumes:
       - ./lab/unbound-lab.conf:/etc/unbound/lab.conf:ro
+      - ../secrets/lab/unbound:/etc/unbound/lab.d:ro
+
+  # API com JWKS local (IdP de teste) e porta só em 127.0.0.1 para o teste ponta a ponta.
+  api:
+    environment:
+      PERIMETRO_OIDC_ISSUER: https://idp.lab.invalid/realms/lab
+      PERIMETRO_OIDC_JWKS_FILE: /etc/perimetro/lab-jwks.json
+    volumes:
+      - ../secrets/lab/jwks.json:/etc/perimetro/lab-jwks.json:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  orchestrator:
+    environment:
+      PERIMETRO_ALLOW_LAB: "1"
+      PERIMETRO_LAB_NETWORKS: 172.31.250.100/32
 
   worker-ports:
     environment:

@@ -5,9 +5,10 @@ expostos de um domínio verificado, identifica serviços e versões e prioriza o
 primeiro com base em exploração real (CISA KEV), probabilidade de exploração (FIRST EPSS)
 e gravidade (CVSS).
 
-> Estado: **fases 1a a 1c concluídas** (núcleo de segurança, dados e API, zona de scan).
-> Ainda sem binários das ferramentas nas imagens, sem interface e sem relatórios (fase
-> 1d). Use apenas contra domínios que controla e com autorização do titular.
+> Estado: **fase 1d em curso.** Stack completa no Compose com scan real ponta a ponta
+> pela API (testado no CI contra um laboratório). Ainda sem interface web, sem
+> exportação e sem proxy TLS. Use apenas contra domínios que controla e com autorização
+> do titular.
 
 ## Princípios
 
@@ -30,14 +31,15 @@ e gravidade (CVSS).
 src/perimetro/core/          domínio, verificação TXT, política de rede, plano assinado,
                              cifra por tenant, sanitização, registos JSON, filas
 src/perimetro/db/            migrações, papéis, RLS forçada, sessão por tenant
-src/perimetro/api/           API FastAPI: OIDC com MFA, RBAC, domínios
-src/perimetro/orchestrator/  planeamento (DNS, FCrDNS, wildcard) e envio dos planos
+src/perimetro/api/           API FastAPI: OIDC com MFA, RBAC, domínios, scans, achados
+src/perimetro/orchestrator/  fila de scans, planeamento (DNS, FCrDNS, wildcard), envio
+src/perimetro/processor/     resultados validados contra o plano, gravados com prioridade
 src/perimetro/worker/        execução dos passos com revalidação DNS e revogação
 src/perimetro/egress/        controlador nftables (allowlist por plano, 24 h por IP)
-src/perimetro/scanners/      construção de comandos, runner isolado, parser do Nmap
+src/perimetro/scanners/      comandos, runner isolado, parsers nmap/httpx/nuclei
 src/perimetro/intel/         feeds KEV/EPSS validados e motor de priorização
 deploy/                      Compose endurecido, Dockerfiles, nftables, Unbound, ACL do
-                             broker, teste de worker comprometido
+                             broker, laboratório e testes com contentores reais
 docs/                        modelo de ameaças, ADR, matriz ASVS L2, plano de fases
 ```
 
@@ -56,6 +58,21 @@ pip-audit
 export PERIMETRO_TEST_ADMIN_DSN="host=localhost user=postgres password=... dbname=postgres"
 # Zona de scan em contentores reais (root, Docker e nftables):
 sudo env "PATH=$PATH" bash deploy/tests/compromised_worker.sh
+sudo env "PATH=$PATH" bash deploy/tests/lab_scan.sh        # scan real ao laboratório
+sudo env "PATH=$PATH" bash deploy/tests/lab_api_e2e.sh     # stack completa pela API
+```
+
+## Instalação (auto-alojada)
+
+```bash
+sudo bash deploy/scripts/host_prereqs.sh                 # br_netfilter (obrigatório)
+sudo python3 deploy/scripts/init_secrets.py secrets      # segredos 0600/0640 por serviço
+sudo nft -f deploy/nftables/scan-egress.nft              # egress da zona de scan
+export PERIMETRO_OIDC_ISSUER=https://idp.exemplo.pt/realms/perimetro
+export PERIMETRO_OIDC_JWKS_URL=$PERIMETRO_OIDC_ISSUER/protocol/openid-connect/certs
+docker compose -f deploy/compose.yaml up -d --build
+docker compose -f deploy/compose.yaml run --rm --entrypoint python processor \
+  -I -m perimetro.db.cli create-org "Empresa" "$PERIMETRO_OIDC_ISSUER" "<sub do admin>"
 ```
 
 ## Licença

@@ -114,9 +114,9 @@ jobs:
         run: '"$RUNNER_TEMP/gitleaks" git --redact --verbose --exit-code 1 .'
 
   scan-zone:
-    name: contentores e zona de scan (Hadolint, Trivy, worker comprometido)
+    name: contentores, zona de scan e ponta a ponta (Hadolint, Trivy, worker comprometido, lab)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -152,7 +152,8 @@ jobs:
           TRIVY: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
         run: |
           mkdir -p "$RUNNER_TEMP/scan"
-          for img in perimetro/worker:dev perimetro/egress:dev perimetro/unbound:dev \
+          for img in perimetro/app:dev perimetro/worker:dev perimetro/egress:dev perimetro/unbound:dev \
+                     postgres:16.16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6 \
                      redis:8.4-alpine@sha256:0c0e8ac24792a847348f32f0f319315f450ce05b497cc5ca73aaaa60021e3b45; do
             name=$(echo "$img" | tr '/:@' '___')
             docker pull -q "$img" 2>/dev/null || true
@@ -171,3 +172,6 @@ jobs:
       - name: scan real ao laboratório (nmap, httpx e nuclei reais, egress por plano)
         timeout-minutes: 25
         run: sudo env "PATH=$PATH" bash deploy/tests/lab_scan.sh
+      - name: ponta a ponta pela API (stack completa, scan real ao laboratório)
+        timeout-minutes: 25
+        run: sudo env "PATH=$PATH" bash deploy/tests/lab_api_e2e.sh

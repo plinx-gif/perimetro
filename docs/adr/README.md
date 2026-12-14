@@ -16,3 +16,4 @@ substitui-se por outra que a declare obsoleta.
 | [0008](0008-cifra-de-envelope-por-tenant.md) | Cifra de envelope por tenant para as provas dos achados | Aceite |
 | [0009](0009-zona-de-scan-implementada.md) | Zona de scan: broker com ACL, controlador de egress e resolver recursivo | Aceite |
 | [0010](0010-ferramentas-dos-workers.md) | Ferramentas dos workers: proveniência fixada e naabu fora do MVP | Aceite |
+| [0011](0011-zona-core-no-compose.md) | Zona core no Compose (API, orquestrador, processador, PostgreSQL) | Aceite |

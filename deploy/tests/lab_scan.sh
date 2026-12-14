@@ -10,6 +10,7 @@ COMPOSE=(docker compose -f compose.yaml -f lab/compose.lab.yaml)
 
 bash scripts/host_prereqs.sh
 python3 scripts/init_secrets.py "$ROOT/secrets" >/dev/null
+python3 -I tests/lab_support.py prepare
 nft delete table inet perimetro_scan 2>/dev/null || true
 nft -f nftables/scan-egress.nft
 bash lab/lab-nft.sh

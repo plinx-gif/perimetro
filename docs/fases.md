@@ -9,7 +9,7 @@ estrito, bandit, Semgrep, CodeQL, gitleaks, pip-audit) e revisão de código.
 | 1a | Núcleo de segurança: domínio e PSL, verificação TXT, política de rede de 3 estados, plano assinado Ed25519 com key_id e parâmetros com tetos, construção de comandos, validação de URL, runner isolado, parser Nmap, sanitização, feeds KEV/EPSS, priorização | 204 testes, cobertura dos vetores da revisão red team | Feita |
 | 1b | Modelo de dados canónico, migrações, PostgreSQL com FORCE RLS e dois papéis, API FastAPI com OIDC e RBAC, testes de isolamento com dois tenants | 259 testes; IDOR, RBAC, autenticação e pool concorrente contra PostgreSQL real no CI | Feita |
 | 1c | Orquestrador, broker de scan com ACL por papel, workers por função em contentores endurecidos, controlador de egress, resolver endurecido | Worker comprometido em contentores reais no CI (38 tentativas bloqueadas e visíveis nos contadores nftables), caos DNS, ponta a ponta | Feita |
-| 1d | Binários das ferramentas na imagem dos workers (versões e SHA-256 fixos), laboratório Docker, API e orquestrador no Compose, processador, painel React, relatório PDF sem rede, exportação CSV | ZAP baseline sem alertas altos | Seguinte |
+| 1d | Binários das ferramentas na imagem dos workers (versões e SHA-256 fixos), laboratório Docker, API e orquestrador no Compose, processador, painel React, relatório PDF sem rede, exportação CSV | ZAP baseline sem alertas altos | Em curso: ferramentas, laboratório, processador e stack completa feitos |
 | 2 | Diferenças entre scans, agendamento, alertas, TLS e cabeçalhos, relatórios executivos | v1.0 com SBOM e imagens assinadas | Por fazer |
 
 ## Rastreabilidade das 8 lacunas da revisão red team

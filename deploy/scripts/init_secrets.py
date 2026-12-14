@@ -27,6 +27,10 @@ HERE = Path(__file__).resolve().parent
 # Grupo que pode ler cada segredo montado no contentor (o Compose sem Swarm monta os
 # ficheiros com o dono e as permissões do anfitrião). 0640 + grupo do serviço.
 SERVICE_GID = {
+    "postgres_admin.txt": 70,  # postgres:alpine; o db-init entra no grupo 70 (group_add)
+    "postgres_owner.txt": 10001,
+    "postgres_app.txt": 10001,
+    "signing-orq-1.pem": 10001,  # só montado no orquestrador
     "scan-broker.acl": 1000,  # redis:alpine
     "broker_worker-ports.txt": 10001,
     "broker_worker-web.txt": 10001,
@@ -45,7 +49,17 @@ def _write(path: Path, data: bytes) -> None:
         fh.write(data)
 
 
+# Ficheiros que têm de pertencer ao utilizador do serviço (load_master_key exige dono e
+# 0400/0600). Só montados no processador.
+SERVICE_OWNER = {"kek.b64": 10001}
+
+
 def _share_with_service(path: Path) -> None:
+    owner = SERVICE_OWNER.get(path.name)
+    if owner is not None and os.geteuid() == 0:
+        os.chown(path, owner, owner)
+        path.chmod(0o400)
+        return
     gid = SERVICE_GID.get(path.name)
     if gid is None:
         return
