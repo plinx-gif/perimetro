@@ -1,0 +1,8 @@
+# Analisa o código que é distribuído. Os testes criam de propósito condições inseguras
+# (ficheiros com permissões fracas, tokens forjados) para provar que são recusadas, e
+# não são distribuídos; continuam cobertos por ruff, mypy e Semgrep (igual ao bandit).
+name: perimetro
+paths:
+  - src
+paths-ignore:
+  - tests
