@@ -11,3 +11,6 @@ build/
 .env
 *.pem
 *.key
+
+# Segredos gerados por deploy/scripts/init_secrets.py
+/secrets/

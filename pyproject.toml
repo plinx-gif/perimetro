@@ -19,6 +19,7 @@ dependencies = [
     "psycopg[binary,pool]>=3.2",
     "pydantic>=2.9",
     "pyjwt[crypto]>=2.10",
+    "redis>=8.2",
 ]
 
 [project.optional-dependencies]
@@ -50,6 +51,8 @@ ignore = ["PLR2004", "TRY003"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S104", "S105", "S106", "S108", "E501", "PLR0913", "PLC0415"]
+# Sondas e testes de integração da implantação: correm como root, de propósito.
+"deploy/tests/**" = ["S101", "S108", "S603", "S607", "E501", "T201", "PLR0912", "PLR0915"]
 
 [tool.mypy]
 python_version = "3.12"

@@ -152,7 +152,8 @@ def nuclei_scan(manifest: Manifest, hostname: str, ip: str, port: int = 443) -> 
             "nuclei",
             "-u",
             f"{scheme}://{hostname}:{port}",
-            # O resolver da zona de scan só responde com o IP fixado no plano.
+            # O nuclei resolve o nome no resolver fixado; se a resposta não for um IP do
+            # plano, o nftables recusa a ligação (allowlist por plano, ADR 0006).
             # Templates de uma versão fixa, validada no laboratório antes de ser promovida.
             "-t",
             f"{NUCLEI_TEMPLATES_ROOT}/{manifest.parameters.nuclei_templates_version}",

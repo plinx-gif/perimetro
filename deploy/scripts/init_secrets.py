@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Gera os segredos de uma instalação nova em ./secrets (0700/0600) e a ACL do broker.
+
+Uso: python3 deploy/scripts/init_secrets.py [diretório]   (por omissão: ./secrets)
+
+Não reescreve segredos existentes. Nada daqui vai para o git (.gitignore).
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import os
+import re
+import secrets
+import sys
+from pathlib import Path
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+ROLES = ("orchestrator", "egress", "worker-ports", "worker-web", "worker-vuln")
+KEY_ID = "orq-1"
+HERE = Path(__file__).resolve().parent
+
+
+# Grupo que pode ler cada segredo montado no contentor (o Compose sem Swarm monta os
+# ficheiros com o dono e as permissões do anfitrião). 0640 + grupo do serviço.
+SERVICE_GID = {
+    "scan-broker.acl": 1000,  # redis:alpine
+    "broker_worker-ports.txt": 10001,
+    "broker_worker-web.txt": 10001,
+    "broker_worker-vuln.txt": 10001,
+    "broker_orchestrator.txt": 10001,
+}
+
+
+def _write(path: Path, data: bytes) -> None:
+    if path.exists():
+        return
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+
+
+def _share_with_service(path: Path) -> None:
+    gid = SERVICE_GID.get(path.name)
+    if gid is None:
+        return
+    if os.geteuid() != 0:
+        print(f"aviso: corra como root para dar acesso ao grupo {gid} em {path.name}")
+        return
+    os.chown(path, 0, gid)
+    path.chmod(0o640)
+
+
+def main(target: Path) -> None:
+    target.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name in ("postgres_admin", "postgres_owner", "postgres_app"):
+        _write(target / f"{name}.txt", secrets.token_urlsafe(32).encode())
+    _write(target / "kek.b64", base64.b64encode(secrets.token_bytes(32)))
+    keyring = target / "keyring"
+    keyring.mkdir(mode=0o755, exist_ok=True)
+    signing = target / f"signing-{KEY_ID}.pem"
+    if not signing.exists():
+        key = Ed25519PrivateKey.generate()
+        _write(
+            signing,
+            key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            ),
+        )
+        (keyring / f"{KEY_ID}.pub").write_bytes(
+            key.public_key().public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+            )
+        )
+    acl = (HERE.parent / "redis" / "scan-broker.acl.template").read_text()
+    for role in ROLES:
+        path = target / f"broker_{role}.txt"
+        _write(path, secrets.token_urlsafe(32).encode())
+        digest = hashlib.sha256(path.read_bytes().strip()).hexdigest()
+        acl = acl.replace(f"@HASH_{role}@", digest)
+    if re.search(r"@HASH_[a-z-]+@", acl):
+        raise SystemExit("modelo de ACL com papéis desconhecidos")
+    # O formato de ACL do Redis não aceita comentários: ficam só no modelo.
+    acl = "".join(line + "\n" for line in acl.splitlines() if line and not line.startswith("#"))
+    acl_path = target / "scan-broker.acl"
+    acl_path.unlink(missing_ok=True)
+    _write(acl_path, acl.encode())
+    target.chmod(0o711)  # os contentores atravessam o diretório; não o listam
+    for path in target.iterdir():
+        if path.is_file():
+            _share_with_service(path)
+    print(f"segredos em {target}")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]) if len(sys.argv) > 1 else Path("secrets"))
