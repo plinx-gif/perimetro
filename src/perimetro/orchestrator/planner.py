@@ -6,10 +6,16 @@ o estado de autorização com ``netpolicy.decide`` e atribui ferramentas por est
 * ACTIVE: descoberta de portas, identificação de serviços e nuclei;
 * PASSIVE: apenas uma sonda HTTP leve (httpx), sem varrimento de portas;
 * NONE: fica fora do plano e o motivo é devolvido para o relatório.
+
+Antes de planear, o TXT de verificação é consultado outra vez: um domínio que expirou e
+foi registado por outra pessoa, ou cujo TXT foi retirado, deixa de ser analisado.
+Domínios com DNS wildcard têm um teto de nomes por IP wildcard, para que um ``*``
+não transforme um scan em milhares de alvos.
 """
 
 from __future__ import annotations
 
+import secrets
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -27,6 +33,12 @@ from perimetro.core.manifest import (
     sign,
 )
 from perimetro.core.netpolicy import AuthorizationState, ScopePolicy, decide
+from perimetro.core.verification import (
+    TxtLookup,
+    VerificationChallenge,
+    VerificationStatus,
+    check_challenge,
+)
 from perimetro.orchestrator.resolution import Resolver, confirmed_ptr_names
 
 TOOLS_BY_STATE: dict[AuthorizationState, tuple[Tool, ...]] = {
@@ -34,6 +46,12 @@ TOOLS_BY_STATE: dict[AuthorizationState, tuple[Tool, ...]] = {
     AuthorizationState.PASSIVE: (Tool.HTTPX,),
 }
 MAX_HOSTNAMES = 512
+MAX_NAMES_PER_WILDCARD_IP = 8
+WILDCARD_PROBES = 2
+
+
+class PlanningError(Exception):
+    """O scan não pode ser planeado (por exemplo, verificação TXT já não é válida)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,9 +93,30 @@ def _candidates(policy: ScopePolicy, hostnames: Iterable[str]) -> tuple[list[str
     return unique, skipped
 
 
+def _wildcard_ips(resolver: Resolver, scope: str) -> frozenset[str]:
+    """IP devolvidos para nomes aleatórios do âmbito (vazio se não houver wildcard)."""
+    found: set[str] = set()
+    for _ in range(WILDCARD_PROBES):
+        probe = f"perimetro-wc-{secrets.token_hex(8)}.{scope}"
+        found.update(str(ip) for ip in resolver.resolve(probe).ips)
+    return frozenset(found)
+
+
+def require_current_verification(
+    policy: ScopePolicy, challenge: VerificationChallenge, txt_lookup: TxtLookup
+) -> None:
+    if challenge.domain != policy.verified_scope:
+        raise PlanningError("o desafio não corresponde ao âmbito do plano")
+    status = check_challenge(challenge, txt_lookup)
+    if status is not VerificationStatus.VERIFIED:
+        raise PlanningError(f"verificação TXT já não é válida ({status.value})")
+
+
 def plan_job(  # noqa: PLR0913 - argumentos só por nome
     *,
     policy: ScopePolicy,
+    challenge: VerificationChallenge,
+    txt_lookup: TxtLookup,
     hostnames: Iterable[str],
     resolver: Resolver,
     key: SigningKey,
@@ -87,8 +126,14 @@ def plan_job(  # noqa: PLR0913 - argumentos só por nome
     ttl: timedelta = timedelta(hours=1),
     now: datetime | None = None,
 ) -> PlannedJob | None:
-    """Devolve o plano assinado, ou None se nenhum alvo for autorizado."""
+    """Devolve o plano assinado, ou None se nenhum alvo for autorizado.
+
+    Levanta PlanningError se a verificação TXT do domínio já não for válida.
+    """
+    require_current_verification(policy, challenge, txt_lookup)
     names, skipped = _candidates(policy, hostnames)
+    wildcard = _wildcard_ips(resolver, policy.verified_scope)
+    per_wildcard_ip: dict[str, int] = {}
     targets: list[Target] = []
     for host in names:
         resolution = resolver.resolve(host)
@@ -96,12 +141,18 @@ def plan_job(  # noqa: PLR0913 - argumentos só por nome
             skipped.append(Skipped(host, None, "sem registos A/AAAA"))
             continue
         for ip in resolution.ips:
+            if str(ip) in wildcard:
+                count = per_wildcard_ip.get(str(ip), 0)
+                if count >= MAX_NAMES_PER_WILDCARD_IP:
+                    skipped.append(Skipped(host, str(ip), "DNS wildcard: teto de nomes por IP"))
+                    continue
+                per_wildcard_ip[str(ip)] = count + 1
             decision = decide(
                 policy,
                 host,
                 ip,
                 cname_chain=resolution.cname_chain,
-                confirmed_ptr_names=confirmed_ptr_names(resolver, ip),
+                confirmed_ptr_names=confirmed_ptr_names(resolver, ip, policy.verified_scope),
             )
             if decision.state is AuthorizationState.NONE:
                 skipped.append(Skipped(host, str(ip), decision.reason))

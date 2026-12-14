@@ -17,8 +17,9 @@ from perimetro.core import manifest as m
 from perimetro.core.netpolicy import AuthorizationState as S
 from perimetro.core.netpolicy import IPAddress, ScopePolicy
 from perimetro.core.nonces import RedisNonceStore
+from perimetro.core.verification import VerificationChallenge
 from perimetro.egress.controller import EgressError, grant_for, handle_plan, nft_batch
-from perimetro.orchestrator.planner import plan_job
+from perimetro.orchestrator.planner import PlanningError, plan_job
 from perimetro.orchestrator.resolution import Resolution, confirmed_ptr_names
 from perimetro.scanners.commands import Command
 from perimetro.scanners.runner import RunResult
@@ -29,6 +30,14 @@ KEYRING = {"orq-1": KEY.signer.public_key()}
 NOW = datetime(2026, 12, 14, 20, 0, tzinfo=UTC)
 OWNED = "81.92.200.10"  # dentro do bloco declarado 81.92.0.0/16
 FOREIGN = "93.184.216.34"  # IP público sem prova de propriedade
+CHALLENGE = VerificationChallenge(domain="exemplo.pt", token="t" * 43)
+
+
+def TXT_OK(name: str) -> list[bytes]:  # noqa: N802 - constante de teste
+    assert name == CHALLENGE.record_name
+    return [CHALLENGE.record_value.encode()]
+
+
 POLICY = ScopePolicy(
     verified_scope="exemplo.pt",
     declared_networks=(ipaddress.ip_network("81.92.0.0/16"),),
@@ -71,6 +80,8 @@ class RecordingRunner:
 
 def _plan(resolver: FakeResolver, hosts: Sequence[str]) -> str:
     planned = plan_job(
+        challenge=CHALLENGE,
+        txt_lookup=TXT_OK,
         policy=POLICY,
         hostnames=hosts,
         resolver=resolver,
@@ -97,6 +108,8 @@ def test_planner_assigns_tools_by_authorization_state() -> None:
         cnames={"cdn.exemplo.pt": ("exemplo.cloudfront.net",)},
     )
     planned = plan_job(
+        challenge=CHALLENGE,
+        txt_lookup=TXT_OK,
         policy=POLICY,
         hostnames=[
             "WWW.exemplo.pt",
@@ -131,6 +144,8 @@ def test_planner_returns_none_without_authorized_targets() -> None:
     resolver = FakeResolver({"www.exemplo.pt": [["127.0.0.1"]]})
     assert (
         plan_job(
+            challenge=CHALLENGE,
+            txt_lookup=TXT_OK,
             policy=POLICY,
             hostnames=["www.exemplo.pt"],
             resolver=resolver,
@@ -147,9 +162,9 @@ def test_ptr_counts_only_when_forward_confirmed() -> None:
     ip = ipaddress.ip_address(FOREIGN)
     # PTR mentiroso: aponta para um nome do âmbito que não resolve para este IP.
     liar = FakeResolver({"mail.exemplo.pt": [[OWNED]]}, ptrs={FOREIGN: ["mail.exemplo.pt"]})
-    assert confirmed_ptr_names(liar, ip) == ()
+    assert confirmed_ptr_names(liar, ip, "exemplo.pt") == ()
     honest = FakeResolver({"mail.exemplo.pt": [[FOREIGN]]}, ptrs={FOREIGN: ["mail.exemplo.pt"]})
-    assert confirmed_ptr_names(honest, ip) == ("mail.exemplo.pt",)
+    assert confirmed_ptr_names(honest, ip, "exemplo.pt") == ("mail.exemplo.pt",)
 
 
 # --- Worker comprometido ou enganado ---------------------------------------------
@@ -271,6 +286,8 @@ def test_dns_chaos_ttl1_alternating_answers() -> None:
     # Resposta alterna a cada consulta entre o IP legítimo e o endpoint de metadados.
     chaos = FakeResolver({"www.exemplo.pt": [[OWNED], ["169.254.169.254"]]})
     planned = plan_job(
+        challenge=CHALLENGE,
+        txt_lookup=TXT_OK,
         policy=POLICY,
         hostnames=["www.exemplo.pt"],
         resolver=chaos,
@@ -291,6 +308,8 @@ def test_dns_chaos_ttl1_alternating_answers() -> None:
     only_meta = FakeResolver({"www.exemplo.pt": [["169.254.169.254"]]})
     assert (
         plan_job(
+            challenge=CHALLENGE,
+            txt_lookup=TXT_OK,
             policy=POLICY,
             hostnames=["www.exemplo.pt"],
             resolver=only_meta,
@@ -412,6 +431,8 @@ def test_redis_nonce_store() -> None:
 def test_out_of_scope_names_are_never_resolved() -> None:
     resolver = FakeResolver({"www.exemplo.pt": [[OWNED]]})
     plan_job(
+        challenge=CHALLENGE,
+        txt_lookup=TXT_OK,
         policy=POLICY,
         hostnames=["www.exemplo.pt", "vitima.org", "169.254.169.254"],
         resolver=resolver,
@@ -420,4 +441,82 @@ def test_out_of_scope_names_are_never_resolved() -> None:
         org_id=uuid.uuid4(),
         now=NOW,
     )
-    assert set(resolver.queries) == {"www.exemplo.pt"}
+    # Só nomes do âmbito: o alvo e as sondas de wildcard (nomes aleatórios do âmbito).
+    assert {q for q in resolver.queries if not q.startswith("perimetro-wc-")} == {"www.exemplo.pt"}
+    assert all(q.endswith(".exemplo.pt") for q in resolver.queries)
+
+
+# --- Revisão de fecho da fase 1 ----------------------------------------------------
+
+
+def _plan_kwargs(resolver: FakeResolver) -> dict[str, object]:
+    return {
+        "policy": POLICY,
+        "hostnames": ["www.exemplo.pt"],
+        "resolver": resolver,
+        "key": KEY,
+        "job_id": uuid.uuid4(),
+        "org_id": uuid.uuid4(),
+        "now": NOW,
+    }
+
+
+@pytest.mark.parametrize(
+    "records",
+    [[], [b"perimetro-verify=outro"], None],  # TXT retirado, TXT de outra pessoa, resolver em falha
+)
+def test_txt_is_revalidated_before_every_plan(records: list[bytes] | None) -> None:
+    import dns.exception
+
+    def lookup(_: str) -> list[bytes]:
+        if records is None:
+            raise dns.exception.Timeout
+        return records
+
+    resolver = FakeResolver({"www.exemplo.pt": [[OWNED]]})
+    with pytest.raises(PlanningError, match="TXT"):
+        plan_job(challenge=CHALLENGE, txt_lookup=lookup, **_plan_kwargs(resolver))  # type: ignore[arg-type]
+    assert resolver.queries == []  # nem chega a resolver alvos
+
+
+def test_challenge_must_match_policy_scope() -> None:
+    other = VerificationChallenge(domain="outro.pt", token="t" * 43)
+    with pytest.raises(PlanningError, match="âmbito"):
+        plan_job(
+            challenge=other,
+            txt_lookup=lambda _: [other.record_value.encode()],
+            **_plan_kwargs(FakeResolver({})),
+        )  # type: ignore[arg-type]
+
+
+class WildcardResolver(FakeResolver):
+    def resolve(self, hostname: str) -> Resolution:
+        self.queries.append(hostname)
+        if hostname.endswith(".exemplo.pt"):
+            return Resolution(hostname, (ipaddress.ip_address(OWNED),), ())
+        return Resolution(hostname, (), ())
+
+
+def test_dns_wildcard_is_capped() -> None:
+    resolver = WildcardResolver({})
+    hosts = [f"h{i}.exemplo.pt" for i in range(100)]
+    planned = plan_job(
+        challenge=CHALLENGE,
+        txt_lookup=TXT_OK,
+        policy=POLICY,
+        hostnames=hosts,
+        resolver=resolver,
+        key=KEY,
+        job_id=uuid.uuid4(),
+        org_id=uuid.uuid4(),
+        now=NOW,
+    )
+    assert planned is not None
+    assert len(planned.targets) == 8
+    assert sum(s.reason.startswith("DNS wildcard") for s in planned.skipped) == 92
+
+
+def test_out_of_scope_ptr_names_are_not_resolved() -> None:
+    resolver = FakeResolver({"vitima.org": [[FOREIGN]]}, ptrs={FOREIGN: ["vitima.org"]})
+    assert confirmed_ptr_names(resolver, ipaddress.ip_address(FOREIGN), "exemplo.pt") == ()
+    assert resolver.queries == []

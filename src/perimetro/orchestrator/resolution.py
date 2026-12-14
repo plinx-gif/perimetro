@@ -20,7 +20,7 @@ import dns.name
 import dns.resolver
 import dns.reversename
 
-from perimetro.core.domain import normalize_hostname
+from perimetro.core.domain import is_within_scope, normalize_hostname
 from perimetro.core.errors import InvalidDomainError
 from perimetro.core.netpolicy import IPAddress
 
@@ -81,13 +81,19 @@ class DnsResolver:
         return [str(r.target).rstrip(".").lower() for r in answer][:MAX_PTR_NAMES]
 
 
-def confirmed_ptr_names(resolver: Resolver, ip: IPAddress) -> tuple[str, ...]:
-    """Nomes PTR do IP que, resolvidos, voltam a dar o mesmo IP (FCrDNS)."""
+def confirmed_ptr_names(resolver: Resolver, ip: IPAddress, scope: str) -> tuple[str, ...]:
+    """Nomes PTR do IP, dentro do âmbito, que resolvidos voltam a dar o mesmo IP (FCrDNS).
+
+    Nomes PTR fora do âmbito nem são resolvidos: o PTR é escolhido pelo dono do IP, e o
+    Orquestrador não faz consultas DNS a nomes arbitrários.
+    """
     confirmed: list[str] = []
     for name in list(resolver.ptr(ip))[:MAX_PTR_NAMES]:
         try:
             host = normalize_hostname(name)
         except InvalidDomainError:
+            continue
+        if not is_within_scope(host, scope):
             continue
         if ip in resolver.resolve(host).ips:
             confirmed.append(host)
