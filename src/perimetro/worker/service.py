@@ -22,6 +22,7 @@ import redis
 from pydantic import ValidationError
 
 from perimetro.core.keys import load_keyring
+from perimetro.core.logs import setup_logging
 from perimetro.core.manifest import Keyring
 from perimetro.core.nonces import RedisNonceStore, RedisRevocationReader
 from perimetro.core.queue import (
@@ -94,7 +95,7 @@ def connect(url: str, password_file: Path) -> redis.Redis:
 
 
 def main() -> None:  # pragma: no cover - processo de longa duração, testado no Compose
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    setup_logging()
     role = WorkerRole(os.environ["PERIMETRO_ROLE"])
     client = connect(
         os.environ["PERIMETRO_BROKER_URL"], Path(os.environ["PERIMETRO_BROKER_PASSWORD_FILE"])

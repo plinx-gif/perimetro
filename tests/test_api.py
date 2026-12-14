@@ -378,3 +378,39 @@ def test_findings_empty_list(
     api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]
 ) -> None:
     assert api[0].get(f"/v1/orgs/{world['a']}/findings", headers=_auth("viewer_a")).json() == []
+
+
+def test_auth_failures_are_logged_without_token(
+    api: tuple[TestClient, Database, FakeTxt],
+    world: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    token = make_token("admin_a", amr=["pwd"])
+    with caplog.at_level("WARNING", logger="perimetro.security"):
+        api[0].get(f"/v1/orgs/{world['a']}/domains", headers={"Authorization": f"Bearer {token}"})
+        api[0].get(f"/v1/orgs/{world['b']}/domains", headers=_auth("admin_a"))
+        api[0].post(
+            f"/v1/orgs/{world['a']}/domains", json={"name": "x.pt"}, headers=_auth("viewer_a")
+        )
+    messages = [r.getMessage() for r in caplog.records]
+    assert "autenticação recusada" in messages
+    assert "acesso a organização sem ser membro" in messages
+    assert "papel insuficiente" in messages
+    assert token not in caplog.text
+
+
+def test_audit_records_source_ip(db_env: DbEnv, world: dict[str, Any]) -> None:
+    db = Database(db_env.app_dsn, max_size=1)
+    db.open()
+    app = create_app(Services(db=db, verifier=verifier(), txt_lookup=FakeTxt()))
+    with TestClient(app, client=("203.0.113.7", 40000)) as client:
+        r = client.post(
+            f"/v1/orgs/{world['a']}/domains", json={"name": "origem.pt"}, headers=_auth("admin_a")
+        )
+        assert r.status_code == 201
+    with db.tenant(world["a"]) as conn:
+        row = conn.execute(
+            "SELECT host(source_ip) AS ip FROM perimetro.audit_log WHERE target = 'origem.pt'"
+        ).fetchone()
+    db.close()
+    assert row == {"ip": "203.0.113.7"}

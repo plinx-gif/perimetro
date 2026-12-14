@@ -14,6 +14,8 @@ autorização na aplicação continua limitado pela RLS.
 
 from __future__ import annotations
 
+import ipaddress
+import logging
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -47,6 +49,7 @@ class Role(IntEnum):
 
 _ROLE_BY_NAME = {"viewer": Role.VIEWER, "analyst": Role.ANALYST, "admin": Role.ADMIN}
 
+security_log = logging.getLogger("perimetro.security")
 _bearer = HTTPBearer(auto_error=False)
 _NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "não encontrado")
 _UNAUTHORIZED = HTTPException(
@@ -115,11 +118,19 @@ def current_actor(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> Actor:
     if credentials is None or credentials.scheme.lower() != "bearer":
+        security_log.warning(
+            "autenticação em falta", extra={"ip": _client_ip(request), "rota": request.url.path}
+        )
         raise _UNAUTHORIZED
     services = _services(request)
     try:
         principal = services.verifier.verify(credentials.credentials)
-    except AuthError:
+    except AuthError as exc:
+        # Motivo genérico (o do AuthError), nunca o token.
+        security_log.warning(
+            "autenticação recusada",
+            extra={"ip": _client_ip(request), "rota": request.url.path, "motivo": str(exc)},
+        )
         raise _UNAUTHORIZED from None
     user_id = services.db.resolve_user(principal.issuer, principal.subject, principal.email)
     return Actor(principal=principal, user_id=user_id)
@@ -140,17 +151,41 @@ def org_transaction(
             (org_id, actor.user_id),
         ).fetchone()
         if row is None:
+            security_log.warning(
+                "acesso a organização sem ser membro",
+                extra={"user_id": str(actor.user_id), "org_id": str(org_id)},
+            )
             raise _NOT_FOUND
         if _ROLE_BY_NAME[str(row["role"])] < minimum:
+            security_log.warning(
+                "papel insuficiente",
+                extra={
+                    "user_id": str(actor.user_id),
+                    "org_id": str(org_id),
+                    "exigido": minimum.name,
+                },
+            )
             raise HTTPException(status.HTTP_403_FORBIDDEN, "papel insuficiente")
         yield conn
 
 
-def audit(conn: Conn, org_id: uuid.UUID, actor: Actor, action: str, target: str) -> None:
+def _client_ip(request: Request) -> str | None:
+    """IP do cliente como o servidor ASGI o vê. Atrás do Caddy (fase 1d), o uvicorn tem
+    de confiar só no IP do proxy (--forwarded-allow-ips) para isto ser o IP real."""
+    host = request.client.host if request.client else None
+    try:
+        return str(ipaddress.ip_address(host)) if host else None
+    except ValueError:
+        return None
+
+
+def audit(  # noqa: PLR0913, PLR0917 - todos os campos do registo
+    conn: Conn, request: Request, org_id: uuid.UUID, actor: Actor, action: str, target: str
+) -> None:
     conn.execute(
-        "INSERT INTO perimetro.audit_log (org_id, actor_user_id, action, target) "
-        "VALUES (%s, %s, %s, %s)",
-        (org_id, actor.user_id, action, target[:512]),
+        "INSERT INTO perimetro.audit_log (org_id, actor_user_id, action, target, source_ip) "
+        "VALUES (%s, %s, %s, %s, %s)",
+        (org_id, actor.user_id, action, target[:512], _client_ip(request)),
     )
 
 
@@ -216,7 +251,7 @@ def create_app(services: Services) -> FastAPI:
                     "RETURNING id, name, token, status",
                     (org_id, challenge.domain, challenge.token),
                 ).fetchone()
-                audit(conn, org_id, actor, "domain.create", challenge.domain)
+                audit(conn, request, org_id, actor, "domain.create", challenge.domain)
         except psycopg.errors.UniqueViolation:
             raise HTTPException(status.HTTP_409_CONFLICT, "domínio já registado") from None
         if row is None:
@@ -255,7 +290,7 @@ def create_app(services: Services) -> FastAPI:
                 ).fetchone()
             if updated is None:  # removido ou com novo token entretanto
                 raise _NOT_FOUND
-            audit(conn, org_id, actor, f"domain.verify.{result.value}", challenge.domain)
+            audit(conn, request, org_id, actor, f"domain.verify.{result.value}", challenge.domain)
         return VerifyOut(id=domain_id, status=str(updated["status"]), result=result)
 
     @app.get("/v1/orgs/{org_id}/findings")

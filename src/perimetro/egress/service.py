@@ -12,6 +12,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from perimetro.core.keys import load_keyring
+from perimetro.core.logs import setup_logging
 from perimetro.core.manifest import Keyring, NonceStore
 from perimetro.core.nonces import RedisNonceStore, revoke
 from perimetro.core.queue import ACK_PREFIX, EGRESS_QUEUE, EgressMessage, decode
@@ -22,7 +23,7 @@ log = logging.getLogger("perimetro.egress")
 
 
 def main() -> None:  # pragma: no cover - processo de longa duração, testado no Compose
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    setup_logging()
     client = connect(
         os.environ["PERIMETRO_BROKER_URL"], Path(os.environ["PERIMETRO_BROKER_PASSWORD_FILE"])
     )
