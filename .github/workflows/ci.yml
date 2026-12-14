@@ -68,8 +68,10 @@ jobs:
         run: bandit -q -c pyproject.toml -r src
       - name: pytest
         run: pytest
+      - name: exceções de segurança válidas e dentro da validade
+        run: python tools/security_exceptions.py check
       - name: pip-audit (SCA)
-        run: pip-audit --require-hashes -r requirements/dev.lock
+        run: pip-audit --require-hashes -r requirements/dev.lock $(python tools/security_exceptions.py pip-audit-args)
       - name: sem caracteres bidi ou invisíveis no código (Trojan Source)
         run: |
           if grep -rnP --include='*.py' '[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FEFF}]' src tests; then
@@ -112,7 +114,7 @@ jobs:
         run: '"$RUNNER_TEMP/gitleaks" git --redact --verbose --exit-code 1 .'
 
   scan-zone:
-    name: zona de scan (worker comprometido e ponta a ponta)
+    name: contentores e zona de scan (Hadolint, Trivy, worker comprometido)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -131,7 +133,36 @@ jobs:
           python -m pip install --no-deps -e .
       - name: nftables
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends nftables
+      - name: Hadolint (Dockerfiles)
+        run: |
+          for f in deploy/docker/*.Dockerfile; do
+            echo "== $f"
+            docker run --rm -i -v "$PWD/.hadolint.yaml:/.config/hadolint.yaml:ro" \
+              hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d \
+              hadolint --config /.config/hadolint.yaml - < "$f"
+          done
+      - name: validar o Compose
+        run: docker compose -f deploy/compose.yaml config -q
       - name: construir imagens
         run: docker compose -f deploy/compose.yaml build
+      - name: Trivy (CVE críticas com correção bloqueiam; altas só reportadas)
+        env:
+          TRIVY: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+        run: |
+          mkdir -p "$RUNNER_TEMP/scan"
+          for img in perimetro/app:dev perimetro/egress:dev perimetro/unbound:dev \
+                     redis:8.4-alpine@sha256:0c0e8ac24792a847348f32f0f319315f450ce05b497cc5ca73aaaa60021e3b45; do
+            name=$(echo "$img" | tr '/:@' '___')
+            docker pull -q "$img" 2>/dev/null || true
+            docker save "$img" -o "$RUNNER_TEMP/scan/$name.tar"
+          done
+          run_trivy() { docker run --rm -v "$RUNNER_TEMP/scan:/scan:ro" -v trivy-cache:/root/.cache "$TRIVY" "$@"; }
+          for tar in "$RUNNER_TEMP"/scan/*.tar; do
+            echo "== $(basename "$tar")"
+            run_trivy image --input "/scan/$(basename "$tar")" --scanners vuln --ignore-unfixed \
+              --severity HIGH --exit-code 0 --no-progress
+            run_trivy image --input "/scan/$(basename "$tar")" --scanners vuln --ignore-unfixed \
+              --severity CRITICAL --exit-code 1 --no-progress
+          done
       - name: worker comprometido, caos de rede e ponta a ponta (contentores reais)
         run: sudo env "PATH=$PATH" bash deploy/tests/compromised_worker.sh

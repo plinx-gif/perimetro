@@ -90,3 +90,12 @@ def test_nftables_matches_compose() -> None:
 def test_broker_state_survives_restart() -> None:
     cmd = SERVICES["broker-scan"]["command"]
     assert cmd[cmd.index("--appendonly") + 1] == "yes"
+
+
+def test_build_sections_only_have_build_keys() -> None:
+    # Regressão: um erro de indentação moveu "user" e "command" para dentro de "build",
+    # o que deixava o serviço sem utilizador definido.
+    for name, svc in SERVICES.items():
+        build = svc.get("build")
+        if build is not None:
+            assert set(build) <= {"context", "dockerfile", "args"}, name

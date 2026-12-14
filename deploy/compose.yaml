@@ -26,13 +26,12 @@ x-app: &app
   build:
     context: ..
     dockerfile: deploy/docker/app.Dockerfile
-    args: {REGISTRY: "${PERIMETRO_REGISTRY:-docker.io/library/}"}
   user: "10001:10001"
 
 services:
   broker-scan:
     <<: *hardening
-    image: ${PERIMETRO_REGISTRY:-docker.io/library/}redis:8.4-alpine@sha256:0c0e8ac24792a847348f32f0f319315f450ce05b497cc5ca73aaaa60021e3b45
+    image: redis:8.4-alpine@sha256:0c0e8ac24792a847348f32f0f319315f450ce05b497cc5ca73aaaa60021e3b45
     user: "999:1000"
     # AOF persistente: nonces, revogações e o limite de 24 h por IP sobrevivem a um
     # reinício do broker (sem isso, um plano ainda válido podia ser repetido).
@@ -55,7 +54,6 @@ services:
     build:
       context: ..
       dockerfile: deploy/docker/unbound.Dockerfile
-      args: {REGISTRY: "${PERIMETRO_REGISTRY:-docker.io/library/}"}
     user: unbound
     sysctls:
       net.ipv4.ip_unprivileged_port_start: 53
@@ -107,7 +105,6 @@ services:
     build:
       context: ..
       dockerfile: deploy/docker/egress.Dockerfile
-      args: {REGISTRY: "${PERIMETRO_REGISTRY:-docker.io/library/}"}
     command: ["perimetro.egress.service"]
     # Única exceção ao cap_drop total: NET_ADMIN no conjunto limite, usado apenas pelo
     # binário nft (capability de ficheiro). O processo Python corre como utilizador sem

@@ -1,0 +1,8 @@
+# Hadolint (CI: falha a partir de "warning").
+failure-threshold: warning
+ignored:
+  # DL3008 (fixar versões no apt-get install): as imagens base estão fixadas por digest
+  # e queremos as atualizações de segurança do arquivo Ubuntu em cada build; versões
+  # fixadas desaparecem do arquivo quando há uma correção e partem a build. O Trivy
+  # verifica o resultado (CVE críticas com correção bloqueiam o CI).
+  - DL3008
