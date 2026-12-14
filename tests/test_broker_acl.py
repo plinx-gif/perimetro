@@ -163,3 +163,15 @@ def test_dispatch_waits_for_egress_ack(broker: tuple[int, Path]) -> None:
     assert dispatch(orch, _planned(), job) == [Tool.NAABU, Tool.HTTPX]
     assert client(broker, "worker-ports").blpop(["perimetro:q:ports"], timeout=1) is not None
     assert client(broker, "worker-web").blpop(["perimetro:q:web"], timeout=1) is not None
+
+
+def test_revocation_keys(broker: tuple[int, Path]) -> None:
+    eg = client(broker, "egress")
+    assert eg.set("perimetro:revoked:abc", "1", ex=60)
+    w = client(broker, "worker-vuln")
+    assert w.exists("perimetro:revoked:abc") == 1
+    with pytest.raises(redis.exceptions.NoPermissionError):
+        w.set("perimetro:revoked:outro", "1")  # um worker não revoga planos
+    with pytest.raises(redis.exceptions.NoPermissionError):
+        w.set("perimetro:cooldown:x", "1", nx=True, ex=60)  # nem pré-ocupa o limite por IP
+    assert eg.set("perimetro:cooldown:x", "1", nx=True, ex=60)

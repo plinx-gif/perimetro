@@ -34,10 +34,14 @@ services:
     <<: *hardening
     image: ${PERIMETRO_REGISTRY:-docker.io/library/}redis:8.4-alpine@sha256:0c0e8ac24792a847348f32f0f319315f450ce05b497cc5ca73aaaa60021e3b45
     user: "999:1000"
+    # AOF persistente: nonces, revogações e o limite de 24 h por IP sobrevivem a um
+    # reinício do broker (sem isso, um plano ainda válido podia ser repetido).
     command: ["redis-server", "--aclfile", "/run/secrets/scan_broker_acl", "--save", "",
-              "--appendonly", "no", "--protected-mode", "yes", "--enable-debug-command", "no",
+              "--appendonly", "yes", "--appendfsync", "everysec", "--dir", "/data", "--protected-mode", "yes", "--enable-debug-command", "no",
               "--enable-module-command", "no"]
     secrets: [scan_broker_acl]
+    volumes:
+      - broker-scan-data:/data
     networks:
       scan-broker:
         # IP fixo: o controlador de egress (rede do anfitrião) liga-se diretamente pela
@@ -70,6 +74,8 @@ services:
       PERIMETRO_BROKER_PASSWORD_FILE: /run/secrets/broker_worker-ports
       PERIMETRO_KEYRING_DIR: /etc/perimetro/keyring
       PERIMETRO_RESOLVER: 172.31.250.53
+      # Reinício a cada 50 tarefas: memória limpa e /tmp (tmpfs) vazio.
+      PERIMETRO_MAX_TASKS: "50"
     secrets: [broker_worker-ports]
     volumes:
       - ../secrets/keyring:/etc/perimetro/keyring:ro
@@ -131,6 +137,9 @@ networks:
     ipam:
       config: [{subnet: 172.31.250.0/24}]
   dns-upstream: {}
+
+volumes:
+  broker-scan-data: {}
 
 secrets:
   scan_broker_acl: {file: ../secrets/scan-broker.acl}

@@ -18,7 +18,13 @@ from perimetro.core.netpolicy import AuthorizationState as S
 from perimetro.core.netpolicy import IPAddress, ScopePolicy
 from perimetro.core.nonces import RedisNonceStore
 from perimetro.core.verification import VerificationChallenge
-from perimetro.egress.controller import EgressError, grant_for, handle_plan, nft_batch
+from perimetro.egress.controller import (
+    EgressError,
+    grant_for,
+    handle_plan,
+    nft_batch,
+    revoke_plan,
+)
 from perimetro.orchestrator.planner import PlanningError, plan_job
 from perimetro.orchestrator.resolution import Resolution, confirmed_ptr_names
 from perimetro.scanners.commands import Command
@@ -368,7 +374,9 @@ def test_egress_refuses_forbidden_ip_even_if_signed() -> None:
             )
         ],
     )
-    assert grant_for(manifest, NOW).ips_v4 == ("10.0.0.5",)  # só no modo lab
+    with pytest.raises(EgressError, match="lab"):
+        grant_for(manifest, NOW)  # controlador de produção recusa planos de laboratório
+    assert grant_for(manifest, NOW, allow_lab=True).ips_v4 == ("10.0.0.5",)
     non_lab = manifest.model_copy(update={"lab_mode": False})
     with pytest.raises(EgressError, match="proibido"):
         grant_for(non_lab, NOW)
@@ -520,3 +528,247 @@ def test_out_of_scope_ptr_names_are_not_resolved() -> None:
     resolver = FakeResolver({"vitima.org": [[FOREIGN]]}, ptrs={FOREIGN: ["vitima.org"]})
     assert confirmed_ptr_names(resolver, ipaddress.ip_address(FOREIGN), "exemplo.pt") == ()
     assert resolver.queries == []
+
+
+class SetRevocations:
+    def __init__(self, revoked: set[str] | None = None, after: int | None = None) -> None:
+        self.revoked = revoked or set()
+        self.calls = 0
+        self.after = after
+
+    def is_revoked(self, nonce: str) -> bool:
+        self.calls += 1
+        if self.after is not None and self.calls > self.after:
+            return True
+        return nonce in self.revoked
+
+
+def _lab_token() -> str:
+    manifest = m.build_manifest(
+        key_id="orq-1",
+        job_id=str(uuid.uuid4()),
+        org_id=str(uuid.uuid4()),
+        scope="exemplo.pt",
+        lab_mode=True,
+        now=NOW,
+        targets=[
+            m.Target(
+                hostname="lab.exemplo.pt", ip="10.0.0.5", state=S.ACTIVE, tools=(m.Tool.NAABU,)
+            )
+        ],
+    )
+    return m.sign(manifest, KEY)
+
+
+def test_lab_plans_need_local_authorization() -> None:
+    token = _lab_token()
+    resolver = FakeResolver({"lab.exemplo.pt": [["10.0.0.5"]]})
+    with pytest.raises(StepError, match="lab"):
+        _run(token, m.Tool.NAABU, WorkerRole.PORTS, resolver)
+    with pytest.raises(EgressError, match="lab"):
+        handle_plan(token, KEYRING, m.MemoryNonceStore(), apply=lambda _: None, now=NOW)
+    runner = RecordingRunner()
+    execute_step(
+        token=token,
+        tool=m.Tool.NAABU,
+        role=WorkerRole.PORTS,
+        keyring=KEYRING,
+        nonces=m.MemoryNonceStore(),
+        resolver=resolver,
+        runner=runner,
+        allow_lab=True,
+        now=NOW + timedelta(minutes=1),
+    )
+    assert len(runner.commands) == 1
+
+
+def test_revoked_plan_is_refused_and_stops_midway() -> None:
+    resolver = FakeResolver({"a.exemplo.pt": [[OWNED]], "b.exemplo.pt": [["81.92.200.11"]]})
+    token = _plan(resolver, ["a.exemplo.pt", "b.exemplo.pt"])
+    nonce = m.verify(token, KEYRING, m.MemoryNonceStore(), now=NOW, consume=False).nonce
+    with pytest.raises(StepError, match="revogado"):
+        execute_step(
+            token=token,
+            tool=m.Tool.NAABU,
+            role=WorkerRole.PORTS,
+            keyring=KEYRING,
+            nonces=m.MemoryNonceStore(),
+            resolver=resolver,
+            runner=RecordingRunner(),
+            revocations=SetRevocations({nonce}),
+            now=NOW,
+        )
+    runner = RecordingRunner()
+    # Revogado depois do primeiro alvo: o segundo já não corre.
+    report = execute_step(
+        token=token,
+        tool=m.Tool.NAABU,
+        role=WorkerRole.PORTS,
+        keyring=KEYRING,
+        nonces=m.MemoryNonceStore(),
+        resolver=resolver,
+        runner=runner,
+        revocations=SetRevocations(after=2),
+        now=NOW,
+    )
+    assert len(runner.commands) == 1
+    assert report.outcomes[-1].reason == "plano revogado"
+
+
+def test_revoke_removes_ips_even_for_expired_plans() -> None:
+    resolver = FakeResolver({"www.exemplo.pt": [[OWNED, "2a01:4f8::10"]]})
+    token = _plan(resolver, ["www.exemplo.pt"])
+    applied: list[str] = []
+    marked: list[tuple[str, int]] = []
+    revoke_plan(
+        token,
+        KEYRING,
+        apply=applied.append,
+        mark_revoked=lambda n, t: marked.append((n, t)),
+        now=NOW + timedelta(hours=5),
+    )
+    assert applied == [
+        "delete element inet perimetro_scan allowed_v6 { 2a01:4f8::10 }\n",
+        "delete element inet perimetro_scan allowed_v4 { 81.92.200.10 }\n",
+    ]
+    assert len(marked) == 1
+    with pytest.raises(EgressError):
+        revoke_plan(
+            token[:-4] + "AAAA",
+            KEYRING,
+            apply=applied.append,
+            mark_revoked=lambda n, t: None,
+            now=NOW,
+        )
+
+
+def test_global_cooldown_per_ip_across_tenants() -> None:
+    resolver = FakeResolver({"www.exemplo.pt": [[OWNED]], "loja.exemplo.pt": [[FOREIGN]]})
+    cooldown = m.MemoryNonceStore()
+    first = handle_plan(
+        _plan(resolver, ["www.exemplo.pt", "loja.exemplo.pt"]),
+        KEYRING,
+        m.MemoryNonceStore(),
+        apply=lambda _: None,
+        cooldown=cooldown,
+        now=NOW,
+    )
+    assert first.ips_v4 == (OWNED, FOREIGN) or set(first.ips_v4) == {OWNED, FOREIGN}
+    # Outro plano (outra organização) para os mesmos IP nas 24 h seguintes.
+    second = handle_plan(
+        _plan(resolver, ["www.exemplo.pt", "loja.exemplo.pt"]),
+        KEYRING,
+        m.MemoryNonceStore(),
+        apply=lambda _: None,
+        cooldown=cooldown,
+        now=NOW,
+    )
+    assert second.cooldown_refused == (OWNED,)  # ativo: bloqueado
+    assert second.ips_v4 == (FOREIGN,)  # só sonda passiva: não conta para o limite
+
+
+class FakeQueueClient:
+    def __init__(self, items: list[bytes]) -> None:
+        self.items = items
+        self.pushed: list[bytes] = []
+        self.keys: set[str] = set()
+
+    def blpop(self, keys: list[str], timeout: int) -> tuple[bytes, bytes] | None:
+        return (b"q", self.items.pop(0)) if self.items else None
+
+    def rpush(self, name: str, value: bytes) -> int:
+        self.pushed.append(value)
+        return len(self.pushed)
+
+    def set(self, name: str, value: str, *, nx: bool, ex: int) -> bool | None:
+        if name in self.keys:
+            return None
+        self.keys.add(name)
+        return True
+
+    def exists(self, *names: str) -> int:
+        return 0
+
+
+def test_worker_exits_after_max_tasks() -> None:
+    from perimetro.core.queue import StepMessage, encode
+    from perimetro.worker.service import serve
+
+    resolver = FakeResolver({"www.exemplo.pt": [[OWNED]]})
+    msgs = [
+        encode(StepMessage(token=_plan(resolver, ["www.exemplo.pt"]), tool=m.Tool.NAABU))
+        for _ in range(5)
+    ] + [b"lixo"]
+    client = FakeQueueClient(msgs)
+    # Os planos foram emitidos em NOW (fixo); usar o relógio real tornaria-os expirados,
+    # por isso o worker recusa-os: o que se testa aqui é o limite de tarefas.
+    assert (
+        serve(
+            client,
+            role=WorkerRole.PORTS,
+            keyring=KEYRING,
+            resolver=resolver,
+            runner=RecordingRunner(),
+            max_tasks=3,
+        )
+        == 3
+    )
+    assert len(client.items) == 3
+    with pytest.raises(ValueError, match="max_tasks"):
+        serve(
+            client,
+            role=WorkerRole.PORTS,
+            keyring=KEYRING,
+            resolver=resolver,
+            runner=RecordingRunner(),
+            max_tasks=0,
+        )
+
+
+def test_egress_service_grant_ack_and_revoke() -> None:
+    import json as _json
+
+    from perimetro.core.queue import EgressMessage, encode
+    from perimetro.egress.service import process_message
+
+    class Client(FakeQueueClient):
+        def __init__(self) -> None:
+            super().__init__([])
+            self.values: dict[str, str] = {}
+
+        def set(self, name: str, value: str, *, nx: bool = False, ex: int) -> bool | None:  # type: ignore[override]
+            if nx and name in self.values:
+                return None
+            self.values[name] = value
+            return True
+
+    resolver = FakeResolver({"www.exemplo.pt": [[OWNED]]})
+    planned = plan_job(
+        challenge=CHALLENGE,
+        txt_lookup=TXT_OK,
+        policy=POLICY,
+        hostnames=["www.exemplo.pt"],
+        resolver=resolver,
+        key=KEY,
+        job_id=uuid.uuid4(),
+        org_id=uuid.uuid4(),
+    )
+    assert planned is not None
+    client = Client()
+    applied: list[str] = []
+    kwargs = {
+        "nonces": m.MemoryNonceStore(),
+        "cooldown": m.MemoryNonceStore(),
+        "allow_lab": False,
+        "apply": applied.append,
+    }
+    grant = encode(EgressMessage(token=planned.token))
+    assert process_message(client, grant, KEYRING, **kwargs) == "granted"  # type: ignore[arg-type]
+    ack = next(v for k, v in client.values.items() if k.startswith("perimetro:egress:ack:"))
+    assert _json.loads(ack) == {"refused_cooldown": []}
+    assert process_message(client, grant, KEYRING, **kwargs) == "refused"  # type: ignore[arg-type]
+    revoke_msg = encode(EgressMessage(token=planned.token, action="revoke"))
+    assert process_message(client, revoke_msg, KEYRING, **kwargs) == "revoked"  # type: ignore[arg-type]
+    assert any(k.startswith("perimetro:revoked:") for k in client.values)
+    assert applied[-1].startswith("delete element")
+    assert process_message(client, b"{}", KEYRING, **kwargs) == "refused"  # type: ignore[arg-type]

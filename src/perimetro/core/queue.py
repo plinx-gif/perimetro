@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import base64
 import json
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -44,6 +44,8 @@ class StepMessage(_Msg):
 
 class EgressMessage(_Msg):
     token: str = Field(max_length=MAX_TOKEN_BYTES)
+    # grant: abrir o egress para o plano; revoke: kill switch (retirar IP e revogar).
+    action: Literal["grant", "revoke"] = "grant"
 
 
 class OutcomeMessage(_Msg):

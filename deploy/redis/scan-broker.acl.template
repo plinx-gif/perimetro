@@ -5,8 +5,8 @@
 # que precisa (-@all e depois +comando); nada de CONFIG, KEYS, FLUSHALL, DEBUG, MODULE,
 # EVAL, SCRIPT, SUBSCRIBE ou MONITOR para ninguém.
 user default off
-user orchestrator on #@HASH_orchestrator@ resetkeys %W~perimetro:q:* %RW~perimetro:results %R~perimetro:egress:ack:* resetchannels -@all +ping +rpush +blpop +exists
-user egress on #@HASH_egress@ resetkeys %RW~perimetro:q:egress %W~perimetro:egress:ack:* ~perimetro:nonce:* resetchannels -@all +ping +blpop +set
-user worker-ports on #@HASH_worker-ports@ resetkeys %RW~perimetro:q:ports %W~perimetro:results ~perimetro:nonce:* resetchannels -@all +ping +blpop +rpush +set
-user worker-web on #@HASH_worker-web@ resetkeys %RW~perimetro:q:web %W~perimetro:results ~perimetro:nonce:* resetchannels -@all +ping +blpop +rpush +set
-user worker-vuln on #@HASH_worker-vuln@ resetkeys %RW~perimetro:q:vuln %W~perimetro:results ~perimetro:nonce:* resetchannels -@all +ping +blpop +rpush +set
+user orchestrator on #@HASH_orchestrator@ resetkeys %W~perimetro:q:* %RW~perimetro:results %R~perimetro:egress:ack:* resetchannels -@all +ping +rpush +blpop +exists +get
+user egress on #@HASH_egress@ resetkeys %RW~perimetro:q:egress %W~perimetro:egress:ack:* %W~perimetro:revoked:* ~perimetro:nonce:* ~perimetro:cooldown:* resetchannels -@all +ping +blpop +set
+user worker-ports on #@HASH_worker-ports@ resetkeys %RW~perimetro:q:ports %W~perimetro:results ~perimetro:nonce:* %R~perimetro:revoked:* resetchannels -@all +ping +blpop +rpush +set +exists
+user worker-web on #@HASH_worker-web@ resetkeys %RW~perimetro:q:web %W~perimetro:results ~perimetro:nonce:* %R~perimetro:revoked:* resetchannels -@all +ping +blpop +rpush +set +exists
+user worker-vuln on #@HASH_worker-vuln@ resetkeys %RW~perimetro:q:vuln %W~perimetro:results ~perimetro:nonce:* %R~perimetro:revoked:* resetchannels -@all +ping +blpop +rpush +set +exists

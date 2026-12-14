@@ -8,6 +8,7 @@ relatório; (3) um plano forjado não abre o egress.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import time
@@ -126,6 +127,41 @@ def main() -> int:
         print("FALHA: o worker executou sem revalidar o alvo")
         ok = False
     print("motivo do worker:", outcome.reason)
+
+    # Limite global por IP: um segundo plano (outra organização) para o mesmo IP ativo
+    # nas 24 h seguintes não abre o egress para esse IP.
+    job2 = uuid.uuid4()
+    manifest2 = m.build_manifest(
+        key_id="orq-1",
+        job_id=str(job2),
+        org_id=str(uuid.uuid4()),
+        scope="exemplo.pt",
+        targets=[target],
+        ttl=timedelta(minutes=10),
+    )
+    planned2 = PlannedJob(
+        token=m.sign(manifest2, key),
+        targets=manifest2.targets,
+        skipped=(),
+        expires_at=manifest2.expires_at,
+    )
+    dispatch(client, planned2, job2, ack_timeout=20)
+    ack = json.loads(client.get(f"{ACK_PREFIX}{job2}") or b"{}")
+    print("confirmação do 2.º plano:", ack)
+    if ack.get("refused_cooldown") != [IP]:
+        print("FALHA: o limite de 1 scan ativo por IP em 24 h não foi aplicado")
+        ok = False
+
+    # Kill switch: revogar o primeiro plano retira o IP da allowlist.
+    client.rpush(EGRESS_QUEUE, encode(EgressMessage(token=planned.token, action="revoke")))
+    for _ in range(50):
+        if IP not in nft_set("allowed_v4"):
+            break
+        time.sleep(0.2)
+    else:
+        print("FALHA: a revogação não retirou o IP da allowlist")
+        ok = False
+    print("allowlist depois da revogação:", nft_set("allowed_v4").strip().splitlines()[-2:])
     return 0 if ok else 1
 
 

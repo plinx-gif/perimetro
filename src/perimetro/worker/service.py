@@ -15,13 +15,15 @@ import logging
 import os
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import redis
 from pydantic import ValidationError
 
 from perimetro.core.keys import load_keyring
-from perimetro.core.nonces import RedisNonceStore
+from perimetro.core.manifest import Keyring
+from perimetro.core.nonces import RedisNonceStore, RedisRevocationReader
 from perimetro.core.queue import (
     MAX_RESULT_BYTES,
     RESULTS_QUEUE,
@@ -33,11 +35,12 @@ from perimetro.core.queue import (
     encode,
     role_queue,
 )
-from perimetro.orchestrator.resolution import DnsResolver
+from perimetro.orchestrator.resolution import DnsResolver, Resolver
 from perimetro.scanners.runner import run
-from perimetro.worker.execute import StepError, StepReport, WorkerRole, execute_step
+from perimetro.worker.execute import Runner, StepError, StepReport, WorkerRole, execute_step
 
 log = logging.getLogger("perimetro.worker")
+DEFAULT_MAX_TASKS = 50
 
 
 def report_message(report: StepReport) -> ResultMessage:
@@ -98,13 +101,52 @@ def main() -> None:  # pragma: no cover - processo de longa duração, testado n
     )
     keyring = load_keyring(Path(os.environ["PERIMETRO_KEYRING_DIR"]))
     resolver = DnsResolver([os.environ["PERIMETRO_RESOLVER"]])
+    serve(
+        client,
+        role=role,
+        keyring=keyring,
+        resolver=resolver,
+        runner=run,
+        allow_lab=os.environ.get("PERIMETRO_ALLOW_LAB") == "1",
+        max_tasks=int(os.environ.get("PERIMETRO_MAX_TASKS", str(DEFAULT_MAX_TASKS))),
+    )
+    # Sai de propósito: o Compose recria o processo com /tmp (tmpfs) vazio e memória
+    # limpa. Um worker comprometido por um alvo não sobrevive a N tarefas.
+    log.info("limite de tarefas atingido; a reiniciar", extra={"papel": role.value})
+
+
+def serve(  # noqa: PLR0913 - argumentos só por nome
+    client: Any,
+    *,
+    role: WorkerRole,
+    keyring: Keyring,
+    resolver: Resolver,
+    runner: Runner,
+    allow_lab: bool = False,
+    max_tasks: int = DEFAULT_MAX_TASKS,
+    idle_polls: int | None = None,
+) -> int:
+    """Consome a fila do papel até ``max_tasks`` passos (aceites ou recusados).
+
+    ``idle_polls`` limita as esperas sem mensagens (só para testes). Devolve o número de
+    passos processados.
+    """
+    if not 1 <= max_tasks <= 10_000:
+        raise ValueError("max_tasks fora do intervalo")
     nonces = RedisNonceStore(client)
+    revocations = RedisRevocationReader(client)
     queue = role_queue(role.value)
-    log.info("worker %s pronto", role.value)
-    while True:
+    log.info("worker pronto", extra={"papel": role.value, "max_tasks": max_tasks})
+    processed = 0
+    idle = 0
+    while processed < max_tasks:
         item = client.blpop([queue], timeout=30)
         if item is None:
+            idle += 1
+            if idle_polls is not None and idle >= idle_polls:
+                break
             continue
+        processed += 1
         try:
             msg = decode(item[1], StepMessage)
             report = execute_step(
@@ -114,12 +156,15 @@ def main() -> None:  # pragma: no cover - processo de longa duração, testado n
                 keyring=keyring,
                 nonces=nonces,
                 resolver=resolver,
-                runner=run,
+                runner=runner,
+                revocations=revocations,
+                allow_lab=allow_lab,
             )
         except (StepError, ValidationError, ValueError) as exc:
-            log.warning("passo recusado: %s", type(exc).__name__)
+            log.warning("passo recusado", extra={"erro": type(exc).__name__})
             continue
         client.rpush(RESULTS_QUEUE, encode(report_message(report)))
+    return processed
 
 
 if __name__ == "__main__":  # pragma: no cover

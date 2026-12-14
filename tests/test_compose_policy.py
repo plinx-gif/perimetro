@@ -37,8 +37,11 @@ def test_every_service_is_hardened(name: str) -> None:
     assert "ports" not in svc, "nenhuma porta publicada na zona de scan"
     for volume in svc.get("volumes", []):
         assert "docker.sock" not in volume
-        assert volume.endswith(":ro"), f"volume com escrita: {volume}"
+        writable_ok = name == "broker-scan" and volume == "broker-scan-data:/data"
+        assert volume.endswith(":ro") or writable_ok, f"volume com escrita: {volume}"
     assert svc.get("pid") != "host" and svc.get("ipc") != "host"
+    env = svc.get("environment", {})
+    assert env.get("PERIMETRO_ALLOW_LAB") in (None, "0"), "modo lab nunca no Compose de produção"
     image = svc.get("image", "")
     assert ":dev" in image or "@sha256:" in image, "imagens externas fixadas por digest"
 
@@ -61,6 +64,7 @@ def test_workers_are_confined(name: str) -> None:
     assert svc["user"] == "10001:10001"
     assert svc["dns"] == ["172.31.250.53"]
     assert svc["environment"]["PERIMETRO_RESOLVER"] == "172.31.250.53"
+    assert 1 <= int(svc["environment"]["PERIMETRO_MAX_TASKS"]) <= 100
     role = svc["environment"]["PERIMETRO_ROLE"]
     assert name == f"worker-{role}"
     # Cada worker só recebe o segredo do seu papel.
@@ -81,3 +85,8 @@ def test_nftables_matches_compose() -> None:
     assert 'iifname != "br-perim-scan" accept' in nft
     assert "ip daddr 172.31.250.53 udp dport 53 accept" in nft
     assert 'iifname "br-perim-scan" counter log prefix "perimetro-scan-to-host " drop' in nft
+
+
+def test_broker_state_survives_restart() -> None:
+    cmd = SERVICES["broker-scan"]["command"]
+    assert cmd[cmd.index("--appendonly") + 1] == "yes"

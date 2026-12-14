@@ -265,13 +265,14 @@ def sign(manifest: Manifest, key: SigningKey) -> str:
     return f"{key.key_id}.{_b64e(payload)}.{_b64e(key.signer.sign(payload))}"
 
 
-def verify(
+def verify(  # noqa: PLR0913 - opções só por nome
     token: str,
     keyring: Keyring,
     nonces: NonceStore,
     *,
     now: datetime | None = None,
     consume: bool = True,
+    allow_expired: bool = False,
 ) -> Manifest:
     """Valida chave, assinatura, esquema, validade e replay. Falhas levantam ManifestError.
 
@@ -307,7 +308,8 @@ def verify(
     current = int((now or datetime.now(UTC)).timestamp())
     if manifest.issued_at > current + CLOCK_SKEW.total_seconds():
         raise ManifestError("plano emitido no futuro")
-    if current >= manifest.expires_at:
+    # allow_expired só serve para revogar (kill switch): nunca para executar.
+    if current >= manifest.expires_at and not allow_expired:
         raise ManifestError("plano expirado")
     if consume:
         remaining = max(1, manifest.expires_at - current)

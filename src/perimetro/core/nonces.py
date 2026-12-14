@@ -17,6 +17,45 @@ class _SetNx(Protocol):
     def set(self, name: str, value: str, *, nx: bool, ex: int) -> object: ...
 
 
+class _Exists(Protocol):
+    def exists(self, *names: str) -> int: ...
+
+
+class _SetEx(Protocol):
+    def set(self, name: str, value: str, *, ex: int) -> object: ...
+
+
+class RevocationStore(Protocol):
+    def is_revoked(self, nonce: str) -> bool: ...
+
+
+class NoRevocations:
+    def is_revoked(self, nonce: str) -> bool:
+        return False
+
+
+REVOKED_PREFIX = "perimetro:revoked:"
+
+
+class RedisRevocationReader:
+    """Leitura das revogações (workers: só EXISTS sobre perimetro:revoked:*)."""
+
+    def __init__(self, client: _Exists) -> None:
+        self._client = client
+
+    def is_revoked(self, nonce: str) -> bool:
+        if not _NONCE_RE.fullmatch(nonce):
+            return True  # nonce estranho: tratar como revogado (fail closed)
+        return bool(self._client.exists(REVOKED_PREFIX + nonce))
+
+
+def revoke(client: _SetEx, nonce: str, ttl_seconds: int) -> None:
+    """Marca o plano como revogado (controlador de egress)."""
+    if not _NONCE_RE.fullmatch(nonce):
+        raise ValueError("nonce inválido")
+    client.set(REVOKED_PREFIX + nonce, "1", ex=max(1, min(int(ttl_seconds), MAX_TTL_SECONDS)))
+
+
 class RedisNonceStore:
     def __init__(self, client: _SetNx, prefix: str = "perimetro:nonce:") -> None:
         self._client = client

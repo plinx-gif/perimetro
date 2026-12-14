@@ -25,6 +25,7 @@ from enum import StrEnum
 from perimetro.core.errors import InvalidTargetError, ManifestError, ScanOutputError
 from perimetro.core.manifest import Keyring, Manifest, NonceStore, Target, Tool, verify
 from perimetro.core.netpolicy import is_forbidden_ip, parse_ip
+from perimetro.core.nonces import NoRevocations, RevocationStore
 from perimetro.orchestrator.resolution import Resolver
 from perimetro.scanners import commands
 from perimetro.scanners.commands import Command
@@ -94,14 +95,23 @@ def execute_step(  # noqa: PLR0913 - argumentos só por nome
     nonces: NonceStore,
     resolver: Resolver,
     runner: Runner,
+    revocations: RevocationStore | None = None,
+    allow_lab: bool = False,
     now: datetime | None = None,
 ) -> StepReport:
+    """Executa um passo. ``allow_lab`` vem da configuração local do worker (nunca do
+    plano): um plano em modo lab, mesmo assinado, é recusado num worker de produção."""
+    revoked = revocations or NoRevocations()
     if tool not in ROLE_TOOLS[role]:
         raise StepError(f"o papel {role} não pode executar {tool}")
     try:
         manifest = verify(token, keyring, nonces, now=now, consume=False)
     except ManifestError as exc:
         raise StepError("plano recusado") from exc
+    if manifest.lab_mode and not allow_lab:
+        raise StepError("plano em modo lab recusado: este worker não é de laboratório")
+    if revoked.is_revoked(manifest.nonce):
+        raise StepError("plano revogado")
     remaining = max(1, manifest.expires_at - int((now or datetime.now(UTC)).timestamp()))
     if not nonces.claim(f"{manifest.nonce}:{tool.value}", remaining + 60):
         raise StepError("passo já executado para este plano (replay)")
@@ -109,6 +119,12 @@ def execute_step(  # noqa: PLR0913 - argumentos só por nome
     outcomes: list[TargetOutcome] = []
     for target in manifest.targets:
         if tool not in target.tools:
+            continue
+        # Kill switch: a revogação é verificada antes de cada alvo, não só no início.
+        if revoked.is_revoked(manifest.nonce):
+            outcomes.append(
+                TargetOutcome(target.hostname, target.ip, ran=False, reason="plano revogado")
+            )
             continue
         reason = _revalidate(manifest, target, resolver)
         if reason is not None:
