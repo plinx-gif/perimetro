@@ -68,4 +68,4 @@ def render_csv(export: Export) -> bytes:
         writer.writerow([csv_safe(v) for v in _fields(row)])
     if export.truncated:
         writer.writerow([csv_safe(f"# truncado: só as primeiras {len(export.rows)} linhas")])
-    return ("﻿" + buffer.getvalue()).encode("utf-8")
+    return ("\ufeff" + buffer.getvalue()).encode("utf-8")

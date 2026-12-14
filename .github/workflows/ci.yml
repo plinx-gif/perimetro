@@ -67,7 +67,7 @@ jobs:
       - name: bandit
         run: bandit -q -c pyproject.toml -r src
       - name: pytest
-        run: pytest
+        run: pytest -rs
       - name: exceções de segurança válidas e dentro da validade
         run: python tools/security_exceptions.py check
       - name: pip-audit (SCA)
