@@ -33,6 +33,14 @@ table inet perimetro_scan {
     set allowed_v4 { type ipv4_addr; flags timeout; }
     set allowed_v6 { type ipv6_addr; flags timeout; }
 
+    # Os contentores da zona de scan também não podem falar com o próprio anfitrião
+    # (SSH, Docker, portas publicadas em 127.0.0.1 ou noutras interfaces).
+    chain input {
+        type filter hook input priority filter; policy accept;
+        iifname "br-perim-scan" ct state established,related accept
+        iifname "br-perim-scan" counter log prefix "perimetro-scan-to-host " drop
+    }
+
     chain forward {
         type filter hook forward priority filter; policy accept;
 

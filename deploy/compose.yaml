@@ -1,0 +1,137 @@
+# Perímetro: implantação auto-alojada. Fase 1c: zona de scan (broker, resolver, workers,
+# controlador de egress). A API, o orquestrador e o PostgreSQL entram na fase 1d, na rede
+# interna "core", à qual os workers nunca são ligados.
+#
+# Zonas de rede:
+#   scan-broker  interna: orquestrador, workers, broker de scan. Sem saída.
+#   scan         bridge br-perim-scan: workers e resolver. A saída é filtrada pela tabela
+#                nftables inet perimetro_scan (deploy/nftables/scan-egress.nft).
+#   dns-upstream resolver para a Internet (fora da tabela da zona de scan).
+#
+# Nenhum serviço monta o socket Docker. Segredos via Docker secrets (ficheiros 0600).
+# Preparar: python3 deploy/scripts/init_secrets.py secrets && sudo nft -f deploy/nftables/scan-egress.nft
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 256
+  restart: unless-stopped
+  tmpfs:
+    - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+
+x-app: &app
+  <<: *hardening
+  image: perimetro/app:dev
+  build:
+    context: ..
+    dockerfile: deploy/docker/app.Dockerfile
+    args: {REGISTRY: "${PERIMETRO_REGISTRY:-docker.io/library/}"}
+  user: "10001:10001"
+
+services:
+  broker-scan:
+    <<: *hardening
+    image: ${PERIMETRO_REGISTRY:-docker.io/library/}redis:8.4-alpine@sha256:0c0e8ac24792a847348f32f0f319315f450ce05b497cc5ca73aaaa60021e3b45
+    user: "999:1000"
+    command: ["redis-server", "--aclfile", "/run/secrets/scan_broker_acl", "--save", "",
+              "--appendonly", "no", "--protected-mode", "yes", "--enable-debug-command", "no",
+              "--enable-module-command", "no"]
+    secrets: [scan_broker_acl]
+    networks:
+      scan-broker:
+        # IP fixo: o controlador de egress (rede do anfitrião) liga-se diretamente pela
+        # bridge interna; nenhuma porta é publicada.
+        ipv4_address: 172.31.252.10
+    mem_limit: 256m
+
+  resolver:
+    <<: *hardening
+    image: perimetro/unbound:dev
+    build:
+      context: ..
+      dockerfile: deploy/docker/unbound.Dockerfile
+      args: {REGISTRY: "${PERIMETRO_REGISTRY:-docker.io/library/}"}
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 53
+    networks:
+      scan:
+        ipv4_address: 172.31.250.53
+      dns-upstream: {}
+    mem_limit: 128m
+
+  worker-ports: &worker
+    <<: *app
+    command: ["perimetro.worker.service"]
+    environment: &worker-env
+      PERIMETRO_ROLE: ports
+      PERIMETRO_BROKER_URL: redis://worker-ports@broker-scan:6379/0
+      PERIMETRO_BROKER_PASSWORD_FILE: /run/secrets/broker_worker-ports
+      PERIMETRO_KEYRING_DIR: /etc/perimetro/keyring
+      PERIMETRO_RESOLVER: 172.31.250.53
+    secrets: [broker_worker-ports]
+    volumes:
+      - ../secrets/keyring:/etc/perimetro/keyring:ro
+    dns: [172.31.250.53]
+    networks: [scan, scan-broker]
+    mem_limit: 512m
+
+  worker-web:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      PERIMETRO_ROLE: web
+      PERIMETRO_BROKER_URL: redis://worker-web@broker-scan:6379/0
+      PERIMETRO_BROKER_PASSWORD_FILE: /run/secrets/broker_worker-web
+    secrets: [broker_worker-web]
+
+  worker-vuln:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      PERIMETRO_ROLE: vuln
+      PERIMETRO_BROKER_URL: redis://worker-vuln@broker-scan:6379/0
+      PERIMETRO_BROKER_PASSWORD_FILE: /run/secrets/broker_worker-vuln
+    secrets: [broker_worker-vuln]
+
+  egress-controller:
+    <<: *hardening
+    image: perimetro/egress:dev
+    build:
+      context: ..
+      dockerfile: deploy/docker/egress.Dockerfile
+      args: {REGISTRY: "${PERIMETRO_REGISTRY:-docker.io/library/}"}
+    command: ["perimetro.egress.service"]
+    # Única exceção ao cap_drop total: NET_ADMIN para alterar os conjuntos nftables do
+    # anfitrião. Corre como root no contentor (necessário para a capability efetiva),
+    # sem socket Docker, sem BD e só com o utilizador "egress" do broker.
+    user: "0:0"
+    cap_add: [NET_ADMIN]
+    network_mode: host
+    environment:
+      PERIMETRO_BROKER_URL: redis://egress@172.31.252.10:6379/0
+      PERIMETRO_BROKER_PASSWORD_FILE: /run/secrets/broker_egress
+      PERIMETRO_KEYRING_DIR: /etc/perimetro/keyring
+    secrets: [broker_egress]
+    volumes:
+      - ../secrets/keyring:/etc/perimetro/keyring:ro
+    mem_limit: 128m
+
+networks:
+  scan-broker:
+    internal: true
+    ipam:
+      config: [{subnet: 172.31.252.0/24}]
+  scan:
+    driver_opts:
+      com.docker.network.bridge.name: br-perim-scan
+    ipam:
+      config: [{subnet: 172.31.250.0/24}]
+  dns-upstream: {}
+
+secrets:
+  scan_broker_acl: {file: ../secrets/scan-broker.acl}
+  broker_egress: {file: ../secrets/broker_egress.txt}
+  broker_worker-ports: {file: ../secrets/broker_worker-ports.txt}
+  broker_worker-web: {file: ../secrets/broker_worker-web.txt}
+  broker_worker-vuln: {file: ../secrets/broker_worker-vuln.txt}

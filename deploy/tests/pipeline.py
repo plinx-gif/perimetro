@@ -1,0 +1,134 @@
+"""Teste ponta a ponta da zona de scan, executado no anfitrião (precisa de root: nft).
+
+Orquestrador simulado: assina um plano com a chave de ./secrets, envia-o pelo broker,
+e verifica que (1) o controlador de egress abriu o nftables só para os IP do plano, com
+expiração; (2) o worker de portas recebeu o passo, revalidou o alvo e devolveu um
+relatório; (3) um plano forjado não abre o egress.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import time
+import uuid
+from datetime import timedelta
+from pathlib import Path
+
+import redis
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+from perimetro.core import manifest as m
+from perimetro.core.netpolicy import AuthorizationState
+from perimetro.core.queue import (
+    ACK_PREFIX,
+    EGRESS_QUEUE,
+    RESULTS_QUEUE,
+    EgressMessage,
+    ResultMessage,
+    decode,
+    encode,
+)
+from perimetro.orchestrator.dispatch import dispatch
+from perimetro.orchestrator.planner import PlannedJob
+
+SECRETS = Path(__file__).resolve().parents[2] / "secrets"
+IP = "81.92.200.10"
+
+
+def nft_set(name: str) -> str:
+    return subprocess.run(
+        ["nft", "list", "set", "inet", "perimetro_scan", name],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+def main() -> int:
+    raw = load_pem_private_key((SECRETS / "signing-orq-1.pem").read_bytes(), password=None)
+    assert isinstance(raw, Ed25519PrivateKey)
+    key = m.SigningKey("orq-1", raw)
+    client = redis.Redis(
+        host="172.31.252.10",
+        port=6379,
+        username="orchestrator",
+        password=(SECRETS / "broker_orchestrator.txt").read_text().strip(),
+        socket_timeout=10,
+        driver_info=None,
+    )
+    job = uuid.uuid4()
+    target = m.Target(
+        hostname="www.exemplo.pt", ip=IP, state=AuthorizationState.ACTIVE, tools=(m.Tool.NAABU,)
+    )
+    manifest = m.build_manifest(
+        key_id="orq-1",
+        job_id=str(job),
+        org_id=str(uuid.uuid4()),
+        scope="exemplo.pt",
+        targets=[target],
+        ttl=timedelta(minutes=10),
+    )
+    planned = PlannedJob(
+        token=m.sign(manifest, key),
+        targets=manifest.targets,
+        skipped=(),
+        expires_at=manifest.expires_at,
+    )
+
+    # Plano forjado (outra chave, mesmo key_id): não pode abrir o egress.
+    forged_manifest = m.build_manifest(
+        key_id="orq-1",
+        job_id=str(uuid.uuid4()),
+        org_id=str(uuid.uuid4()),
+        scope="exemplo.pt",
+        targets=[
+            m.Target(
+                hostname="www.exemplo.pt",
+                ip="81.92.200.66",
+                state=AuthorizationState.ACTIVE,
+                tools=(m.Tool.NAABU,),
+            )
+        ],
+    )
+    forged = m.sign(forged_manifest, m.SigningKey("orq-1", Ed25519PrivateKey.generate()))
+    client.rpush(EGRESS_QUEUE, encode(EgressMessage(token=forged)))
+
+    sent = dispatch(client, planned, job, ack_timeout=20)
+    print("passos enviados:", [t.value for t in sent])
+    allowed = nft_set("allowed_v4")
+    print(allowed)
+    ok = True
+    if IP not in allowed or "expires" not in allowed:
+        print("FALHA: IP do plano não está na allowlist com expiração")
+        ok = False
+    if "81.92.200.66" in allowed:
+        print("FALHA: plano forjado abriu o egress")
+        ok = False
+    if client.exists(f"{ACK_PREFIX}{forged_manifest.job_id}"):
+        print("FALHA: plano forjado foi confirmado")
+        ok = False
+
+    item = client.blpop([RESULTS_QUEUE], timeout=30)
+    if item is None:
+        print("FALHA: o worker não devolveu relatório")
+        return 1
+    report = decode(item[1], ResultMessage)
+    print("relatório:", report.model_dump(exclude={"outcomes": {"__all__": {"stdout_b64"}}}))
+    if report.job_id != str(job) or len(report.outcomes) != 1:
+        print("FALHA: relatório inesperado")
+        ok = False
+    # Sem DNS público para www.exemplo.pt neste ambiente, a revalidação tem de recusar o
+    # alvo (fail closed) ou a ferramenta tem de estar ausente nesta imagem de teste.
+    outcome = report.outcomes[0]
+    if outcome.ran:
+        print("FALHA: o worker executou sem revalidar o alvo")
+        ok = False
+    print("motivo do worker:", outcome.reason)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    time.sleep(1)
+    sys.exit(main())
