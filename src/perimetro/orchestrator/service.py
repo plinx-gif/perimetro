@@ -1,0 +1,233 @@
+"""Processo do orquestrador: retira scans da fila, planeia, guarda o plano e despacha.
+
+Corre na zona "core" com a chave privada de assinatura, a BD (papel da aplicação, sob
+RLS) e só o utilizador ``orchestrator`` do broker de scan (escreve nas filas, lê as
+confirmações do egress; não lê resultados).
+
+Para cada scan: o domínio tem de continuar verificado e o TXT é consultado outra vez
+(no planeador); os nomes vêm da BD e são filtrados pelo âmbito; o plano assinado é
+gravado ANTES do despacho, para que o processador o possa verificar. Qualquer falha
+deixa o scan em "failed" com um motivo legível e, se o egress já foi aberto, revoga-o.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import logging
+import os
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+from perimetro.core import manifest as m
+from perimetro.core.logs import setup_logging
+from perimetro.core.netpolicy import IPNetwork, ScopePolicy
+from perimetro.core.queue import ACK_PREFIX, EGRESS_QUEUE, EgressMessage, encode
+from perimetro.core.verification import DnsTxtLookup, TxtLookup, VerificationChallenge
+from perimetro.db.session import Conn, Database
+from perimetro.orchestrator.dispatch import DispatchError, dispatch
+from perimetro.orchestrator.planner import PlannedJob, PlanningError, plan_job
+from perimetro.orchestrator.resolution import DnsResolver, Resolver
+from perimetro.worker.service import connect
+
+log = logging.getLogger("perimetro.orchestrator")
+
+MAX_SKIPPED_IN_AUDIT = 50
+
+
+class Broker(Protocol):
+    def rpush(self, name: str, *values: bytes) -> object: ...
+
+    def exists(self, *names: str) -> int: ...
+
+    def get(self, name: str) -> Any: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Config:
+    key: m.SigningKey
+    txt_lookup: TxtLookup
+    resolver: Resolver
+    lab_networks: tuple[IPNetwork, ...] = ()
+    ack_timeout: float = 30.0
+    parameters: m.ScanParameters = field(default_factory=m.ScanParameters)
+
+    @property
+    def lab_mode(self) -> bool:
+        return bool(self.lab_networks)
+
+
+def _fail(db: Database, org: uuid.UUID, job: uuid.UUID, reason: str) -> None:
+    with db.tenant(org) as conn:
+        conn.execute(
+            "UPDATE perimetro.scan_jobs SET status = 'failed', reason = %s, finished_at = now() "
+            "WHERE id = %s AND status IN ('queued', 'running')",
+            (reason[:200], job),
+        )
+        _audit(conn, org, "scan.falhou", job, {"motivo": reason[:200]})
+    log.warning("scan falhou", extra={"job_id": str(job), "motivo": reason[:200]})
+
+
+def _audit(conn: Conn, org: uuid.UUID, action: str, job: uuid.UUID, details: object) -> None:
+    conn.execute(
+        "INSERT INTO perimetro.audit_log (org_id, action, target, details) VALUES (%s, %s, %s, %s)",
+        (org, action, str(job), json.dumps(details, ensure_ascii=False)),
+    )
+
+
+def _claim(db: Database) -> tuple[uuid.UUID, uuid.UUID] | None:
+    with db.identity() as conn:
+        row = conn.execute("SELECT job_id, org_id FROM perimetro.claim_next_scan()").fetchone()
+    if row is None:
+        return None
+    return uuid.UUID(str(row["job_id"])), uuid.UUID(str(row["org_id"]))
+
+
+def _plan(db: Database, cfg: Config, job: uuid.UUID, org: uuid.UUID) -> PlannedJob:
+    with db.tenant(org) as conn:
+        row = conn.execute(
+            "SELECT j.hostnames, d.name, d.token, d.status FROM perimetro.scan_jobs j "
+            "JOIN perimetro.domains d ON d.id = j.domain_id WHERE j.id = %s",
+            (job,),
+        ).fetchone()
+    if row is None:
+        raise PlanningError("scan desapareceu")
+    if row["status"] != "verified":
+        raise PlanningError("o domínio deixou de estar verificado")
+    hostnames = row["hostnames"]
+    if not isinstance(hostnames, list):
+        raise PlanningError("nomes inválidos")
+    policy = ScopePolicy(
+        verified_scope=str(row["name"]), lab_mode=cfg.lab_mode, lab_networks=cfg.lab_networks
+    )
+    planned = plan_job(
+        policy=policy,
+        challenge=VerificationChallenge(domain=str(row["name"]), token=str(row["token"])),
+        txt_lookup=cfg.txt_lookup,
+        hostnames=[str(h) for h in hostnames],
+        resolver=cfg.resolver,
+        key=cfg.key,
+        job_id=job,
+        org_id=org,
+        parameters=cfg.parameters,
+    )
+    if planned is None:
+        raise PlanningError("nenhum alvo autorizado (ver auditoria)")
+    return planned
+
+
+def run_once(db: Database, broker: Broker, cfg: Config) -> uuid.UUID | None:
+    """Trata um scan da fila. Devolve o id tratado, ou None se a fila estiver vazia."""
+    claimed = _claim(db)
+    if claimed is None:
+        return None
+    job, org = claimed
+    try:
+        planned = _plan(db, cfg, job, org)
+    except PlanningError as exc:
+        _fail(db, org, job, str(exc))
+        return job
+    with db.tenant(org) as conn:
+        conn.execute(
+            "UPDATE perimetro.scan_jobs SET manifest_token = %s WHERE id = %s",
+            (planned.token, job),
+        )
+        _audit(
+            conn,
+            org,
+            "scan.planeado",
+            job,
+            {
+                "alvos": [[t.hostname, t.ip, t.state.name] for t in planned.targets],
+                "excluidos": [
+                    [s.hostname, s.ip, s.reason] for s in planned.skipped[:MAX_SKIPPED_IN_AUDIT]
+                ],
+            },
+        )
+    try:
+        sent = dispatch(broker, planned, job, ack_timeout=cfg.ack_timeout)
+    except DispatchError as exc:
+        broker.rpush(EGRESS_QUEUE, encode(EgressMessage(token=planned.token, action="revoke")))
+        _fail(db, org, job, str(exc))
+        return job
+    ack = json.loads(broker.get(f"{ACK_PREFIX}{job}") or b"{}")
+    refused = list(ack.get("refused_cooldown") or [])
+    if refused:
+        with db.tenant(org) as conn:
+            _audit(conn, org, "scan.ips_em_pausa_24h", job, {"ips": refused[:50]})
+    log.info(
+        "scan despachado",
+        extra={"job_id": str(job), "passos": [t.value for t in sent], "em_pausa": len(refused)},
+    )
+    return job
+
+
+def _lab_networks() -> tuple[IPNetwork, ...]:
+    if os.environ.get("PERIMETRO_ALLOW_LAB") != "1":
+        return ()
+    raw = os.environ.get("PERIMETRO_LAB_NETWORKS", "")
+    nets = tuple(ipaddress.ip_network(n.strip()) for n in raw.split(",") if n.strip())
+    if not nets:
+        raise ValueError("modo lab exige PERIMETRO_LAB_NETWORKS")
+    return nets
+
+
+def load_signing_key(path: Path, key_id: str) -> m.SigningKey:
+    raw = load_pem_private_key(path.read_bytes(), password=None)
+    if not isinstance(raw, Ed25519PrivateKey):
+        raise TypeError("a chave de assinatura tem de ser Ed25519")
+    return m.SigningKey(key_id, raw)
+
+
+def serve(
+    db: Database,
+    broker: Broker,
+    cfg: Config,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+    iterations: int | None = None,
+) -> None:
+    done = 0
+    last_sweep = 0.0
+    while iterations is None or done < iterations:
+        done += 1
+        if time.monotonic() - last_sweep > 60:
+            with db.identity() as conn:
+                row = conn.execute("SELECT perimetro.fail_stale_scans() AS n").fetchone()
+            if row and row["n"]:
+                log.warning("scans expirados sem resultados", extra={"n": row["n"]})
+            last_sweep = time.monotonic()
+        if run_once(db, broker, cfg) is None:
+            sleep(2)
+
+
+def main() -> None:  # pragma: no cover - processo de longa duração, testado no Compose
+    setup_logging()
+    broker = connect(
+        os.environ["PERIMETRO_BROKER_URL"], Path(os.environ["PERIMETRO_BROKER_PASSWORD_FILE"])
+    )
+    resolver_ip = os.environ["PERIMETRO_RESOLVER"]
+    cfg = Config(
+        key=load_signing_key(
+            Path(os.environ["PERIMETRO_SIGNING_KEY_FILE"]),
+            os.environ.get("PERIMETRO_SIGNING_KEY_ID", "orq-1"),
+        ),
+        txt_lookup=DnsTxtLookup(nameservers=[resolver_ip]),
+        resolver=DnsResolver([resolver_ip]),
+        lab_networks=_lab_networks(),
+    )
+    db = Database(Path(os.environ["PERIMETRO_DB_DSN_FILE"]).read_text("utf-8").strip(), max_size=2)
+    db.open()
+    log.info("orquestrador pronto", extra={"lab": cfg.lab_mode})
+    serve(db, broker, cfg)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()
