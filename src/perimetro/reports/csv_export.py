@@ -1,0 +1,71 @@
+"""Exportação CSV dos achados.
+
+* Todos os campos passam por ``csv_safe`` (OWASP CSV Injection): um valor controlado
+  pelo alvo, como um banner ``=HYPERLINK(...)``, nunca chega a ser fórmula.
+* Todos os campos vão entre aspas (``QUOTE_ALL``): separadores, aspas e quebras de linha
+  num campo não partem a estrutura.
+* Separador ``;`` e BOM UTF-8: é o que o Excel em português abre sem assistente.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+
+from perimetro.core.sanitize import csv_safe
+from perimetro.reports.data import Export, FindingRow
+
+HEADER = (
+    "prioridade",
+    "pontuacao",
+    "kev",
+    "epss",
+    "cvss",
+    "cve",
+    "regra",
+    "confianca",
+    "estado",
+    "host",
+    "ip",
+    "porta",
+    "protocolo",
+    "servico",
+    "produto",
+    "versao",
+    "primeira_detecao",
+    "ultima_detecao",
+)
+
+
+def _fields(r: FindingRow) -> tuple[object, ...]:
+    return (
+        r.tier,
+        r.score,
+        "sim" if r.kev else "nao",
+        "" if r.epss is None else r.epss,
+        "" if r.cvss is None else r.cvss,
+        r.cve or "",
+        r.rule or "",
+        r.confidence,
+        r.status,
+        r.hostname,
+        r.ip,
+        r.port,
+        r.protocol,
+        r.service,
+        r.product,
+        r.version,
+        r.first_seen.isoformat(timespec="seconds"),
+        r.last_seen.isoformat(timespec="seconds"),
+    )
+
+
+def render_csv(export: Export) -> bytes:
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, delimiter=";", quoting=csv.QUOTE_ALL, lineterminator="\r\n")
+    writer.writerow([csv_safe(h) for h in HEADER])
+    for row in export.rows:
+        writer.writerow([csv_safe(v) for v in _fields(row)])
+    if export.truncated:
+        writer.writerow([csv_safe(f"# truncado: só as primeiras {len(export.rows)} linhas")])
+    return ("﻿" + buffer.getvalue()).encode("utf-8")

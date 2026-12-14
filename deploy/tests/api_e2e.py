@@ -2,7 +2,7 @@
 
 Fluxo real de um cliente: organização criada pelo operador -> admin regista o domínio
 -> publica o TXT -> verifica -> analista pede o scan -> orquestrador planeia e despacha
--> egress abre -> nmap/httpx/nuclei reais -> processador grava -> achados na API.
+-> egress abre -> nmap/httpx/nuclei reais -> processador grava -> achados na API -> exportação CSV e PDF.
 
 Também confirma, na stack real, as regras de acesso: sem MFA 401, viewer não pede
 scans (403), outra organização não vê nada (404).
@@ -201,6 +201,25 @@ def main() -> int:
         c.get(f"/v1/orgs/{other}/findings", headers=auth("admin-b")).json() == [],
         "outra organização não vê achados",
     )
+
+    exported = c.get(f"/v1/orgs/{org}/findings.csv", headers=auth("admin-a"))
+    body = exported.content.decode("utf-8", "replace")
+    check(
+        exported.status_code == 200
+        and exported.headers.get("content-type", "").startswith("text/csv")
+        and '"git-config"' in body
+        and '"alvo.example.com"' in body,
+        "exportação CSV com o achado",
+    )
+    report = c.get(f"/v1/orgs/{org}/report.pdf", headers=auth("admin-a"))
+    check(
+        report.status_code == 200
+        and report.content.startswith(b"%PDF-1.7")
+        and report.content.rstrip().endswith(b"%%EOF"),
+        "relatório PDF gerado",
+    )
+    other_csv = c.get(f"/v1/orgs/{other}/findings.csv", headers=auth("admin-b")).content
+    check(b"alvo.example.com" not in other_csv, "CSV de outra organização sem achados alheios")
     print("RESULTADO:", "OK" if ok else "FALHA")
     return 0 if ok else 1
 

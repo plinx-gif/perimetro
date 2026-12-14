@@ -25,7 +25,7 @@ from typing import Annotated, Any
 
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -40,6 +40,9 @@ from perimetro.core.verification import (
     new_challenge,
 )
 from perimetro.db.session import Conn, Database
+from perimetro.reports.csv_export import render_csv
+from perimetro.reports.data import MAX_EXPORT_ROWS, Export, load_export
+from perimetro.reports.pdf import MAX_PDF_ROWS, render_pdf
 
 
 class Role(IntEnum):
@@ -423,4 +426,28 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
             ).fetchall()
         return [FindingOut.model_validate(r) for r in rows]
 
+    @app.get("/v1/orgs/{org_id}/findings.csv")
+    def export_csv(org_id: OrgId, actor: ActorDep, request: Request) -> Response:
+        with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
+            export = load_export(conn, MAX_EXPORT_ROWS)
+            audit(conn, request, org_id, actor, "export.csv", f"{len(export.rows)} achados")
+        return _download(render_csv(export), "text/csv; charset=utf-8", export, "csv")
+
+    @app.get("/v1/orgs/{org_id}/report.pdf")
+    def export_pdf(org_id: OrgId, actor: ActorDep, request: Request) -> Response:
+        with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
+            export = load_export(conn, MAX_PDF_ROWS)
+            audit(conn, request, org_id, actor, "export.pdf", f"{len(export.rows)} achados")
+        return _download(render_pdf(export), "application/pdf", export, "pdf")
+
     return app
+
+
+def _download(body: bytes, media_type: str, export: Export, extension: str) -> Response:
+    # Nome fixo, só com a data: nenhum dado do tenant entra no cabeçalho.
+    name = f"perimetro-{export.generated_at.strftime('%Y%m%d')}.{extension}"
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )

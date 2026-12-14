@@ -1,0 +1,99 @@
+"""Leitura dos achados a exportar.
+
+A consulta corre dentro da transação RLS da organização: só devolve linhas do tenant
+corrente, mesmo que a consulta tivesse um erro. As provas (cifradas) nunca são
+exportadas; ficam disponíveis só no detalhe de cada achado.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+from perimetro.db.session import Conn
+
+MAX_EXPORT_ROWS = 10_000
+
+_QUERY = """
+SELECT f.tier, f.score, f.cve, f.rule, f.confidence, f.status, f.epss, f.cvss,
+       f.kev_version, f.first_seen, f.last_seen,
+       a.hostname, host(a.ip) AS ip, s.port, s.protocol, s.service, s.product, s.version
+FROM perimetro.findings f
+JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
+JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
+ORDER BY f.tier, f.score DESC, a.hostname, s.port, f.id
+LIMIT %s
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class FindingRow:
+    tier: str
+    score: Decimal
+    cve: str | None
+    rule: str | None
+    confidence: str
+    status: str
+    epss: Decimal | None
+    cvss: Decimal | None
+    kev: bool
+    first_seen: datetime
+    last_seen: datetime
+    hostname: str
+    ip: str
+    port: int
+    protocol: str
+    service: str
+    product: str
+    version: str
+
+
+@dataclass(frozen=True, slots=True)
+class Export:
+    organization: str
+    generated_at: datetime
+    rows: tuple[FindingRow, ...]
+    truncated: bool
+
+
+def _row(r: dict[str, Any]) -> FindingRow:
+    return FindingRow(
+        tier=str(r["tier"]),
+        score=Decimal(r["score"]),
+        cve=r["cve"],
+        rule=r["rule"],
+        confidence=str(r["confidence"]),
+        status=str(r["status"]),
+        epss=r["epss"],
+        cvss=r["cvss"],
+        kev=r["kev_version"] is not None,
+        first_seen=r["first_seen"],
+        last_seen=r["last_seen"],
+        hostname=str(r["hostname"]),
+        ip=str(r["ip"]),
+        port=int(r["port"]),
+        protocol=str(r["protocol"]),
+        service=str(r["service"]),
+        product=str(r["product"]),
+        version=str(r["version"]),
+    )
+
+
+def load_export(conn: Conn, limit: int = MAX_EXPORT_ROWS) -> Export:
+    org = conn.execute(
+        "SELECT name, now() AS at FROM perimetro.organizations WHERE id = perimetro.current_org()"
+    ).fetchone()
+    if org is None:
+        raise LookupError("organização não encontrada no contexto RLS")
+    rows = conn.execute(_QUERY, (limit + 1,)).fetchall()
+    generated_at = org["at"]
+    if not isinstance(generated_at, datetime):
+        generated_at = datetime.now(UTC)
+    return Export(
+        organization=str(org["name"]),
+        generated_at=generated_at,
+        rows=tuple(_row(r) for r in rows[:limit]),
+        truncated=len(rows) > limit,
+    )

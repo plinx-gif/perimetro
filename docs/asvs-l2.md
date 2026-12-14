@@ -11,7 +11,8 @@ indicado), **Fase X** (ainda não existe o componente), **N/A** (não aplicável
 | Capítulo | Área | Estado | Evidência | Falta |
 | --- | --- | --- | --- | --- |
 | V1 Codificação e sanitização | Saída de ferramentas tratada como não confiável (ANSI, controlo, bidi) | Feito | `core/sanitize.py`, `tests/test_parsers_and_sanitize.py` | Codificação no frontend (1d) |
-| V1 | Injeção de fórmulas CSV | Feito | `sanitize.csv_safe`, testes | Exportação CSV (1d) |
+| V1 | Injeção de fórmulas CSV | Feito | `sanitize.csv_safe`, `reports/csv_export.py`, `tests/test_reports.py` (todos os campos, variantes de largura total) | |
+| V1 | Injeção em PDF e SSRF no gerador | Feito | ADR 0012, `reports/pdf.py`, testes de tokenização e de ausência de rede em `tests/test_reports.py` | |
 | V1 | Injeção de comandos nos scanners | Feito | argv em lista, sem shell, alvos validados, `tests/test_commands.py`, `tests/test_runner.py` | |
 | V1 | XML seguro (XXE, billion laughs) | Feito | `defusedxml` com `forbid_dtd`, limite de 10 MB, `tests/test_parsers_and_sanitize.py` | |
 | V2 Validação e lógica de negócio | Validação estrita de entradas (Pydantic `extra=forbid`) | Feito | `api/app.py`, `test_domain_validation_and_duplicates` (mass assignment) | |

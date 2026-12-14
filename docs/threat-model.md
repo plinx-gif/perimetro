@@ -19,7 +19,7 @@ flowchart LR
     A --> DB[(PostgreSQL RLS)]
     O --> DB
     P[Processador] --> DB
-    G[Gerador PDF, sem rede]
+    G[Exportação CSV e PDF, sem rede, ADR 0012]
   end
   subgraph SZ[Zona de scan: semi-confiável, presumida comprometível]
     B[Broker de scan] --> W[Workers recon, web, rede]

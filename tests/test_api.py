@@ -9,6 +9,7 @@ import json
 import secrets
 import time
 import uuid
+import zlib
 from collections.abc import Iterator
 from typing import Any
 
@@ -543,3 +544,97 @@ def test_static_jwks_file(tmp_path: Any) -> None:
         v.verify(make_token("ana", key=_EC, kid="ec-1", alg="ES256"))  # kid desconhecido
     with pytest.raises(AuthError):
         v.verify(make_token("ana", kid="outro"))
+
+
+# --- Exportação CSV e PDF ----------------------------------------------------------
+
+
+def _seed_finding(db: Database, org: Any, host: str, product: str) -> None:
+    with db.tenant(org) as conn:
+        dom = conn.execute(
+            "INSERT INTO perimetro.domains (org_id, name, token) VALUES (%s, %s, %s) RETURNING id",
+            (org, host.split(".", 1)[1], "t" * 32),
+        ).fetchone()
+        asset = conn.execute(
+            "INSERT INTO perimetro.assets (org_id, domain_id, hostname, ip, auth_state) "
+            "VALUES (%s, %s, %s, '192.0.2.10', 2) RETURNING id",
+            (org, dom["id"], host),  # type: ignore[index]
+        ).fetchone()
+        svc = conn.execute(
+            "INSERT INTO perimetro.services (org_id, asset_id, port, protocol, product) "
+            "VALUES (%s, %s, 443, 'tcp', %s) RETURNING id",
+            (org, asset["id"], product),  # type: ignore[index]
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO perimetro.findings (org_id, service_id, dedup_key, rule, confidence, "
+            "tier, score) VALUES (%s, %s, %s, 'git-config', 'validado', 'P1', 95)",
+            (org, svc["id"], hashlib.sha256(host.encode()).hexdigest()),  # type: ignore[index]
+        )
+
+
+@pytest.fixture(scope="module")
+def export_world(api: tuple[TestClient, Database, FakeTxt]) -> dict[str, Any]:
+    _, db, _ = api
+    admin_a = db.resolve_user(ISSUER, "admin_a", None)
+    admin_b = db.resolve_user(ISSUER, "admin_b", None)
+    viewer = db.resolve_user(ISSUER, "viewer_a", None)
+    org_a = create_organization(db, MASTER, "Exportadora (A), Lda.", admin_a)
+    org_b = create_organization(db, MASTER, "Outra B", admin_b)
+    add_member(db, org_a, viewer, "viewer")
+    _seed_finding(db, org_a, "www.exporta-a.pt", '=HYPERLINK("http://evil.invalid")')
+    _seed_finding(db, org_b, "segredo.exporta-b.pt", "nginx")
+    return {"a": org_a, "b": org_b}
+
+
+def test_csv_export_is_tenant_scoped_and_safe(
+    api: tuple[TestClient, Database, FakeTxt], export_world: dict[str, Any]
+) -> None:
+    client, db, _ = api
+    r = client.get(f"/v1/orgs/{export_world['a']}/findings.csv", headers=_auth("viewer_a"))
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "text/csv; charset=utf-8"
+    assert r.headers["content-disposition"].startswith('attachment; filename="perimetro-')
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["cache-control"] == "no-store"
+    body = r.content.decode("utf-8")
+    assert "www.exporta-a.pt" in body
+    assert "segredo.exporta-b.pt" not in body
+    assert "\"'=HYPERLINK" in body
+    with db.tenant(export_world["a"]) as conn:
+        rows = conn.execute(
+            "SELECT action, target FROM perimetro.audit_log WHERE action LIKE 'export.%%'"
+        ).fetchall()
+    assert rows == [{"action": "export.csv", "target": "1 achados"}]
+
+
+def test_pdf_report_is_tenant_scoped(
+    api: tuple[TestClient, Database, FakeTxt], export_world: dict[str, Any]
+) -> None:
+    client = api[0]
+    r = client.get(f"/v1/orgs/{export_world['a']}/report.pdf", headers=_auth("viewer_a"))
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/pdf"
+    assert r.content.startswith(b"%PDF-1.7")
+    start = r.content.index(b"stream\n") + 7
+    text = zlib.decompressobj().decompress(r.content[start:])
+    assert b"www.exporta-a.pt" in text
+    assert b"Exportadora \\(A\\), Lda." in text
+    assert b"exporta-b" not in text
+
+
+def test_exports_enforce_membership(
+    api: tuple[TestClient, Database, FakeTxt], export_world: dict[str, Any]
+) -> None:
+    client = api[0]
+    for path in ("findings.csv", "report.pdf"):
+        url = f"/v1/orgs/{export_world['b']}/{path}"
+        assert client.get(url).status_code == 401
+        assert client.get(url, headers=_auth("viewer_a")).status_code == 404
+        assert client.get(url, headers=_auth("admin_a")).status_code == 404
+        own = client.get(url, headers=_auth("admin_b"))
+        assert own.status_code == 200
+        content = own.content
+        if path.endswith(".pdf"):
+            content = zlib.decompressobj().decompress(content[content.index(b"stream\n") + 7 :])
+        assert b"segredo.exporta-b.pt" in content
+        assert b"www.exporta-a.pt" not in content
