@@ -28,6 +28,16 @@ onde o tráfego vai é o nftables, não o DNS.
 4. A tabela nftables passa a ter também uma cadeia `input`: os contentores da zona de
    scan não falam com o anfitrião.
 
+5. **Sem Celery na zona de scan** (desvio à ADR 0001): as filas são listas Redis com
+   mensagens JSON validadas por Pydantic. O Celery exigiria permissões de broker muito
+   mais largas (vários comandos e chaves), incompatíveis com a ACL por papel. O Celery
+   continua previsto para tarefas internas do núcleo (rede core).
+6. **Revisão de fecho da fase 1** (14/12/2026): limite de 1 scan ativo por IP a cada
+   24 h aplicado no egress, independente da organização; revogação de planos (kill
+   switch) que retira os IP e é verificada pelo worker antes de cada alvo; planos em
+   modo lab só aceites com `PERIMETRO_ALLOW_LAB=1` local; workers recriados a cada 50
+   tarefas; broker com AOF para que nonces, revogações e limites sobrevivam a reinícios.
+
 ## Consequências e risco residual
 - Teste de worker comprometido em contentores reais no CI (`deploy/tests/`): 38
   tentativas de fuga, todas têm de falhar e aparecer nos contadores nftables.

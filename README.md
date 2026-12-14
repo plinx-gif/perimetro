@@ -5,8 +5,9 @@ expostos de um domínio verificado, identifica serviços e versões e prioriza o
 primeiro com base em exploração real (CISA KEV), probabilidade de exploração (FIRST EPSS)
 e gravidade (CVSS).
 
-> Estado: **Fase 1a** (núcleo de segurança). Ainda não há API, interface nem workers.
-> Use apenas contra domínios que controla e com autorização do titular.
+> Estado: **fases 1a a 1c concluídas** (núcleo de segurança, dados e API, zona de scan).
+> Ainda sem binários das ferramentas nas imagens, sem interface e sem relatórios (fase
+> 1d). Use apenas contra domínios que controla e com autorização do titular.
 
 ## Princípios
 
@@ -25,11 +26,18 @@ e gravidade (CVSS).
 ## Estrutura
 
 ```
-src/perimetro/core/       domínio, verificação TXT, política de rede, plano assinado, sanitização
-src/perimetro/scanners/   construção de comandos, runner isolado, parser do Nmap
-src/perimetro/intel/      feeds KEV/EPSS validados e motor de priorização
-deploy/nftables/          regras de egress da zona de scan
-docs/                     modelo de ameaças, ADR, plano de fases
+src/perimetro/core/          domínio, verificação TXT, política de rede, plano assinado,
+                             cifra por tenant, sanitização, registos JSON, filas
+src/perimetro/db/            migrações, papéis, RLS forçada, sessão por tenant
+src/perimetro/api/           API FastAPI: OIDC com MFA, RBAC, domínios
+src/perimetro/orchestrator/  planeamento (DNS, FCrDNS, wildcard) e envio dos planos
+src/perimetro/worker/        execução dos passos com revalidação DNS e revogação
+src/perimetro/egress/        controlador nftables (allowlist por plano, 24 h por IP)
+src/perimetro/scanners/      construção de comandos, runner isolado, parser do Nmap
+src/perimetro/intel/         feeds KEV/EPSS validados e motor de priorização
+deploy/                      Compose endurecido, Dockerfiles, nftables, Unbound, ACL do
+                             broker, teste de worker comprometido
+docs/                        modelo de ameaças, ADR, matriz ASVS L2, plano de fases
 ```
 
 ## Desenvolvimento
@@ -42,6 +50,11 @@ ruff check . && ruff format --check .
 mypy                        # tipagem estrita
 bandit -c pyproject.toml -r src
 pip-audit
+
+# Testes de BD e do broker contra serviços reais (saltados sem estas variáveis):
+export PERIMETRO_TEST_ADMIN_DSN="host=localhost user=postgres password=... dbname=postgres"
+# Zona de scan em contentores reais (root, Docker e nftables):
+sudo env "PATH=$PATH" bash deploy/tests/compromised_worker.sh
 ```
 
 ## Licença

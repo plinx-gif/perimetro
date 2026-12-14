@@ -63,6 +63,6 @@ validação adversarial integrada, não o início dos testes.
 | 0 | SAST (Semgrep, CodeQL, bandit), SCA (pip-audit), segredos (gitleaks), Trojan Source |
 | 1a | Vetores da revisão red team: IP de vítima, sufixos públicos, infraestrutura partilhada, replay, adulteração e rotação de chaves, XXE, injeção CSV, tarpits |
 | 1b | IDOR, RBAC, isolamento entre tenants com pool concorrente |
-| 1c | Worker comprometido (tentar chegar à API, BD, Redis, metadados e IP fora do plano), caos DNS com TTL de 1 s |
+| 1c | Worker comprometido (tentar chegar à API, BD, Redis, metadados e IP fora do plano), caos DNS com TTL de 1 s, limite de 24 h por IP e revogação em nftables real, Hadolint e Trivy às imagens |
 | 1d | ZAP baseline e API scan, injeção em PDF e CSV |
 | 2 e seguintes | Testes de intrusão completos, recuperação de backups, exercícios de compromisso de contas |
