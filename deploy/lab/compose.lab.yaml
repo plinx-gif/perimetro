@@ -1,0 +1,49 @@
+# Laboratório: sobreposição ao compose.yaml, NUNCA usada em produção.
+#   docker compose -f compose.yaml -f lab/compose.lab.yaml up -d
+# Os caminhos relativos são resolvidos a partir de deploy/ (diretório do 1.º ficheiro).
+#
+# - workers e egress aceitam planos em modo lab (PERIMETRO_ALLOW_LAB=1, configuração
+#   local: um plano assinado não consegue ligar isto sozinho);
+# - o resolver acrescenta a zona local example.com (RFC 2606) para o alvo do lab;
+# - o alvo do lab vive na bridge da zona de scan, num IP fixo. A tabela nftables de
+#   produção continua a bloqueá-lo; deploy/lab/lab-nft.sh acrescenta uma exceção que
+#   ainda exige o IP no conjunto dinâmico do plano (allowed_v4).
+
+services:
+  resolver:
+    entrypoint: ["unbound", "-d", "-c", "/etc/unbound/lab.conf"]
+    volumes:
+      - ./lab/unbound-lab.conf:/etc/unbound/lab.conf:ro
+
+  worker-ports:
+    environment:
+      PERIMETRO_ALLOW_LAB: "1"
+  worker-web:
+    environment:
+      PERIMETRO_ALLOW_LAB: "1"
+  worker-vuln:
+    environment:
+      PERIMETRO_ALLOW_LAB: "1"
+  egress-controller:
+    environment:
+      PERIMETRO_ALLOW_LAB: "1"
+
+  lab-target:
+    # As âncoras YAML não atravessam ficheiros: endurecimento repetido aqui.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+    image: perimetro/lab:dev
+    build:
+      context: ..
+      dockerfile: deploy/docker/lab.Dockerfile
+    user: "10003:10003"
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 443
+    networks:
+      scan:
+        ipv4_address: 172.31.250.100
+    mem_limit: 128m

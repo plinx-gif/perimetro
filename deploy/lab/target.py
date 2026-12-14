@@ -1,0 +1,86 @@
+"""Alvo do laboratório: HTTPS na 443 com exposições plantadas de propósito.
+
+Serve ``www/`` (inclui ``/.git/config``) para que o nuclei tenha um achado
+determinístico. Não contém segredos: o certificado é gerado no arranque, em memória
+temporária, e o conteúdo é público neste repositório.
+"""
+
+from __future__ import annotations
+
+import functools
+import http.server
+import ssl
+import subprocess
+import tempfile
+from pathlib import Path
+
+WWW = Path(__file__).resolve().parent / "www"
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    server_version = "nginx/1.18.0"
+    sys_version = ""
+    timeout = 10  # um cliente lento não prende a thread para sempre
+
+
+class TlsServer(http.server.ThreadingHTTPServer):
+    """O handshake TLS acontece na thread de cada pedido, não no accept(): um handshake
+    lento ou abortado (o nmap -sV faz muitos) não bloqueia o servidor inteiro."""
+
+    daemon_threads = True
+    request_queue_size = 128
+
+    def __init__(self, address: tuple[str, int], handler: object, ctx: ssl.SSLContext) -> None:
+        super().__init__(address, handler)  # type: ignore[arg-type]
+        self.ctx = ctx
+
+    def finish_request(self, request: object, client_address: object) -> None:
+        sock = request  # socket TCP aceite
+        sock.settimeout(10)  # type: ignore[attr-defined]
+        try:
+            tls = self.ctx.wrap_socket(sock, server_side=True)  # type: ignore[arg-type]
+        except (OSError, ValueError):
+            return
+        super().finish_request(tls, client_address)  # type: ignore[arg-type]
+
+    def log_message(self, format: str, *args: object) -> None:
+        print(f"lab-target {self.address_string()} {format % args}", flush=True)
+
+
+def main() -> None:
+    work = Path(tempfile.mkdtemp())
+    cert, key = work / "cert.pem", work / "key.pem"
+    subprocess.run(  # noqa: S603 - argumentos fixos
+        [
+            "/usr/bin/openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-nodes",
+            "-days",
+            "2",
+            "-subj",
+            "/CN=alvo.example.com",
+            "-addext",
+            "subjectAltName=DNS:alvo.example.com",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    handler = functools.partial(Handler, directory=str(WWW))
+    server = TlsServer(("0.0.0.0", 443), handler, ctx)  # noqa: S104
+    print("alvo do laboratório pronto em 443", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

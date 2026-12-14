@@ -146,14 +146,20 @@ def nuclei_scan(manifest: Manifest, hostname: str, ip: str, port: int = 443) -> 
     if not 1 <= port <= 65535:
         raise InvalidTargetError("porta inválida")
     scheme = "https" if port in (443, 8443) else "http"
+    host_ip = f"[{ip}]" if ":" in ip else ip
     return Command(
         Tool.NUCLEI,
         (
             "nuclei",
+            # Liga ao IP revalidado pelo worker, com Host e SNI do nome: o nuclei não faz
+            # DNS, por isso não há janela de rebinding entre a revalidação e o scan (o
+            # nftables continua a recusar qualquer IP fora do plano, ADR 0006).
             "-u",
-            f"{scheme}://{hostname}:{port}",
-            # O nuclei resolve o nome no resolver fixado; se a resposta não for um IP do
-            # plano, o nftables recusa a ligação (allowlist por plano, ADR 0006).
+            f"{scheme}://{host_ip}:{port}",
+            "-H",
+            f"Host: {hostname}",
+            "-sni",
+            hostname,
             # Templates de uma versão fixa, validada no laboratório antes de ser promovida.
             "-t",
             f"{NUCLEI_TEMPLATES_ROOT}/{manifest.parameters.nuclei_templates_version}",
@@ -168,6 +174,9 @@ def nuclei_scan(manifest: Manifest, hostname: str, ip: str, port: int = 443) -> 
             "-rate-limit",
             str(manifest.parameters.rate_pps),
             "-jsonl",
+            # Minimização de dados: sem pedido/resposta em bruto nem comando curl no
+            # resultado (podem conter segredos do cliente); ficam os dados extraídos.
+            "-omit-raw",
             "-silent",
             "-no-color",
         ),

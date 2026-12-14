@@ -116,7 +116,7 @@ jobs:
   scan-zone:
     name: contentores e zona de scan (Hadolint, Trivy, worker comprometido)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -142,9 +142,11 @@ jobs:
               hadolint --config /.config/hadolint.yaml - < "$f"
           done
       - name: validar o Compose
-        run: docker compose -f deploy/compose.yaml config -q
-      - name: construir imagens
-        run: docker compose -f deploy/compose.yaml build
+        run: |
+          docker compose -f deploy/compose.yaml config -q
+          docker compose -f deploy/compose.yaml -f deploy/lab/compose.lab.yaml config -q
+      - name: construir imagens (produção e alvo do laboratório)
+        run: docker compose -f deploy/compose.yaml -f deploy/lab/compose.lab.yaml build
       - name: Trivy (CVE críticas com correção bloqueiam; altas só reportadas)
         env:
           TRIVY: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
@@ -166,3 +168,6 @@ jobs:
           done
       - name: worker comprometido, caos de rede e ponta a ponta (contentores reais)
         run: sudo env "PATH=$PATH" bash deploy/tests/compromised_worker.sh
+      - name: scan real ao laboratório (nmap, httpx e nuclei reais, egress por plano)
+        timeout-minutes: 25
+        run: sudo env "PATH=$PATH" bash deploy/tests/lab_scan.sh

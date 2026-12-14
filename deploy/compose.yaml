@@ -97,6 +97,9 @@ services:
       PERIMETRO_BROKER_URL: redis://worker-vuln@broker-scan:6379/0
       PERIMETRO_BROKER_PASSWORD_FILE: /run/secrets/broker_worker-vuln
     secrets: [broker_worker-vuln]
+    # O nuclei carrega ~1500 templates em memória: com 512 MB é morto por OOM (rc 137,
+    # medido no laboratório). 2 GB dá margem; o limite continua a conter abusos.
+    mem_limit: 2g
 
   egress-controller:
     <<: *hardening

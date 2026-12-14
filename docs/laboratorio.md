@@ -1,0 +1,39 @@
+# Laboratório
+
+Scan real, ponta a ponta, com a mesma zona de scan de produção e um alvo próprio.
+Corre no CI em cada push (`deploy/tests/lab_scan.sh`, job "zona de scan").
+
+## Como funciona
+1. O resolver da zona de scan carrega `deploy/lab/unbound-lab.conf`: a configuração de
+   produção mais a zona local `example.com` (reservada pela IANA, RFC 2606; nunca é um
+   cliente real). A zona tem o A/PTR do alvo e o TXT de verificação.
+2. O planeador corre sem atalhos: verifica o TXT, resolve o nome, confirma o PTR e só
+   dá estado ACTIVE porque a política tem `lab_mode` e a rede do lab explícita.
+3. Workers e egress só aceitam o plano porque têm `PERIMETRO_ALLOW_LAB=1` na
+   configuração local (`deploy/lab/compose.lab.yaml`). Um plano assinado em modo lab é
+   recusado em produção.
+4. A tabela nftables de produção bloqueia 172.16.0.0/12. `deploy/lab/lab-nft.sh`
+   acrescenta uma regra antes desse bloqueio que só aceita o alvo do lab se o IP também
+   estiver em `@allowed_v4`, isto é, se houver um plano aceite pelo egress.
+5. nmap, httpx e nuclei reais correm nos três workers; o teste exige a porta 443 aberta,
+   HTTP 200 e o achado `git-config`, e prova que o alvo está inacessível ao worker antes
+   do plano e depois da revogação.
+
+## O alvo
+`deploy/lab/target.py`: HTTPS na 443 com certificado gerado no arranque, cabeçalho
+`Server: nginx/1.18.0` e `/.git/config` exposto de propósito. Sem segredos: tudo o que
+serve está neste repositório. O handshake TLS é feito por thread para que o `nmap -sV`
+e as ~1500 templates do nuclei não o deixem sem resposta.
+
+## O que o laboratório já apanhou
+- `-ept` e flags reais validados contra as versões fixadas das ferramentas.
+- O nuclei a fazer DNS por conta própria: passou a ligar ao IP revalidado pelo worker
+  com Host e SNI do nome (sem janela de rebinding).
+- 512 MB não chegam ao nuclei (OOM, rc 137): `worker-vuln` tem 2 GB.
+- `-omit-raw`: o resultado deixa de trazer pedido/resposta em bruto (minimização).
+
+## Pendentes conhecidos
+- O nuclei avisa ~262 templates com erro de execução nesta combinação de versões; não
+  afeta as tags usadas no teste, mas tem de ser revisto antes de promover templates.
+- Um código de saída diferente de 0 tem de ser tratado como falha pelo processador
+  (fase 1d, passo 3).

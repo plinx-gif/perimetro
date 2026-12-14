@@ -99,3 +99,28 @@ def test_build_sections_only_have_build_keys() -> None:
         build = svc.get("build")
         if build is not None:
             assert set(build) <= {"context", "dockerfile", "args"}, name
+
+
+def test_production_compose_has_no_lab() -> None:
+    # O modo lab só existe na sobreposição deploy/lab/compose.lab.yaml.
+    assert "lab-target" not in SPEC["services"]
+    for name, svc in SPEC["services"].items():
+        env = svc.get("environment") or {}
+        assert "PERIMETRO_ALLOW_LAB" not in env, name
+
+
+def test_lab_overlay_only_adds_lab_switches() -> None:
+    lab = yaml.safe_load((COMPOSE.parent / "lab" / "compose.lab.yaml").read_text())
+    for name, svc in lab["services"].items():
+        if name in ("lab-target", "resolver"):
+            continue
+        assert set(svc) == {"environment"}, name
+        assert svc["environment"] == {"PERIMETRO_ALLOW_LAB": "1"}, name
+    target = lab["services"]["lab-target"]
+    assert target["read_only"] is True and target["cap_drop"] == ["ALL"]
+    assert "privileged" not in target and "volumes" not in target
+
+
+def test_vuln_worker_has_room_for_nuclei() -> None:
+    # Medido no laboratório: 512 MB mata o nuclei por OOM (rc 137).
+    assert SPEC["services"]["worker-vuln"]["mem_limit"] == "2g"

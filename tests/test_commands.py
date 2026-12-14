@@ -77,3 +77,11 @@ def test_commands_use_signed_parameters():
     nuclei = c.nuclei_scan(MAN, "www.exemplo.pt", "81.92.200.10").argv
     assert nuclei[nuclei.index("-tags") + 1] == "cve"
     assert nuclei[nuclei.index("-t") + 1].endswith("/v10.5.3")
+
+
+def test_nuclei_connects_to_revalidated_ip_without_dns():
+    argv = c.nuclei_scan(MAN, "www.exemplo.pt", "81.92.200.10").argv
+    assert argv[argv.index("-u") + 1] == "https://81.92.200.10:443"
+    assert argv[argv.index("-H") + 1] == "Host: www.exemplo.pt"
+    assert argv[argv.index("-sni") + 1] == "www.exemplo.pt"
+    assert "-omit-raw" in argv
