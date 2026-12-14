@@ -1,0 +1,3 @@
+# Falsos positivos revistos. Cada entrada leva a justificação na linha anterior.
+# manifest.py (commit b3407d6): declaração de tipo de um campo Ed25519, não um segredo. Campo renomeado depois.
+b3407d6d874be6fb70410bf4c530f7eee3e86a40:src/perimetro/core/manifest.py:generic-api-key:250

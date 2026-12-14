@@ -11,7 +11,7 @@ from perimetro.core.errors import ManifestError
 from perimetro.core.netpolicy import AuthorizationState as S
 
 KEY = m.SigningKey("orq-2026-12", Ed25519PrivateKey.generate())
-PUB = {"orq-2026-12": KEY.private_key.public_key()}
+PUB = {"orq-2026-12": KEY.signer.public_key()}
 NOW = datetime(2026, 12, 14, 18, 0, tzinfo=UTC)
 
 
@@ -142,7 +142,7 @@ def test_unknown_or_revoked_key_rejected():
 
 def test_key_rotation_accepts_both_keys():
     new = m.SigningKey("orq-2027-01", Ed25519PrivateKey.generate())
-    ring = {**PUB, "orq-2027-01": new.private_key.public_key()}
+    ring = {**PUB, "orq-2027-01": new.signer.public_key()}
     m.verify(m.sign(build(), KEY), ring, m.MemoryNonceStore(), now=NOW)
     m.verify(m.sign(build(key_id="orq-2027-01"), new), ring, m.MemoryNonceStore(), now=NOW)
 
@@ -150,7 +150,7 @@ def test_key_rotation_accepts_both_keys():
 def test_key_id_header_swap_rejected():
     # Um token assinado pela chave A com o cabeçalho trocado para a chave B falha.
     other = m.SigningKey("orq-2027-01", Ed25519PrivateKey.generate())
-    ring = {**PUB, "orq-2027-01": other.private_key.public_key()}
+    ring = {**PUB, "orq-2027-01": other.signer.public_key()}
     _, payload, sig = m.sign(build(), KEY).split(".")
     with pytest.raises(ManifestError):
         m.verify(f"orq-2027-01.{payload}.{sig}", ring, m.MemoryNonceStore(), now=NOW)

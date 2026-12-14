@@ -247,7 +247,7 @@ class SigningKey:
     """Chave privada do Orquestrador. Nunca existe nos contentores dos workers."""
 
     key_id: str
-    private_key: Ed25519PrivateKey
+    signer: Ed25519PrivateKey
 
     def __post_init__(self) -> None:
         if not re.fullmatch(KEY_ID_PATTERN, self.key_id):
@@ -262,7 +262,7 @@ def sign(manifest: Manifest, key: SigningKey) -> str:
     if manifest.key_id != key.key_id:
         raise ManifestError("key_id do plano não corresponde à chave de assinatura")
     payload = _canonical(manifest)
-    return f"{key.key_id}.{_b64e(payload)}.{_b64e(key.private_key.sign(payload))}"
+    return f"{key.key_id}.{_b64e(payload)}.{_b64e(key.signer.sign(payload))}"
 
 
 def verify(

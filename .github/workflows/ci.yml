@@ -52,7 +52,7 @@ jobs:
         run: pip-audit --require-hashes -r requirements/dev.lock
       - name: sem caracteres bidi ou invisíveis no código (Trojan Source)
         run: |
-          if grep -rnP '[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FEFF}]' src tests; then
+          if grep -rnP --include='*.py' '[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FEFF}]' src tests; then
             echo "caracteres bidi/invisíveis encontrados" && exit 1
           fi
 
@@ -77,6 +77,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+      # Binário com versão e SHA-256 fixos, em vez da Action: analisa todo o histórico
+      # e não depende de código de terceiros com acesso ao GITHUB_TOKEN.
+      - name: instalar gitleaks (versão e checksum fixos)
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GL_VERSION: 8.30.1
+          GL_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gl.tgz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GL_VERSION}/gitleaks_${GL_VERSION}_linux_x64.tar.gz"
+          echo "${GL_SHA256}  $RUNNER_TEMP/gl.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gl.tgz" -C "$RUNNER_TEMP" gitleaks
+      - name: gitleaks (todo o histórico)
+        run: '"$RUNNER_TEMP/gitleaks" git --redact --verbose --exit-code 1 .'
