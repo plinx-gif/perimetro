@@ -37,7 +37,7 @@ flowchart LR
 | TB1 Utilizador para API | Pedidos HTTP | OIDC com MFA, RBAC por organização, RLS forçada, CSP, limites de pedidos (fase 1d, no Caddy) | `tests/test_api.py`, `tests/test_db_rls.py` |
 | TB2 Orquestrador para zona de scan | Planos de execução | Ed25519 com `key_id`, validade de 2 h, `nonce`, tetos nos parâmetros | `tests/test_manifest.py` |
 | TB3 Zona de scan para Processador | Resultados | Esquema, tamanho, alvos só do plano, sanitização | `tests/test_parsers_and_sanitize.py` |
-| TB4 Zona de scan para Internet | Tráfego de scan | nftables estático e allowlist por plano, resolver fixado | Fase 1c: teste de caos DNS e de worker comprometido |
+| TB4 Zona de scan para Internet | Tráfego de scan | nftables estático (forward e input) e allowlist por plano com expiração, resolver endurecido, revalidação no worker | `tests/test_scan_zone.py`, `deploy/tests/compromised_worker.sh` (CI) |
 | TB5 Feeds para Processador | Dados de threat intelligence | Esquema estrito, recusa de quedas anómalas | `tests/test_intel.py` |
 
 ## O que cada tecnologia garante e o que não garante
