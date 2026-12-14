@@ -32,6 +32,7 @@ SERVICE_GID = {
     "broker_worker-web.txt": 10001,
     "broker_worker-vuln.txt": 10001,
     "broker_orchestrator.txt": 10001,
+    "broker_egress.txt": 10002,  # controlador de egress
 }
 
 

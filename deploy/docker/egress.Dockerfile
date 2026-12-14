@@ -14,4 +14,13 @@ RUN --mount=type=secret,id=proxy_ca,required=false \
     && rm /tmp/runtime.lock
 COPY src/perimetro /opt/venv/lib/python3.12/site-packages/perimetro
 RUN /opt/venv/bin/python -m compileall -q /opt/venv/lib/python3.12/site-packages/perimetro
+# Menor privilégio: o processo Python corre sem capabilities; só o binário nft recebe
+# CAP_NET_ADMIN por capability de ficheiro. Sem binários setuid/setgid na imagem, porque
+# este serviço não pode usar no-new-privileges (bloquearia a capability do nft).
+RUN apt-get update && apt-get install -y --no-install-recommends libcap2-bin \
+    && setcap cap_net_admin+ep /usr/sbin/nft \
+    && apt-get purge -y libcap2-bin && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* \
+    && find / -xdev -perm /6000 -type f -exec chmod a-s {} + \
+    && useradd --uid 10002 --no-create-home --shell /usr/sbin/nologin perimetro-egress
+USER 10002:10002
 ENTRYPOINT ["/opt/venv/bin/python", "-I", "-m"]

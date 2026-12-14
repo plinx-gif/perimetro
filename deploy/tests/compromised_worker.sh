@@ -11,9 +11,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(cd .. && pwd)"
 
-if [ ! -f "$ROOT/secrets/scan-broker.acl" ]; then
-  python3 scripts/init_secrets.py "$ROOT/secrets" >/dev/null
-fi
+# Idempotente: cria o que faltar e acerta grupos e permissões.
+python3 scripts/init_secrets.py "$ROOT/secrets" >/dev/null
 
 nft delete table inet perimetro_scan 2>/dev/null || true
 nft -f nftables/scan-egress.nft

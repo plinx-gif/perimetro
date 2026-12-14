@@ -28,7 +28,9 @@ def test_every_service_is_hardened(name: str) -> None:
     svc = SERVICES[name]
     assert svc.get("read_only") is True
     assert svc.get("cap_drop") == ["ALL"]
-    assert "no-new-privileges:true" in svc.get("security_opt", [])
+    if name != "egress-controller":
+        assert "no-new-privileges:true" in svc.get("security_opt", [])
+    assert svc.get("user") not in (None, "0", "0:0", "root"), "nenhum serviço como root"
     assert not svc.get("privileged", False)
     assert svc.get("pids_limit")
     assert svc.get("mem_limit")
@@ -46,6 +48,7 @@ def test_only_egress_controller_has_capabilities_or_host_network() -> None:
         if name == "egress-controller":
             assert svc["cap_add"] == ["NET_ADMIN"]
             assert svc["network_mode"] == "host"
+            assert svc["security_opt"] == []  # ver comentário no Compose e ADR 0009
         else:
             assert "cap_add" not in svc, name
             assert svc.get("network_mode") is None, name

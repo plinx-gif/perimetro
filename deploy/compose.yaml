@@ -52,6 +52,7 @@ services:
       context: ..
       dockerfile: deploy/docker/unbound.Dockerfile
       args: {REGISTRY: "${PERIMETRO_REGISTRY:-docker.io/library/}"}
+    user: unbound
     sysctls:
       net.ipv4.ip_unprivileged_port_start: 53
     networks:
@@ -102,10 +103,12 @@ services:
       dockerfile: deploy/docker/egress.Dockerfile
       args: {REGISTRY: "${PERIMETRO_REGISTRY:-docker.io/library/}"}
     command: ["perimetro.egress.service"]
-    # Única exceção ao cap_drop total: NET_ADMIN para alterar os conjuntos nftables do
-    # anfitrião. Corre como root no contentor (necessário para a capability efetiva),
-    # sem socket Docker, sem BD e só com o utilizador "egress" do broker.
-    user: "0:0"
+    # Única exceção ao cap_drop total: NET_ADMIN no conjunto limite, usado apenas pelo
+    # binário nft (capability de ficheiro). O processo Python corre como utilizador sem
+    # capabilities. Sem no-new-privileges (impediria a capability do nft); em troca, a
+    # imagem não tem binários setuid/setgid. Sem socket Docker, sem BD.
+    user: "10002:10002"
+    security_opt: []
     cap_add: [NET_ADMIN]
     network_mode: host
     environment:

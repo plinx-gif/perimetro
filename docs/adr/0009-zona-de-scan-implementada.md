@@ -15,8 +15,10 @@ onde o tráfego vai é o nftables, não o DNS.
    comandos e chaves de que precisa. Nenhum papel tem CONFIG, KEYS, FLUSHALL, EVAL,
    SUBSCRIBE, MONITOR, ACL ou DEBUG. Os workers não conseguem escrever na fila do egress
    nem forjar confirmações.
-2. **Controlador de egress** com `NET_ADMIN` e rede do anfitrião, sem socket Docker, sem
-   BD e só com o utilizador `egress` do broker. Verifica a assinatura de cada plano por
+2. **Controlador de egress** na rede do anfitrião, sem socket Docker, sem BD e só com o
+   utilizador `egress` do broker. Corre como utilizador sem privilégios; só o binário
+   `nft` tem `CAP_NET_ADMIN` (capability de ficheiro). Por isso este serviço não usa
+   `no-new-privileges`, e a imagem não tem binários setuid/setgid. Verifica a assinatura de cada plano por
    conta própria e aplica os IP num lote nftables atómico, com expiração igual à do
    plano. O Orquestrador só envia passos aos workers depois da confirmação do egress.
 3. **Resolver recursivo endurecido** (Unbound) em vez do resolver por plano: só responde
@@ -34,5 +36,5 @@ onde o tráfego vai é o nftables, não o DNS.
   plano). Mitigação prevista: conjuntos `ip saddr . ip daddr` por worker (fase 2).
 - A comunicação entre contentores na bridge `br-perim-scan` está ativa (o resolver tem
   de ser alcançável); os workers não expõem portas.
-- O controlador de egress corre como root no contentor com `NET_ADMIN` na rede do
-  anfitrião: é o componente mais sensível da zona de scan e tem de ser revisto como tal.
+- O controlador de egress consegue alterar o nftables do anfitrião através do `nft`:
+  é o componente mais sensível da zona de scan e tem de ser revisto como tal.
