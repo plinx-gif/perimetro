@@ -13,14 +13,18 @@ dependencies = [
     "cryptography>=44",
     "defusedxml>=0.7.1",
     "dnspython>=2.7",
+    "fastapi>=0.115",
     "idna>=3.10",
     "publicsuffixlist>=1.0",
+    "psycopg[binary,pool]>=3.2",
     "pydantic>=2.9",
+    "pyjwt[crypto]>=2.10",
 ]
 
 [project.optional-dependencies]
 dev = [
     "bandit>=1.8",
+    "httpx>=0.28",
     "mypy>=1.13",
     "pip-audit>=2.7",
     "pytest>=8.3",
