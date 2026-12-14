@@ -23,6 +23,7 @@ TENANT_TABLES = frozenset(
         "audit_log",
         "users",
         "tenant_keys",
+        "scan_steps",
     }
 )
 
