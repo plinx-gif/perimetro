@@ -11,7 +11,7 @@ isso a origem de cada um tem de ser verificável e reprodutível.
 1. **Imagem própria dos workers** (`deploy/docker/worker.Dockerfile`), separada da
    imagem da API: os workers recebem ferramentas de scan; a API e o orquestrador não.
 2. **Proveniência fixada:**
-   - httpx v1.12.0 e nuclei v3.11.0 copiados das imagens oficiais da ProjectDiscovery,
+   - httpx v1.13.1 e nuclei v3.11.1 copiados das imagens oficiais da ProjectDiscovery,
      fixadas por digest SHA-256 (o digest cobre o binário; uma tag reescrita não muda a
      build).
    - Templates nuclei da tag v10.5.3; a build falha se o commit não for
@@ -35,5 +35,11 @@ isso a origem de cada um tem de ser verificável e reprodutível.
 - Atualizar uma ferramenta é uma alteração de digest revista e com CI (Dependabot para
   as imagens; templates atualizados à mão com novo commit fixado e validação no lab).
 - O Trivy analisa também esta imagem; vulnerabilidades CRITICAL com correção bloqueiam.
+  Na primeira execução bloqueou o nuclei v3.11.0 (kin-openapi GHSA-r277-6w6q-xmqw,
+  CRITICAL); passou-se para nuclei v3.11.1 e httpx v1.13.1.
+- Ficam HIGH reportados e não bloqueantes: a stdlib Go 1.26.5 embutida no nuclei
+  oficial (DoS e TLS do lado cliente) e a glibc da base noble (escalada via AT_SECURE,
+  sem efeito prático porque a imagem não tem binários setuid). Corrigem-se com o próximo
+  release do nuclei e com a atualização do digest da base (Dependabot).
 - Risco residual: um binário oficial comprometido na origem antes de ser publicado. A
   mitigação é a contenção (sem BD, egress por plano, sem capabilities), não a confiança.

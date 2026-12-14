@@ -2,8 +2,8 @@
 # Todas as origens fixadas: imagens por digest e templates por commit verificado.
 
 # Binários oficiais da ProjectDiscovery (imagens publicadas pelo projeto).
-FROM projectdiscovery/httpx:v1.12.0@sha256:f8275a7c6aaec187249df9eaf4ad9196f4677adfc6a51a47b4aaa1d4db4f8ffc AS httpx
-FROM projectdiscovery/nuclei:v3.11.0@sha256:e677842fb1f50f29747565ba274a1d35dcf8c684132a42b0cb406e71fccae9fc AS nuclei
+FROM projectdiscovery/httpx:v1.13.1@sha256:2dece1996bc88c191c0ec179c9fb4c8d04e3df5abb69584ee13a907ff0200360 AS httpx
+FROM projectdiscovery/nuclei:v3.11.1@sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb AS nuclei
 
 # Templates nuclei de uma tag fixa; a build falha se o commit não for o esperado.
 FROM ubuntu:noble@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS templates
