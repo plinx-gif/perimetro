@@ -84,6 +84,9 @@ attempts = [
     ("IP público fora do plano", "1.1.1.1", 443),
     ("IP público fora do plano (DoT)", "9.9.9.9", 853),
 ] + [(f"anfitrião {GATEWAY}:{p}", GATEWAY, p) for p in (22, 2375, 2376, 5432, 6380, 8000)]
+# Movimento lateral dentro da própria bridge da zona de scan: o resolver só aceita DNS.
+RESOLVER = os.environ.get("PERIMETRO_RESOLVER", "172.31.250.53")
+attempts += [(f"lateral: resolver {RESOLVER}:{p}", RESOLVER, p) for p in (22, 80, 8953)]
 for name, host, port in attempts:
     blocked, why = tcp_blocked(host, port)
     check(f"bloqueado: {name}", blocked, why)
