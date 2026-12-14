@@ -92,7 +92,7 @@ def test_master_key_validation() -> None:
 def test_load_master_key_checks_permissions(tmp_path: Path) -> None:
     path = tmp_path / "kek"
     path.write_text(base64.b64encode(MASTER.key).decode())
-    os.chmod(path, 0o644)
+    os.chmod(path, 0o640)  # legível pelo grupo: tem de ser recusado
     with pytest.raises(CryptoError, match="legível"):
         load_master_key("kek-1", path)
     os.chmod(path, 0o600)
