@@ -1,14 +1,20 @@
 """Plano de execução assinado (manifesto) entre o Orquestrador e os workers de scan.
 
 * Assinatura Ed25519: só o Orquestrador tem a chave privada; os workers e o Processador
-  têm apenas a chave pública, por isso um worker comprometido não consegue forjar planos.
+  têm apenas as chaves públicas, por isso um worker comprometido não consegue forjar planos.
+* ``key_id`` no plano e no token: permite rodar chaves (várias chaves públicas aceites em
+  simultâneo durante a transição) e revogar uma chave retirando-a do ``keyring``.
+* ``parameters``: ritmo, portas e templates aprovados pelo Orquestrador, com tetos rígidos
+  validados aqui. O worker usa estes valores; não tem constantes próprias.
 * Validade curta (máximo 2 h) e ``nonce`` de uso único contra replay.
 * Os alvos levam o IP já fixado e o estado de autorização; o worker não resolve DNS
   por conta própria e o Processador recusa resultados para alvos fora do plano.
 * Serialização canónica (JSON com chaves ordenadas) para que a assinatura seja estável.
 
-Uma assinatura válida prova origem e integridade, não que o conteúdo seja seguro:
-o worker volta a validar os alvos com :mod:`perimetro.core.netpolicy` antes de agir.
+Uma assinatura válida prova origem e integridade, não autorização efetiva: não impede
+um plano demasiado abrangente emitido por um Orquestrador comprometido. Por isso o worker
+volta a validar os alvos (IP proibidos, âmbito, ferramentas por estado) e os tetos dos
+parâmetros, e o replay é travado pelo ``nonce``.
 """
 
 from __future__ import annotations
@@ -16,10 +22,13 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import re
 import secrets
 import threading
 import time
 import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Annotated, Protocol
@@ -58,6 +67,13 @@ class Profile(StrEnum):
     SAFE = "safe"  # único perfil no MVP
 
 
+# Tetos rígidos: nenhum plano assinado pode pedir mais do que isto.
+MAX_RATE_PPS = 300
+MAX_TOP_PORTS = 1000
+ALLOWED_NUCLEI_TAGS = frozenset({"cve", "exposure", "misconfig", "tech", "panel", "ssl"})
+KEY_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,31}$"
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
@@ -93,12 +109,28 @@ class Target(_Strict):
         return self
 
 
+class ScanParameters(_Strict):
+    rate_pps: Annotated[int, Field(ge=1, le=MAX_RATE_PPS)] = 150
+    top_ports: Annotated[int, Field(ge=1, le=MAX_TOP_PORTS)] = 1000
+    nuclei_tags: tuple[str, ...] = ("cve", "exposure", "misconfig", "tech")
+    nuclei_templates_version: Annotated[str, Field(pattern=r"^v\d+\.\d+\.\d+$")] = "v10.3.5"
+
+    @field_validator("nuclei_tags")
+    @classmethod
+    def _tags(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if not value or not set(value) <= ALLOWED_NUCLEI_TAGS or len(set(value)) != len(value):
+            raise ValueError("tags nuclei vazias, repetidas ou fora da lista permitida")
+        return value
+
+
 class Manifest(_Strict):
     version: Annotated[int, Field(ge=MANIFEST_VERSION, le=MANIFEST_VERSION)]
+    key_id: Annotated[str, Field(pattern=KEY_ID_PATTERN)]
     job_id: str
     org_id: str
     scope: str
     profile: Profile
+    parameters: ScanParameters
     lab_mode: bool
     targets: Annotated[tuple[Target, ...], Field(min_length=1, max_length=MAX_TARGETS)]
     issued_at: int
@@ -183,10 +215,12 @@ def _canonical(manifest: Manifest) -> bytes:
 
 def build_manifest(  # noqa: PLR0913 - argumentos só por nome
     *,
+    key_id: str,
     job_id: str,
     org_id: str,
     scope: str,
     targets: list[Target],
+    parameters: ScanParameters | None = None,
     ttl: timedelta = timedelta(hours=1),
     lab_mode: bool = False,
     now: datetime | None = None,
@@ -194,10 +228,12 @@ def build_manifest(  # noqa: PLR0913 - argumentos só por nome
     issued = int((now or datetime.now(UTC)).timestamp())
     return Manifest(
         version=MANIFEST_VERSION,
+        key_id=key_id,
         job_id=job_id,
         org_id=org_id,
         scope=scope,
         profile=Profile.SAFE,
+        parameters=parameters or ScanParameters(),
         lab_mode=lab_mode,
         targets=tuple(targets),
         issued_at=issued,
@@ -206,27 +242,49 @@ def build_manifest(  # noqa: PLR0913 - argumentos só por nome
     )
 
 
-def sign(manifest: Manifest, key: Ed25519PrivateKey) -> str:
+@dataclass(frozen=True, slots=True)
+class SigningKey:
+    """Chave privada do Orquestrador. Nunca existe nos contentores dos workers."""
+
+    key_id: str
+    private_key: Ed25519PrivateKey
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(KEY_ID_PATTERN, self.key_id):
+            raise ValueError("key_id inválido")
+
+
+Keyring = Mapping[str, Ed25519PublicKey]
+
+
+def sign(manifest: Manifest, key: SigningKey) -> str:
+    """Token ``<key_id>.<payload>.<assinatura>``; o key_id também vai assinado no payload."""
+    if manifest.key_id != key.key_id:
+        raise ManifestError("key_id do plano não corresponde à chave de assinatura")
     payload = _canonical(manifest)
-    return f"{_b64e(payload)}.{_b64e(key.sign(payload))}"
+    return f"{key.key_id}.{_b64e(payload)}.{_b64e(key.private_key.sign(payload))}"
 
 
 def verify(
     token: str,
-    public_key: Ed25519PublicKey,
+    keyring: Keyring,
     nonces: NonceStore,
     *,
     now: datetime | None = None,
     consume: bool = True,
 ) -> Manifest:
-    """Valida assinatura, esquema, validade e replay. Qualquer falha levanta ManifestError.
+    """Valida chave, assinatura, esquema, validade e replay. Falhas levantam ManifestError.
 
+    ``keyring`` contém só as chaves públicas aceites; revogar uma chave é retirá-la daqui.
     ``consume=False`` permite ao Processador validar resultados de um plano já consumido
     pelo worker sem gastar o nonce outra vez.
     """
-    if not isinstance(token, str) or len(token) > MAX_TOKEN_BYTES or token.count(".") != 1:
+    if not isinstance(token, str) or len(token) > MAX_TOKEN_BYTES or token.count(".") != 2:
         raise ManifestError("formato do plano inválido")
-    payload_b64, sig_b64 = token.split(".")
+    key_id, payload_b64, sig_b64 = token.split(".")
+    public_key = keyring.get(key_id) if re.fullmatch(KEY_ID_PATTERN, key_id) else None
+    if public_key is None:
+        raise ManifestError("chave de assinatura desconhecida ou revogada")
     try:
         payload = _b64d(payload_b64)
         signature = _b64d(sig_b64)
@@ -243,6 +301,8 @@ def verify(
         raise ManifestError(f"plano mal formado: {exc}") from exc
     if _canonical(manifest) != payload:
         raise ManifestError("plano não está na forma canónica")
+    if manifest.key_id != key_id:
+        raise ManifestError("key_id do token não corresponde ao do plano")
 
     current = int((now or datetime.now(UTC)).timestamp())
     if manifest.issued_at > current + CLOCK_SKEW.total_seconds():

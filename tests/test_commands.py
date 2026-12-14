@@ -8,6 +8,8 @@ from perimetro.core.netpolicy import AuthorizationState as S
 from perimetro.scanners import commands as c
 
 MAN = m.build_manifest(
+    key_id="orq-test",
+    parameters=m.ScanParameters(rate_pps=50, top_ports=100, nuclei_tags=("cve",)),
     job_id=str(uuid.uuid4()),
     org_id=str(uuid.uuid4()),
     scope="exemplo.pt",
@@ -66,3 +68,12 @@ def test_targets_must_match_manifest(host, addr):
 def test_invalid_port():
     with pytest.raises(InvalidTargetError):
         c.nuclei_scan(MAN, "www.exemplo.pt", "81.92.200.10", port=70000)
+
+
+def test_commands_use_signed_parameters():
+    nmap = c.nmap_service_scan(MAN, "www.exemplo.pt", "81.92.200.10").argv
+    assert nmap[nmap.index("--max-rate") + 1] == "50"
+    assert nmap[nmap.index("--top-ports") + 1] == "100"
+    nuclei = c.nuclei_scan(MAN, "www.exemplo.pt", "81.92.200.10").argv
+    assert nuclei[nuclei.index("-tags") + 1] == "cve"
+    assert nuclei[nuclei.index("-t") + 1].endswith("/v10.3.5")

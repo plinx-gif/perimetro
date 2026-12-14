@@ -21,9 +21,9 @@ from perimetro.core.errors import InvalidTargetError
 from perimetro.core.manifest import Manifest, Tool
 from perimetro.core.netpolicy import parse_ip
 
-RATE_PPS = 150  # pacotes/pedidos por segundo no perfil seguro
-TOP_PORTS = "1000"
-NUCLEI_TAGS = "cve,exposure,misconfig,tech"
+# Ritmo, portas, tags e versão dos templates vêm de ``manifest.parameters`` (assinados e
+# com tetos validados). Aqui só ficam as exclusões, que nenhum plano pode desligar.
+NUCLEI_TEMPLATES_ROOT = "/opt/perimetro/nuclei-templates"
 NUCLEI_EXCLUDED_TAGS = "dos,fuzz,intrusive,bruteforce,osint"
 NUCLEI_EXCLUDED_PROTOCOLS = "code,headless,javascript,file"
 
@@ -69,9 +69,9 @@ def nmap_service_scan(manifest: Manifest, hostname: str, ip: str) -> Command:
             "-Pn",
             "-n",
             "--top-ports",
-            TOP_PORTS,
+            str(manifest.parameters.top_ports),
             "--max-rate",
-            str(RATE_PPS),
+            str(manifest.parameters.rate_pps),
             "--host-timeout",
             "15m",
             "--version-intensity",
@@ -96,9 +96,9 @@ def naabu_ports(manifest: Manifest, hostname: str, ip: str) -> Command:
             "-s",
             "c",
             "-top-ports",
-            TOP_PORTS,
+            str(manifest.parameters.top_ports),
             "-rate",
-            str(RATE_PPS),
+            str(manifest.parameters.rate_pps),
             "-json",
             "-silent",
             "-duc",
@@ -153,8 +153,11 @@ def nuclei_scan(manifest: Manifest, hostname: str, ip: str, port: int = 443) -> 
             "-u",
             f"{scheme}://{hostname}:{port}",
             # O resolver da zona de scan só responde com o IP fixado no plano.
+            # Templates de uma versão fixa, validada no laboratório antes de ser promovida.
+            "-t",
+            f"{NUCLEI_TEMPLATES_ROOT}/{manifest.parameters.nuclei_templates_version}",
             "-tags",
-            NUCLEI_TAGS,
+            ",".join(manifest.parameters.nuclei_tags),
             "-etags",
             NUCLEI_EXCLUDED_TAGS,
             "-ept",
@@ -162,7 +165,7 @@ def nuclei_scan(manifest: Manifest, hostname: str, ip: str, port: int = 443) -> 
             "-no-interactsh",
             "-disable-update-check",
             "-rate-limit",
-            str(RATE_PPS),
+            str(manifest.parameters.rate_pps),
             "-jsonl",
             "-silent",
             "-no-color",

@@ -1,0 +1,67 @@
+# Modelo de ameaças e fronteiras de confiança
+
+Metodologia: STRIDE por componente, revisto em cada fase. O detalhe de cada vetor e
+controlo está na especificação; aqui ficam as fronteiras, os fluxos e o que cada
+tecnologia garante e não garante.
+
+## Fronteiras de confiança
+
+```mermaid
+flowchart LR
+  subgraph EXT[Exterior: não confiável]
+    U[Utilizador]
+    T[Alvos analisados]
+    F[Feeds KEV, EPSS, NVD]
+  end
+  subgraph CP[Plano de controlo: confiável]
+    C[Caddy] --> A[API]
+    A --> O[Orquestrador]
+    A --> DB[(PostgreSQL RLS)]
+    O --> DB
+    P[Processador] --> DB
+    G[Gerador PDF, sem rede]
+  end
+  subgraph SZ[Zona de scan: semi-confiável, presumida comprometível]
+    B[Broker de scan] --> W[Workers recon, web, rede]
+  end
+  E[Controlador de egress no anfitrião]
+  U -- TB1 HTTPS + OIDC --> C
+  O -- TB2 plano assinado Ed25519 --> B
+  W -- TB3 resultados não confiáveis --> P
+  W -- TB4 só IP do plano --> E --> T
+  F -- TB5 validação de esquema e anomalias --> P
+```
+
+| Fronteira | O que a atravessa | Controlo principal | Teste |
+| --- | --- | --- | --- |
+| TB1 Utilizador para API | Pedidos HTTP | OIDC com MFA, RBAC por organização, CSP, limites de pedidos | Fase 1b: testes de IDOR e RBAC |
+| TB2 Orquestrador para zona de scan | Planos de execução | Ed25519 com `key_id`, validade de 2 h, `nonce`, tetos nos parâmetros | `tests/test_manifest.py` |
+| TB3 Zona de scan para Processador | Resultados | Esquema, tamanho, alvos só do plano, sanitização | `tests/test_parsers_and_sanitize.py` |
+| TB4 Zona de scan para Internet | Tráfego de scan | nftables estático e allowlist por plano, resolver fixado | Fase 1c: teste de caos DNS e de worker comprometido |
+| TB5 Feeds para Processador | Dados de threat intelligence | Esquema estrito, recusa de quedas anómalas | `tests/test_intel.py` |
+
+## O que cada tecnologia garante e o que não garante
+
+| Tecnologia | Garante | Não garante | Complemento obrigatório |
+| --- | --- | --- | --- |
+| FastAPI + Pydantic | Validação estrutural e de tipos das entradas, OpenAPI | Que a operação seja autorizada ou faça sentido no negócio | Autorização por objeto e validação de negócio em cada endpoint |
+| PostgreSQL + RLS | Filtro por tenant no motor, mesmo com erro na aplicação | Proteção contra superutilizador, `BYPASSRLS` ou políticas erradas | Dois papéis, `FORCE RLS`, `WITH CHECK`, testes com dois tenants (ADR 0005) |
+| React + TypeScript | Escape de texto em JSX; erros de tipo em desenvolvimento | Segurança em runtime (os tipos desaparecem), XSS por `dangerouslySetInnerHTML`, `href` com `javascript:` ou manipulação direta do DOM | CSP estrita, lint `react/no-danger`, URLs validados com `safe_url` no backend e regra equivalente no frontend |
+| Docker | Separação de processos, sistema de ficheiros e rede | Isolamento de kernel: os contentores partilham o kernel do anfitrião | Endurecimento da ADR 0004, nada de socket Docker, microVMs na Fase 3 |
+| nftables | Bloqueio no kernel no momento da ligação | Controlo do conteúdo do tráfego permitido | Allowlist por plano e resolver fixado (ADR 0006) |
+| Ed25519 | Origem e integridade do plano | Autorização efetiva, frescura ou unicidade por si só | Revalidação no worker, validade curta, `nonce` (ADR 0002) |
+| OIDC + MFA | Autenticação forte delegada a um IdP testado | Autorização dentro da aplicação | RBAC na API (ADR 0007) |
+
+## Testes de segurança por fase
+
+Os testes de segurança começam na fase 0 e acompanham todas as fases; a fase final é a
+validação adversarial integrada, não o início dos testes.
+
+| Fase | Testes de segurança |
+| --- | --- |
+| 0 | SAST (Semgrep, CodeQL, bandit), SCA (pip-audit), segredos (gitleaks), Trojan Source |
+| 1a | Vetores da revisão red team: IP de vítima, sufixos públicos, infraestrutura partilhada, replay, adulteração e rotação de chaves, XXE, injeção CSV, tarpits |
+| 1b | IDOR, RBAC, isolamento entre tenants com pool concorrente |
+| 1c | Worker comprometido (tentar chegar à API, BD, Redis, metadados e IP fora do plano), caos DNS com TTL de 1 s |
+| 1d | ZAP baseline e API scan, injeção em PDF e CSV |
+| 2 e seguintes | Testes de intrusão completos, recuperação de backups, exercícios de compromisso de contas |

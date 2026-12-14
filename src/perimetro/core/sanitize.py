@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from urllib.parse import urlsplit, urlunsplit
 
 MAX_FIELD_LENGTH = 1024
 _ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
@@ -47,3 +48,32 @@ def csv_safe(value: object) -> str:
     if text.startswith(_FORMULA_PREFIXES):
         return "'" + text
     return text
+
+
+MAX_URL_LENGTH = 2048
+
+
+def safe_url(value: object) -> str | None:
+    """Devolve um URL seguro para mostrar como ligação, ou None.
+
+    Só ``http``/``https``, sem credenciais embutidas e sem caracteres de controlo. Recusa
+    ``javascript:``, ``data:``, ``vbscript:``, URLs relativos e protocolo implícito
+    (``//host``). O frontend volta a aplicar a mesma regra antes de criar um ``href``.
+    """
+    if not isinstance(value, str) or len(value) > MAX_URL_LENGTH:
+        return None
+    if _CONTROL_RE.search(value) or value != value.strip():
+        return None
+    try:
+        parts = urlsplit(value)
+        port = parts.port  # levanta ValueError se for inválida
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return None
+    if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+        return None
+    netloc = parts.hostname if port is None else f"{parts.hostname}:{port}"
+    if ":" in parts.hostname:
+        netloc = f"[{parts.hostname}]" + ("" if port is None else f":{port}")
+    return urlunsplit((parts.scheme.lower(), netloc, parts.path, parts.query, parts.fragment))

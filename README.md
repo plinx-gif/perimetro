@@ -29,7 +29,7 @@ src/perimetro/core/       domínio, verificação TXT, política de rede, plano 
 src/perimetro/scanners/   construção de comandos, runner isolado, parser do Nmap
 src/perimetro/intel/      feeds KEV/EPSS validados e motor de priorização
 deploy/nftables/          regras de egress da zona de scan
-docs/                     modelo de ameaças, roadmap de fases
+docs/                     modelo de ameaças, ADR, plano de fases
 ```
 
 ## Desenvolvimento

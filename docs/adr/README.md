@@ -1,0 +1,15 @@
+# Architecture Decision Records
+
+Cada decisão de arquitetura com impacto em segurança fica registada aqui, no formato
+de Michael Nygard: contexto, decisão, consequências. Uma ADR aceite não se edita;
+substitui-se por outra que a declare obsoleta.
+
+| ADR | Decisão | Estado |
+| --- | --- | --- |
+| [0001](0001-congelar-stack.md) | Congelar a stack tecnológica | Aceite |
+| [0002](0002-plano-assinado-ed25519.md) | Planos de execução assinados com Ed25519 e key_id | Aceite |
+| [0003](0003-autorizacao-por-ativo.md) | Autorização por ativo em três estados | Aceite |
+| [0004](0004-scanners-sem-privilegios.md) | Scanners sem NET_RAW e sem socket Docker | Aceite |
+| [0005](0005-isolamento-multi-tenant-rls.md) | Isolamento multi-tenant com RLS e dois papéis | Aceite |
+| [0006](0006-egress-em-duas-camadas.md) | Egress em duas camadas: bloqueio estático e allowlist por plano | Aceite |
+| [0007](0007-autenticacao-delegada-oidc.md) | Autenticação delegada num IdP OIDC com MFA | Aceite |

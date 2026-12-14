@@ -1,7 +1,7 @@
 import pytest
 
 from perimetro.core.errors import ScanOutputError
-from perimetro.core.sanitize import clean_text, csv_safe
+from perimetro.core.sanitize import clean_text, csv_safe, safe_url
 from perimetro.scanners.nmap_parser import parse_nmap_xml
 
 XML = """<?xml version="1.0"?>
@@ -67,3 +67,41 @@ def test_csv_injection_neutralized(v):
 
 def test_csv_plain():
     assert csv_safe("nginx 1.18") == "nginx 1.18"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://exemplo.pt/a?b=1#c", "https://exemplo.pt/a?b=1#c"),
+        ("HTTP://Exemplo.pt:8080/x", "http://exemplo.pt:8080/x"),
+        ("https://[2a00:1450::1]/", "https://[2a00:1450::1]/"),
+    ],
+)
+def test_safe_url_accepts(url, expected):
+    assert safe_url(url) == expected
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "javascript:alert(1)",
+        "JaVaScRiPt:alert(1)",
+        " javascript:alert(1)",
+        "data:text/html,x",
+        "vbscript:x",
+        "//evil.pt/x",
+        "/relativo",
+        "https://user:pw@exemplo.pt/",
+        "https://exemplo.pt@evil.pt/",
+        "https://exemplo.pt:99999/",
+        "https:///x",
+        "java\tscript:alert(1)",
+        "https://exemplo.pt/\x00",
+        "ftp://exemplo.pt/",
+        None,
+        42,
+        "https://" + "a" * 3000 + ".pt",
+    ],
+)
+def test_safe_url_rejects(url):
+    assert safe_url(url) is None

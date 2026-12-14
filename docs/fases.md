@@ -6,7 +6,7 @@ estrito, bandit, Semgrep, CodeQL, gitleaks, pip-audit) e revisão de código.
 | Fase | Conteúdo | Portão | Estado |
 | --- | --- | --- | --- |
 | 0 | Repositório, licença AGPL-3.0, SECURITY.md, CI com Actions fixadas por SHA, lockfiles com hashes, pre-commit | CI verde no primeiro push | Feita |
-| 1a | Núcleo de segurança: domínio e PSL, verificação TXT, política de rede de 3 estados, plano assinado Ed25519, construção de comandos, runner isolado, parser Nmap, sanitização, feeds KEV/EPSS, priorização | 165 testes, cobertura dos vetores da revisão red team | Feita |
+| 1a | Núcleo de segurança: domínio e PSL, verificação TXT, política de rede de 3 estados, plano assinado Ed25519 com key_id e parâmetros com tetos, construção de comandos, validação de URL, runner isolado, parser Nmap, sanitização, feeds KEV/EPSS, priorização | 204 testes, cobertura dos vetores da revisão red team | Feita |
 | 1b | Modelo de dados canónico, migrações, PostgreSQL com FORCE RLS e dois papéis, API FastAPI com OIDC e RBAC, testes de isolamento com dois tenants | Testes de IDOR e de pool concorrente a falhar como esperado | Seguinte |
 | 1c | Orquestrador, broker de scan com ACL por papel, workers por função em contentores endurecidos, controlador de egress, resolver fixado, laboratório Docker | Teste de worker comprometido e teste de caos DNS | Por fazer |
 | 1d | Processador, painel React, relatório PDF sem rede, exportação CSV | ZAP baseline sem alertas altos | Por fazer |

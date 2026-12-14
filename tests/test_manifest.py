@@ -10,8 +10,8 @@ from perimetro.core import manifest as m
 from perimetro.core.errors import ManifestError
 from perimetro.core.netpolicy import AuthorizationState as S
 
-KEY = Ed25519PrivateKey.generate()
-PUB = KEY.public_key()
+KEY = m.SigningKey("orq-2026-12", Ed25519PrivateKey.generate())
+PUB = {"orq-2026-12": KEY.private_key.public_key()}
 NOW = datetime(2026, 12, 14, 18, 0, tzinfo=UTC)
 
 
@@ -28,6 +28,7 @@ def target(**kw):
 
 def build(**kw):
     base = dict(
+        key_id="orq-2026-12",
         job_id=str(uuid.uuid4()),
         org_id=str(uuid.uuid4()),
         scope="exemplo.pt",
@@ -57,18 +58,24 @@ def test_processor_can_check_without_consuming():
 
 
 def test_wrong_key_rejected():
-    token = m.sign(build(), Ed25519PrivateKey.generate())
+    token = m.sign(build(), m.SigningKey("orq-2026-12", Ed25519PrivateKey.generate()))
     with pytest.raises(ManifestError, match="assinatura"):
         m.verify(token, PUB, m.MemoryNonceStore(), now=NOW)
 
 
 def test_tampered_payload_rejected():
     token = m.sign(build(), KEY)
-    payload, sig = token.split(".")
+    kid, payload, sig = token.split(".")
     data = json.loads(m._b64d(payload))
     data["targets"][0]["ip"] = "8.8.8.8"
-    forged = m._b64e(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()) + "." + sig
-    with pytest.raises(ManifestError):
+    forged = (
+        kid
+        + "."
+        + m._b64e(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
+        + "."
+        + sig
+    )
+    with pytest.raises(ManifestError, match="assinatura"):
         m.verify(forged, PUB, m.MemoryNonceStore(), now=NOW)
 
 
@@ -85,7 +92,9 @@ def test_ttl_capped():
         build(ttl=timedelta(hours=3))
 
 
-@pytest.mark.parametrize("bad", ["", "a.b.c", "x" * 600_000, "!!!.!!!", 42])
+@pytest.mark.parametrize(
+    "bad", ["", "a.b", "orq-2026-12.b.c", "x" * 600_000, "!!!.!!!.!!!", "orq-2026-12.!!!.!!!", 42]
+)
 def test_garbage_tokens(bad):
     with pytest.raises(ManifestError):
         m.verify(bad, PUB, m.MemoryNonceStore(), now=NOW)
@@ -123,3 +132,53 @@ def test_non_canonical_values_rejected():
 def test_scope_must_be_registrable_and_normalized(scope):
     with pytest.raises(ValidationError):
         build(scope=scope, targets=[target(hostname="www.gov.pt")])
+
+
+def test_unknown_or_revoked_key_rejected():
+    token = m.sign(build(), KEY)
+    with pytest.raises(ManifestError, match="desconhecida ou revogada"):
+        m.verify(token, {}, m.MemoryNonceStore(), now=NOW)
+
+
+def test_key_rotation_accepts_both_keys():
+    new = m.SigningKey("orq-2027-01", Ed25519PrivateKey.generate())
+    ring = {**PUB, "orq-2027-01": new.private_key.public_key()}
+    m.verify(m.sign(build(), KEY), ring, m.MemoryNonceStore(), now=NOW)
+    m.verify(m.sign(build(key_id="orq-2027-01"), new), ring, m.MemoryNonceStore(), now=NOW)
+
+
+def test_key_id_header_swap_rejected():
+    # Um token assinado pela chave A com o cabeçalho trocado para a chave B falha.
+    other = m.SigningKey("orq-2027-01", Ed25519PrivateKey.generate())
+    ring = {**PUB, "orq-2027-01": other.private_key.public_key()}
+    _, payload, sig = m.sign(build(), KEY).split(".")
+    with pytest.raises(ManifestError):
+        m.verify(f"orq-2027-01.{payload}.{sig}", ring, m.MemoryNonceStore(), now=NOW)
+
+
+def test_sign_with_mismatched_key_refused():
+    with pytest.raises(ManifestError):
+        m.sign(build(key_id="outra-chave"), KEY)
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        dict(rate_pps=0),
+        dict(rate_pps=301),
+        dict(top_ports=1001),
+        dict(nuclei_tags=("dos",)),
+        dict(nuclei_tags=()),
+        dict(nuclei_tags=("cve", "cve")),
+        dict(nuclei_templates_version="latest"),
+    ],
+)
+def test_parameter_caps(kw):
+    with pytest.raises(ValidationError):
+        m.ScanParameters(**kw)
+
+
+@pytest.mark.parametrize("kid", ["", "A", "x" * 40, "a.b", "../k"])
+def test_invalid_key_ids(kid):
+    with pytest.raises(ValueError):
+        m.SigningKey(kid, Ed25519PrivateKey.generate())
