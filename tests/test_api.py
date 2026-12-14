@@ -414,3 +414,117 @@ def test_audit_records_source_ip(db_env: DbEnv, world: dict[str, Any]) -> None:
         ).fetchone()
     db.close()
     assert row == {"ip": "203.0.113.7"}
+
+
+def _verified_domain(api: tuple[TestClient, Database, FakeTxt], org: Any, name: str) -> str:
+    client, _, txt = api
+    base = f"/v1/orgs/{org}/domains"
+    d = client.post(base, json={"name": name}, headers=_auth("admin_a")).json()
+    txt.records[d["txt_record_name"]] = [d["txt_record_value"].encode()]
+    assert client.post(f"{base}/{d['id']}/verify", headers=_auth("admin_a")).json()["status"] == (
+        "verified"
+    )
+    return str(d["id"])
+
+
+def test_scan_request_lifecycle(
+    api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]
+) -> None:
+    client = api[0]
+    domain = _verified_domain(api, world["a"], "scan-a.pt")
+    url = f"/v1/orgs/{world['a']}/scans"
+    body = {"domain_id": domain, "hostnames": ["WWW.Scan-A.pt", "www.scan-a.pt", "loja.scan-a.pt"]}
+    # viewer não pede scans; analyst pode.
+    assert client.post(url, json=body, headers=_auth("viewer_a")).status_code == 403
+    r = client.post(url, json=body, headers=_auth("analyst_a"))
+    assert r.status_code == 202, r.text
+    scan = r.json()
+    assert scan["status"] == "queued"
+    assert scan["hostnames"] == ["www.scan-a.pt", "loja.scan-a.pt"]
+    # Um só scan ativo por domínio.
+    assert client.post(url, json=body, headers=_auth("analyst_a")).status_code == 409
+    got = client.get(f"{url}/{scan['id']}", headers=_auth("viewer_a")).json()
+    assert got["id"] == scan["id"] and got["steps"] == []
+    assert [s["id"] for s in client.get(url, headers=_auth("viewer_a")).json()] == [scan["id"]]
+
+
+def test_scan_request_is_restricted_to_verified_scope(
+    api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]
+) -> None:
+    client = api[0]
+    domain = _verified_domain(api, world["a"], "scope-a.pt")
+    url = f"/v1/orgs/{world['a']}/scans"
+    for hostnames in (["www.outro.pt"], ["scope-a.pt.evil.com"], ["exemplo..pt"], [], ["x"] * 257):
+        r = client.post(
+            url, json={"domain_id": domain, "hostnames": hostnames}, headers=_auth("analyst_a")
+        )
+        assert r.status_code == 422, (hostnames, r.text)
+    r = client.post(
+        f"/v1/orgs/{world['a']}/domains", json={"name": "pendente-a.pt"}, headers=_auth("admin_a")
+    )
+    pending = r.json()["id"]
+    r = client.post(
+        url,
+        json={"domain_id": pending, "hostnames": ["www.pendente-a.pt"]},
+        headers=_auth("analyst_a"),
+    )
+    assert r.status_code == 409
+    r = client.post(
+        url,
+        json={"domain_id": domain, "hostnames": ["www.scope-a.pt"], "lab": True},
+        headers=_auth("analyst_a"),
+    )
+    assert r.status_code == 422  # campos extra (ex.: pedir modo lab) são recusados
+
+
+def test_scan_idor_across_orgs(
+    api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]
+) -> None:
+    client = api[0]
+    domain_a = _verified_domain(api, world["a"], "idor-a.pt")
+    # Admin de B tenta pedir um scan na organização A e com um domínio de A na sua org.
+    r = client.post(
+        f"/v1/orgs/{world['a']}/scans",
+        json={"domain_id": domain_a, "hostnames": ["www.idor-a.pt"]},
+        headers=_auth("admin_b"),
+    )
+    assert r.status_code == 404
+    r = client.post(
+        f"/v1/orgs/{world['b']}/scans",
+        json={"domain_id": domain_a, "hostnames": ["www.idor-a.pt"]},
+        headers=_auth("admin_b"),
+    )
+    assert r.status_code == 404
+    scans_a = client.get(f"/v1/orgs/{world['a']}/scans", headers=_auth("admin_a")).json()
+    for s in scans_a:
+        assert (
+            client.get(
+                f"/v1/orgs/{world['b']}/scans/{s['id']}", headers=_auth("admin_b")
+            ).status_code
+            == 404
+        )
+
+
+def test_daily_scan_limit(api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]) -> None:
+    from perimetro.api.app import MAX_SCANS_PER_DAY
+
+    client, db, _ = api
+    with db.tenant(world["a"]) as conn:
+        n = conn.execute("SELECT count(*) AS n FROM perimetro.scan_jobs").fetchone()
+        dom = conn.execute(
+            "SELECT domain_id, requested_by FROM perimetro.scan_jobs LIMIT 1"
+        ).fetchone()
+        assert n is not None and dom is not None
+        for _ in range(MAX_SCANS_PER_DAY - int(n["n"])):
+            conn.execute(
+                "INSERT INTO perimetro.scan_jobs (org_id, domain_id, requested_by, status) "
+                "VALUES (%s, %s, %s, 'done')",
+                (world["a"], dom["domain_id"], dom["requested_by"]),
+            )
+    domain = _verified_domain(api, world["a"], "limite-a.pt")
+    r = client.post(
+        f"/v1/orgs/{world['a']}/scans",
+        json={"domain_id": domain, "hostnames": ["www.limite-a.pt"]},
+        headers=_auth("analyst_a"),
+    )
+    assert r.status_code == 429

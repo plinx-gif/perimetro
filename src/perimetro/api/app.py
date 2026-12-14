@@ -3,7 +3,7 @@
 Autorização por organização, com três papéis:
 
 * ``viewer``: leitura;
-* ``analyst``: leitura e, nas fases seguintes, pedidos de scan e estado de achados;
+* ``analyst``: leitura e pedidos de scan (e, a seguir, estado de achados);
 * ``admin``: tudo o anterior e gestão de domínios e membros.
 
 Um utilizador que não é membro da organização recebe 404 (não revela se a organização
@@ -30,6 +30,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
 from perimetro.api.auth import AuthError, Principal, TokenVerifier
+from perimetro.core.domain import is_within_scope, normalize_hostname
 from perimetro.core.errors import InvalidDomainError
 from perimetro.core.verification import (
     TxtLookup,
@@ -103,6 +104,31 @@ class FindingOut(StrictModel):
     score: float
     confidence: str
     status: str
+
+
+MAX_SCANS_PER_DAY = 20
+
+
+class ScanCreate(StrictModel):
+    domain_id: uuid.UUID
+    hostnames: list[Annotated[str, Field(min_length=1, max_length=253)]] = Field(
+        min_length=1, max_length=256
+    )
+
+
+class ScanStepOut(StrictModel):
+    tool: str
+    status: str
+    reason: str
+
+
+class ScanOut(StrictModel):
+    id: uuid.UUID
+    domain_id: uuid.UUID
+    status: str
+    reason: str
+    hostnames: list[str]
+    steps: list[ScanStepOut] = []
 
 
 # --- Dependências ------------------------------------------------------------------
@@ -200,6 +226,23 @@ def audit(  # noqa: PLR0913, PLR0917 - todos os campos do registo
     )
 
 
+def _scan_hostnames(raw: list[str], scope: str) -> list[str]:
+    """Normaliza e exige que cada nome pertença ao domínio verificado. O planeador volta
+    a aplicar a mesma regra (e as restantes) antes de assinar o plano."""
+    out: list[str] = []
+    for value in raw:
+        try:
+            name = normalize_hostname(value)
+        except InvalidDomainError:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "nome inválido") from None
+        if not is_within_scope(name, scope):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "nome fora do domínio verificado"
+            )
+        out.append(name)
+    return list(dict.fromkeys(out))
+
+
 def _domain_out(row: dict[str, Any]) -> DomainOut:
     challenge = VerificationChallenge(domain=str(row["name"]), token=str(row["token"]))
     return DomainOut(
@@ -214,7 +257,7 @@ def _domain_out(row: dict[str, Any]) -> DomainOut:
 # --- Aplicação ---------------------------------------------------------------------
 
 
-def create_app(services: Services) -> FastAPI:
+def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das rotas
     app = FastAPI(title="Perímetro", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.services = services
 
@@ -303,6 +346,67 @@ def create_app(services: Services) -> FastAPI:
                 raise _NOT_FOUND
             audit(conn, request, org_id, actor, f"domain.verify.{result.value}", challenge.domain)
         return VerifyOut(id=domain_id, status=str(updated["status"]), result=result)
+
+    @app.post("/v1/orgs/{org_id}/scans", status_code=status.HTTP_202_ACCEPTED)
+    def create_scan(org_id: OrgId, body: ScanCreate, actor: ActorDep, request: Request) -> ScanOut:
+        try:
+            with org_transaction(_services(request), actor, org_id, Role.ANALYST) as conn:
+                domain = conn.execute(
+                    "SELECT name, status FROM perimetro.domains WHERE id = %s",
+                    (body.domain_id,),
+                ).fetchone()
+                if domain is None:
+                    raise _NOT_FOUND
+                if domain["status"] != "verified":
+                    raise HTTPException(status.HTTP_409_CONFLICT, "domínio não verificado")
+                hostnames = _scan_hostnames(body.hostnames, str(domain["name"]))
+                recent = conn.execute(
+                    "SELECT count(*) AS n FROM perimetro.scan_jobs "
+                    "WHERE created_at > now() - interval '24 hours'"
+                ).fetchone()
+                if recent is not None and int(str(recent["n"])) >= MAX_SCANS_PER_DAY:
+                    raise HTTPException(
+                        status.HTTP_429_TOO_MANY_REQUESTS, "limite diário de scans atingido"
+                    )
+                row = conn.execute(
+                    "INSERT INTO perimetro.scan_jobs (org_id, domain_id, requested_by, hostnames) "
+                    "VALUES (%s, %s, %s, %s) RETURNING id, domain_id, status, reason, hostnames",
+                    (org_id, body.domain_id, actor.user_id, hostnames),
+                ).fetchone()
+                audit(conn, request, org_id, actor, "scan.create", str(domain["name"]))
+        except psycopg.errors.UniqueViolation:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "já existe um scan ativo para este domínio"
+            ) from None
+        if row is None:
+            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "erro interno")
+        return ScanOut.model_validate(row)
+
+    @app.get("/v1/orgs/{org_id}/scans")
+    def list_scans(org_id: OrgId, actor: ActorDep, request: Request) -> list[ScanOut]:
+        with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
+            rows = conn.execute(
+                "SELECT id, domain_id, status, reason, hostnames FROM perimetro.scan_jobs "
+                "ORDER BY created_at DESC LIMIT 100"
+            ).fetchall()
+        return [ScanOut.model_validate(r) for r in rows]
+
+    @app.get("/v1/orgs/{org_id}/scans/{scan_id}")
+    def get_scan(org_id: OrgId, scan_id: uuid.UUID, actor: ActorDep, request: Request) -> ScanOut:
+        with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
+            row = conn.execute(
+                "SELECT id, domain_id, status, reason, hostnames FROM perimetro.scan_jobs "
+                "WHERE id = %s",
+                (scan_id,),
+            ).fetchone()
+            steps = conn.execute(
+                "SELECT tool, status, reason FROM perimetro.scan_steps WHERE job_id = %s "
+                "ORDER BY received_at",
+                (scan_id,),
+            ).fetchall()
+        if row is None:
+            raise _NOT_FOUND
+        return ScanOut.model_validate({**row, "steps": steps})
 
     @app.get("/v1/orgs/{org_id}/findings")
     def list_findings(

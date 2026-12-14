@@ -117,3 +117,73 @@ def test_unknown_tool_and_long_token_are_rejected(db: Database) -> None:
         conn.execute(
             "UPDATE perimetro.scan_jobs SET manifest_token = %s WHERE id = %s", ("x" * 70000, job)
         )
+
+
+def _queue(db: Database, n: int = 1) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    out = []
+    for _ in range(n):
+        org, job = _org_with_job(db, "queued")
+        out.append((org, job))
+    return out
+
+
+def _claim(db: Database) -> tuple[uuid.UUID, uuid.UUID] | None:
+    with db.identity() as conn:
+        row = conn.execute("SELECT job_id, org_id FROM perimetro.claim_next_scan()").fetchone()
+    return (row["job_id"], row["org_id"]) if row else None  # type: ignore[return-value]
+
+
+def test_claim_takes_each_queued_scan_once(db: Database) -> None:
+    queued = _queue(db, 3)
+    claimed = []
+    while (item := _claim(db)) is not None:
+        claimed.append(item)
+    assert {(o, j) for o, j in queued} <= {(o, j) for j, o in claimed}
+    assert len(claimed) == len({j for j, _ in claimed})
+    org, job = queued[0]
+    with db.tenant(org) as conn:
+        row = conn.execute(
+            "SELECT status, started_at FROM perimetro.scan_jobs WHERE id = %s", (job,)
+        ).fetchone()
+    assert row is not None and row["status"] == "running" and row["started_at"] is not None
+
+
+def test_one_active_scan_per_domain(db: Database) -> None:
+    org, job = _org_with_job(db, "queued")
+    with pytest.raises(psycopg.errors.UniqueViolation), db.tenant(org) as conn:
+        conn.execute(
+            "INSERT INTO perimetro.scan_jobs (org_id, domain_id, requested_by) "
+            "SELECT org_id, domain_id, requested_by FROM perimetro.scan_jobs WHERE id = %s",
+            (job,),
+        )
+
+
+def test_stale_running_scans_fail(db: Database) -> None:
+    org, job = _org_with_job(db, "running")
+    with db.tenant(org) as conn:
+        conn.execute(
+            "UPDATE perimetro.scan_jobs SET started_at = now() - interval '4 hours' WHERE id = %s",
+            (job,),
+        )
+    with db.identity() as conn:
+        n = conn.execute("SELECT perimetro.fail_stale_scans() AS n").fetchone()
+    assert n is not None and n["n"] >= 1
+    with db.tenant(org) as conn:
+        row = conn.execute(
+            "SELECT status, reason FROM perimetro.scan_jobs WHERE id = %s", (job,)
+        ).fetchone()
+    assert row == {"status": "failed", "reason": "sem resultados dentro do prazo"}
+
+
+def test_owner_cannot_rewrite_finished_scans(db_env: DbEnv) -> None:
+    db = Database(db_env.app_dsn, max_size=1)
+    db.open()
+    try:
+        _org, job = _org_with_job(db, "done")
+    finally:
+        db.close()
+    with psycopg.connect(db_env.owner_dsn) as conn:
+        cur = conn.execute(
+            "UPDATE perimetro.scan_jobs SET status = 'running' WHERE id = %s", (job,)
+        )
+        assert cur.rowcount == 0
