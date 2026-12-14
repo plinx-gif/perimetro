@@ -296,3 +296,35 @@ def test_fixed_finding_reopens_on_new_detection(db: Database) -> None:
     assert (
         _one(db, scan.org, "SELECT count(*) FROM perimetro.findings WHERE status = 'reaberto'") == 2
     )
+
+
+def test_service_drops_garbage_and_processes_valid_messages(db: Database) -> None:
+    from perimetro.processor.service import handle_message
+
+    assert handle_message(db, KEYRING, MASTER, b"{lixo") == "invalida"
+    assert handle_message(db, KEYRING, MASTER, b'{"job_id": "x"}') == "invalida"
+    scan = _scan(db, tools=(m.Tool.NMAP,))
+    raw = _msg(scan, m.Tool.NMAP, NMAP).model_dump_json().encode()
+    assert handle_message(db, KEYRING, MASTER, raw) == "ok"
+
+
+def test_service_retries_when_db_is_down(db: Database) -> None:
+    import psycopg
+
+    from perimetro.processor import service
+
+    calls: list[int] = []
+
+    def flaky(*_a: object, **_k: object) -> object:
+        calls.append(1)
+        raise psycopg.OperationalError("caiu")
+
+    scan = _scan(db, tools=(m.Tool.NMAP,))
+    raw = _msg(scan, m.Tool.NMAP, NMAP).model_dump_json().encode()
+    original = service.process_result
+    service.process_result = flaky  # type: ignore[assignment]
+    try:
+        assert service.handle_message(db, KEYRING, MASTER, raw, sleep=lambda _s: None) == "erro"
+    finally:
+        service.process_result = original
+    assert len(calls) == service.RETRIES

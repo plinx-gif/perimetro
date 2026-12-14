@@ -96,7 +96,7 @@ def test_wrong_password_is_rejected(broker: tuple[int, Path]) -> None:
 
 
 @pytest.mark.parametrize(
-    "role", ["orchestrator", "egress", "worker-ports", "worker-web", "worker-vuln"]
+    "role", ["orchestrator", "processor", "egress", "worker-ports", "worker-web", "worker-vuln"]
 )
 def test_no_role_has_admin_commands(broker: tuple[int, Path], role: str) -> None:
     c = client(broker, role)
@@ -175,3 +175,21 @@ def test_revocation_keys(broker: tuple[int, Path]) -> None:
     with pytest.raises(redis.exceptions.NoPermissionError):
         w.set("perimetro:cooldown:x", "1", nx=True, ex=60)  # nem pré-ocupa o limite por IP
     assert eg.set("perimetro:cooldown:x", "1", nx=True, ex=60)
+
+
+def test_processor_only_consumes_results(broker: tuple[int, Path]) -> None:
+    proc = client(broker, "processor")
+    client(broker, "worker-web").rpush("perimetro:results", b"{}")
+    assert proc.blpop(["perimetro:results"], timeout=1) is not None
+    for queue in ("perimetro:q:egress", "perimetro:q:ports"):
+        with pytest.raises(redis.exceptions.NoPermissionError):
+            proc.rpush(queue, b"x")  # não despacha nem abre egress
+    with pytest.raises(redis.exceptions.NoPermissionError):
+        proc.rpush("perimetro:results", b"x")  # não forja resultados
+    with pytest.raises(redis.exceptions.NoPermissionError):
+        proc.get("perimetro:egress:ack:x")
+
+
+def test_orchestrator_no_longer_reads_results(broker: tuple[int, Path]) -> None:
+    with pytest.raises(redis.exceptions.NoPermissionError):
+        client(broker, "orchestrator").blpop(["perimetro:results"], timeout=1)

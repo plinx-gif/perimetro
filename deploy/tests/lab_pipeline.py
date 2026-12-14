@@ -120,6 +120,15 @@ def main() -> int:
         socket_timeout=30,
         driver_info=None,
     )
+    # Os resultados só são lidos pelo papel do processador (ACL do broker).
+    results = redis.Redis(
+        host="172.31.252.10",
+        port=6379,
+        username="processor",
+        password=(SECRETS / "broker_processor.txt").read_text().strip(),
+        socket_timeout=30,
+        driver_info=None,
+    )
     ok = True
     if worker_reaches_lab():
         print("FALHA: o alvo do lab está acessível sem plano")
@@ -160,7 +169,7 @@ def main() -> int:
     pending = set(sent)
     deadline = time.monotonic() + 20 * 60
     while pending and time.monotonic() < deadline:
-        item = client.blpop([RESULTS_QUEUE], timeout=30)
+        item = results.blpop([RESULTS_QUEUE], timeout=30)
         if item is None:
             continue
         report = decode(item[1], ResultMessage)

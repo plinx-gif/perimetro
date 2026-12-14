@@ -59,6 +59,15 @@ def main() -> int:
         socket_timeout=10,
         driver_info=None,
     )
+    # Os resultados só são lidos pelo papel do processador (ACL do broker).
+    results = redis.Redis(
+        host="172.31.252.10",
+        port=6379,
+        username="processor",
+        password=(SECRETS / "broker_processor.txt").read_text().strip(),
+        socket_timeout=10,
+        driver_info=None,
+    )
     job = uuid.uuid4()
     target = m.Target(
         hostname="www.exemplo.pt", ip=IP, state=AuthorizationState.ACTIVE, tools=(m.Tool.NMAP,)
@@ -111,7 +120,7 @@ def main() -> int:
         print("FALHA: plano forjado foi confirmado")
         ok = False
 
-    item = client.blpop([RESULTS_QUEUE], timeout=30)
+    item = results.blpop([RESULTS_QUEUE], timeout=30)
     if item is None:
         print("FALHA: o worker não devolveu relatório")
         return 1

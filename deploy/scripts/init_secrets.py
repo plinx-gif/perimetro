@@ -19,7 +19,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-ROLES = ("orchestrator", "egress", "worker-ports", "worker-web", "worker-vuln")
+ROLES = ("orchestrator", "processor", "egress", "worker-ports", "worker-web", "worker-vuln")
 KEY_ID = "orq-1"
 HERE = Path(__file__).resolve().parent
 
@@ -32,6 +32,7 @@ SERVICE_GID = {
     "broker_worker-web.txt": 10001,
     "broker_worker-vuln.txt": 10001,
     "broker_orchestrator.txt": 10001,
+    "broker_processor.txt": 10001,
     "broker_egress.txt": 10002,  # controlador de egress
 }
 

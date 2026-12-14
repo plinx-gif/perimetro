@@ -1,0 +1,98 @@
+"""Processo do processador: consome a fila de resultados e grava na BD.
+
+Corre na zona "core" (tem BD e KEK), só com o utilizador ``processor`` do broker de
+scan, que apenas pode retirar mensagens de ``perimetro:results``. Não fala com os
+workers nem com o egress.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+import psycopg
+from pydantic import ValidationError
+
+from perimetro.core.crypto import CryptoError, MasterKey, load_master_key
+from perimetro.core.keys import load_keyring
+from perimetro.core.logs import setup_logging
+from perimetro.core.manifest import Keyring
+from perimetro.core.queue import RESULTS_QUEUE, ResultMessage, decode
+from perimetro.db.session import Database
+from perimetro.processor.process import Intel, NoIntel, process_result
+from perimetro.worker.service import connect
+
+log = logging.getLogger("perimetro.processor")
+
+RETRIES = 3
+
+
+def handle_message(  # noqa: PLR0913 - argumentos só por nome
+    db: Database,
+    keyring: Keyring,
+    master: MasterKey,
+    raw: bytes | str,
+    *,
+    intel: Intel | None = None,
+    sleep: Any = time.sleep,
+) -> str:
+    """Trata uma mensagem. Devolve o estado do passo, "invalida" ou "erro"."""
+    try:
+        message = decode(raw, ResultMessage)
+    except (ValidationError, ValueError):
+        log.warning("mensagem de resultado inválida descartada")
+        return "invalida"
+    for attempt in range(1, RETRIES + 1):
+        try:
+            outcome = process_result(db, keyring, master, message, intel=intel or NoIntel())
+        except psycopg.OperationalError:
+            # BD indisponível: tenta de novo; o passo ainda não foi gravado (transação).
+            log.warning("BD indisponível ao processar", extra={"tentativa": attempt})
+            sleep(2**attempt)
+            continue
+        except (CryptoError, psycopg.Error) as exc:
+            # Sem traceback: mensagens do psycopg podem trazer valores das linhas.
+            log.error(  # noqa: TRY400
+                "falha ao processar resultado",
+                extra={"job_id": message.job_id, "erro": type(exc).__name__},
+            )
+            return "erro"
+        log.info(
+            "resultado processado",
+            extra={
+                "job_id": message.job_id,
+                "ferramenta": message.tool.value,
+                "estado": outcome.status,
+                "servicos": outcome.services,
+                "achados": outcome.findings,
+            },
+        )
+        return outcome.status
+    log.error("resultado perdido: BD indisponível", extra={"job_id": message.job_id})
+    return "erro"
+
+
+def main() -> None:  # pragma: no cover - processo de longa duração, testado no Compose
+    setup_logging()
+    client = connect(
+        os.environ["PERIMETRO_BROKER_URL"], Path(os.environ["PERIMETRO_BROKER_PASSWORD_FILE"])
+    )
+    keyring = load_keyring(Path(os.environ["PERIMETRO_KEYRING_DIR"]))
+    master = load_master_key(
+        os.environ.get("PERIMETRO_KEK_ID", "kek-1"), Path(os.environ["PERIMETRO_KEK_FILE"])
+    )
+    dsn = Path(os.environ["PERIMETRO_DB_DSN_FILE"]).read_text("utf-8").strip()
+    db = Database(dsn, max_size=2)
+    db.open()  # recusa arrancar se o papel ou o esquema violarem a ADR 0005
+    log.info("processador pronto")
+    while True:
+        item = client.blpop([RESULTS_QUEUE], timeout=30)
+        if item is not None:
+            handle_message(db, keyring, master, item[1])
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()
