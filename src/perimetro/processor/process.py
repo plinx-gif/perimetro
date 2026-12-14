@@ -1,0 +1,428 @@
+"""Processador de resultados: do relatório do worker para a BD, com prioridade.
+
+O worker é tratado como não confiável (pode estar comprometido). Regras:
+
+1. A organização vem da BD (``perimetro.scan_job_org``), nunca da mensagem. Se o
+   ``org_id`` do worker não coincidir, o relatório é rejeitado e auditado.
+2. O plano assinado guardado em ``scan_jobs.manifest_token`` é verificado outra vez
+   (assinatura, job e organização). Cada resultado tem de corresponder a um alvo do
+   plano com aquela ferramenta; um alvo inventado rejeita o relatório inteiro.
+3. Um passo só é processado uma vez (``scan_steps`` UNIQUE). Um relatório rejeitado
+   NÃO ocupa o passo: um atacante não consegue bloquear o resultado verdadeiro.
+4. Código de saída diferente de 0 conta como falha; saída que os parsers recusem
+   rejeita o passo sem gravar nada dele.
+5. Provas dos achados cifradas com a chave do tenant (ADR 0008); valores extraídos já
+   vêm truncados do parser.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import json
+import logging
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date
+from typing import Protocol
+
+import psycopg
+
+from perimetro.core import manifest as m
+from perimetro.core.crypto import MasterKey
+from perimetro.core.errors import ManifestError, ScanOutputError
+from perimetro.core.queue import OutcomeMessage, ResultMessage
+from perimetro.db.keys import tenant_cipher
+from perimetro.db.session import Conn, Database
+from perimetro.intel.scoring import (
+    Confidence,
+    Exposure,
+    FindingInput,
+    NonCveRule,
+    prioritize,
+)
+from perimetro.scanners.jsonl_parsers import NucleiMatch, parse_httpx, parse_nuclei
+from perimetro.scanners.nmap_parser import parse_nmap_xml
+
+log = logging.getLogger("perimetro.processor")
+
+ADMIN_PORTS = frozenset({22, 23, 3389, 5900, 5985, 5986, 8443, 9090, 10000})
+WEB_PORTS = frozenset({80, 443, 8000, 8008, 8080, 8888})
+SENSITIVE_TAGS = frozenset({"config", "git", "env", "backup", "logs", "dump", "keys"})
+
+
+@dataclass(frozen=True, slots=True)
+class CveIntel:
+    in_kev: bool = False
+    kev_date_added: str | None = None
+    kev_ransomware: bool = False
+    kev_version: str | None = None
+    epss: float | None = None
+    epss_date: date | None = None
+
+
+class Intel(Protocol):
+    def lookup(self, cve: str) -> CveIntel | None: ...
+
+
+class NoIntel:
+    """Sem feeds carregados: a prioridade usa só CVSS e regras."""
+
+    def lookup(self, cve: str) -> CveIntel | None:
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class Processed:
+    status: str  # ok | falhou | rejeitado
+    reason: str
+    services: int = 0
+    findings: int = 0
+
+
+class _RejectedError(Exception):
+    """Relatório rejeitado: nada dele é gravado, exceto o registo de auditoria."""
+
+
+def _returned_id(row: dict[str, object] | None) -> uuid.UUID:
+    if row is None:
+        raise RuntimeError("INSERT ... RETURNING sem linha")
+    return uuid.UUID(str(row["id"]))
+
+
+class _NoNonces:
+    def claim(self, nonce: str, ttl_seconds: int) -> bool:  # pragma: no cover - consume=False
+        return True
+
+
+def _job_org(db: Database, job: uuid.UUID) -> uuid.UUID | None:
+    with db.identity() as conn:
+        row = conn.execute("SELECT perimetro.scan_job_org(%s) AS org", (job,)).fetchone()
+    org = row["org"] if row else None
+    return org if isinstance(org, uuid.UUID) else None
+
+
+def _audit(
+    db: Database, org: uuid.UUID, action: str, target: str, details: dict[str, object]
+) -> None:
+    with db.tenant(org) as conn:
+        conn.execute(
+            "INSERT INTO perimetro.audit_log (org_id, action, target, details) "
+            "VALUES (%s, %s, %s, %s)",
+            (org, action, target[:512], json.dumps(details)),
+        )
+
+
+def _plan_targets(
+    message: ResultMessage, manifest: m.Manifest
+) -> list[tuple[OutcomeMessage, m.Target]]:
+    by_key = {(t.hostname, t.ip): t for t in manifest.targets if message.tool in t.tools}
+    pairs: list[tuple[OutcomeMessage, m.Target]] = []
+    seen: set[tuple[str, str]] = set()
+    for outcome in message.outcomes:
+        key = (outcome.hostname, outcome.ip)
+        target = by_key.get(key)
+        if target is None:
+            raise _RejectedError("resultado para um alvo ou ferramenta fora do plano")
+        if key in seen:
+            raise _RejectedError("alvo repetido no relatório")
+        seen.add(key)
+        pairs.append((outcome, target))
+    return pairs
+
+
+def _stdout(outcome: OutcomeMessage) -> bytes:
+    if outcome.stdout_b64 is None:
+        return b""
+    try:
+        return base64.b64decode(outcome.stdout_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ScanOutputError("stdout não está em base64") from exc
+
+
+def _exposure(port: int) -> Exposure:
+    if port in ADMIN_PORTS:
+        return Exposure.ADMIN
+    return Exposure.WEB if port in WEB_PORTS else Exposure.OTHER
+
+
+def _rule(match: NucleiMatch) -> NonCveRule:
+    if "exposure" in match.tags and SENSITIVE_TAGS & set(match.tags):
+        return NonCveRule.SENSITIVE_FILE
+    if match.severity in ("high", "critical"):
+        return NonCveRule.INSECURE_CONFIG
+    return NonCveRule.HARDENING
+
+
+_SERVICE_INSERT = (
+    "INSERT INTO perimetro.services "
+    "(org_id, asset_id, port, protocol, service, product, version, cpes) "
+    "VALUES (%s, %s, %s, 'tcp', %s, %s, %s, %s) "
+    "ON CONFLICT (org_id, asset_id, port, protocol) DO UPDATE SET last_seen = now(), "
+)
+_SERVICE_UPSERT = _SERVICE_INSERT + (
+    "service = COALESCE(NULLIF(EXCLUDED.service, ''), services.service), "
+    "product = COALESCE(NULLIF(EXCLUDED.product, ''), services.product), "
+    "version = COALESCE(NULLIF(EXCLUDED.version, ''), services.version), "
+    "cpes = CASE WHEN cardinality(EXCLUDED.cpes) > 0 THEN EXCLUDED.cpes "
+    "ELSE services.cpes END RETURNING id"
+)
+_SERVICE_FILL = _SERVICE_INSERT + (
+    "service = COALESCE(NULLIF(EXCLUDED.service, ''), services.service), "
+    "product = COALESCE(NULLIF(services.product, ''), EXCLUDED.product), "
+    "version = COALESCE(NULLIF(services.version, ''), EXCLUDED.version) RETURNING id"
+)
+
+
+class _Writer:
+    def __init__(self, conn: Conn, org: uuid.UUID, domain_id: uuid.UUID, intel: Intel) -> None:
+        self.conn, self.org, self.domain_id, self.intel = conn, org, domain_id, intel
+        self.services = 0
+        self.findings: list[tuple[uuid.UUID, bytes]] = []
+
+    def asset(self, target: m.Target) -> uuid.UUID:
+        row = self.conn.execute(
+            "INSERT INTO perimetro.assets (org_id, domain_id, hostname, ip, auth_state) "
+            "VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT (org_id, hostname, ip) DO UPDATE "
+            "SET last_seen = now(), auth_state = EXCLUDED.auth_state RETURNING id",
+            (self.org, self.domain_id, target.hostname, target.ip, int(target.state)),
+        ).fetchone()
+        return _returned_id(row)
+
+    def service(  # noqa: PLR0913
+        self,
+        asset: uuid.UUID,
+        port: int,
+        *,
+        service: str = "",
+        product: str = "",
+        version: str = "",
+        cpes: tuple[str, ...] = (),
+        authoritative: bool = True,
+    ) -> uuid.UUID:
+        """``authoritative``: o nmap (-sV) é a fonte de produto/versão; o httpx só
+        preenche o que estiver vazio. Campos vazios nunca apagam o que já existe."""
+        sql = _SERVICE_UPSERT if authoritative else _SERVICE_FILL
+        row = self.conn.execute(
+            sql, (self.org, asset, port, service, product, version, list(cpes))
+        ).fetchone()
+        self.services += 1
+        return _returned_id(row)
+
+    def finding(self, target: m.Target, asset: uuid.UUID, match: NucleiMatch) -> None:
+        service_id = self.service(asset, match.port)
+        cve = match.cves[0] if match.cves else None
+        intel = (self.intel.lookup(cve) if cve else None) or CveIntel()
+        rule = None if cve else _rule(match)
+        priority = prioritize(
+            FindingInput(
+                cve=cve,
+                exposure=_exposure(match.port),
+                confidence=Confidence.VALIDATED,
+                in_kev=intel.in_kev,
+                kev_date_added=intel.kev_date_added,
+                kev_ransomware=intel.kev_ransomware,
+                epss=intel.epss,
+                cvss=match.cvss_score,
+                cvss_version="3.1" if match.cvss_score is not None else None,
+                non_cve_rule=rule,
+            )
+        )
+        key = (self.org, target.hostname, target.ip, match.port, match.template_id, cve or "")
+        dedup = hashlib.sha256("|".join(map(str, key)).encode()).hexdigest()
+        row = self.conn.execute(
+            "INSERT INTO perimetro.findings (org_id, service_id, dedup_key, cve, rule, "
+            "confidence, tier, score, rationale, epss, epss_date, cvss, cvss_version, "
+            "kev_version) VALUES (%s, %s, %s, %s, %s, 'validado', %s, %s, %s, %s, %s, %s, "
+            "%s, %s) ON CONFLICT (org_id, dedup_key) DO UPDATE SET last_seen = now(), "
+            "tier = EXCLUDED.tier, score = EXCLUDED.score, rationale = EXCLUDED.rationale, "
+            "epss = EXCLUDED.epss, epss_date = EXCLUDED.epss_date, "
+            "status = CASE WHEN findings.status = 'corrigido' THEN 'reaberto' "
+            "ELSE findings.status END RETURNING id",
+            (
+                self.org,
+                service_id,
+                dedup,
+                cve,
+                match.template_id,
+                priority.tier,
+                priority.score,
+                json.dumps(list(priority.rationale)),
+                intel.epss,
+                intel.epss_date,
+                match.cvss_score,
+                "3.1" if match.cvss_score is not None else None,
+                intel.kev_version,
+            ),
+        ).fetchone()
+        finding_id = _returned_id(row)
+        evidence = json.dumps(
+            {
+                "template": match.template_id,
+                "nome": match.name,
+                "gravidade": match.severity,
+                "url": match.matched_at,
+                "tags": list(match.tags),
+                "extraido": list(match.extracted),
+            },
+            ensure_ascii=False,
+        ).encode()
+        self.findings.append((finding_id, evidence))
+
+
+def _apply(writer: _Writer, tool: m.Tool, target: m.Target, raw: bytes) -> None:
+    asset = writer.asset(target)
+    if tool is m.Tool.NMAP:
+        for svc in parse_nmap_xml(raw, frozenset({target.ip})):
+            if svc.state == "open" and svc.protocol == "tcp":
+                writer.service(
+                    asset,
+                    svc.port,
+                    service=svc.service,
+                    product=svc.product,
+                    version=svc.version,
+                    cpes=svc.cpes,
+                )
+    elif tool is m.Tool.HTTPX:
+        for obs in parse_httpx(raw, target.ip):
+            writer.service(
+                asset, obs.port, service=obs.scheme, product=obs.webserver, authoritative=False
+            )
+    elif tool is m.Tool.NUCLEI:
+        for match in parse_nuclei(raw, target.ip):
+            if match.severity != "info":  # informativos não são achados
+                writer.finding(target, asset, match)
+    else:  # pragma: no cover - o plano só traz ferramentas suportadas
+        raise _RejectedError(f"ferramenta sem processador: {tool.value}")
+
+
+def _finish_job(conn: Conn, job: uuid.UUID, tools: set[m.Tool]) -> None:
+    rows = conn.execute(
+        "SELECT tool, status FROM perimetro.scan_steps WHERE job_id = %s", (job,)
+    ).fetchall()
+    done = {str(r["tool"]) for r in rows}
+    if done >= {t.value for t in tools}:
+        final = "failed" if any(r["status"] != "ok" for r in rows) else "done"
+        conn.execute(
+            "UPDATE perimetro.scan_jobs SET status = %s, finished_at = now() WHERE id = %s",
+            (final, job),
+        )
+    else:
+        conn.execute(
+            "UPDATE perimetro.scan_jobs SET status = 'running' WHERE id = %s AND status = 'queued'",
+            (job,),
+        )
+
+
+def process_result(  # noqa: PLR0913
+    db: Database,
+    keyring: m.Keyring,
+    master: MasterKey,
+    message: ResultMessage,
+    *,
+    intel: Intel | None = None,
+    verify: Callable[..., m.Manifest] = m.verify,
+) -> Processed:
+    try:
+        job = uuid.UUID(message.job_id)
+    except ValueError:
+        log.warning("relatório com job_id inválido")
+        return Processed("rejeitado", "job_id inválido")
+    org = _job_org(db, job)
+    if org is None:
+        log.warning("relatório para scan inexistente ou terminado", extra={"job_id": str(job)})
+        return Processed("rejeitado", "scan inexistente ou já terminado")
+    try:
+        return _process(db, keyring, master, message, job, org, intel or NoIntel(), verify)
+    except _RejectedError as exc:
+        reason = str(exc)[:200]
+        log.warning("relatório rejeitado", extra={"job_id": str(job), "motivo": reason})
+        _audit(
+            db,
+            org,
+            "scan.relatorio_rejeitado",
+            str(job),
+            {"ferramenta": message.tool.value, "motivo": reason},
+        )
+        return Processed("rejeitado", reason)
+
+
+def _process(  # noqa: PLR0913, PLR0917
+    db: Database,
+    keyring: m.Keyring,
+    master: MasterKey,
+    message: ResultMessage,
+    job: uuid.UUID,
+    org: uuid.UUID,
+    intel: Intel,
+    verify: Callable[..., m.Manifest],
+) -> Processed:
+    if message.org_id != str(org):
+        raise _RejectedError("org_id do worker não corresponde ao scan")
+    with db.tenant(org) as conn:
+        row = conn.execute(
+            "SELECT domain_id, manifest_token FROM perimetro.scan_jobs WHERE id = %s", (job,)
+        ).fetchone()
+    if row is None or not isinstance(row["manifest_token"], str):
+        raise _RejectedError("scan sem plano guardado")
+    try:
+        manifest = verify(
+            row["manifest_token"], keyring, _NoNonces(), consume=False, allow_expired=True
+        )
+    except ManifestError as exc:
+        raise _RejectedError(f"plano guardado inválido: {exc}") from exc
+    if manifest.job_id != str(job) or manifest.org_id != str(org):
+        raise _RejectedError("plano guardado não corresponde ao scan")
+    pairs = _plan_targets(message, manifest)
+    tools = {t for target in manifest.targets for t in target.tools}
+
+    failures = [o for o, _ in pairs if o.ran and o.returncode != 0]
+    try:
+        with db.tenant(org) as conn:
+            status = "falhou" if failures else "ok"
+            reason = (
+                f"código de saída {failures[0].returncode} em {failures[0].hostname}"
+                if failures
+                else ""
+            )
+            conn.execute(
+                "INSERT INTO perimetro.scan_steps (org_id, job_id, tool, status, reason) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (org, job, message.tool.value, status, reason[:200]),
+            )
+            writer = _Writer(conn, org, uuid.UUID(str(row["domain_id"])), intel)
+            for outcome, target in pairs:
+                if outcome.ran and outcome.returncode == 0:
+                    _apply(writer, message.tool, target, _stdout(outcome))
+            if writer.findings:
+                cipher = tenant_cipher(conn, master, org)
+                for finding_id, evidence in writer.findings:
+                    conn.execute(
+                        "UPDATE perimetro.findings SET evidence_enc = %s WHERE id = %s",
+                        (cipher.encrypt("evidence", finding_id, evidence), finding_id),
+                    )
+            _finish_job(conn, job, tools)
+            conn.execute(
+                "INSERT INTO perimetro.audit_log (org_id, action, target, details) "
+                "VALUES (%s, 'scan.passo_processado', %s, %s)",
+                (
+                    org,
+                    str(job),
+                    json.dumps(
+                        {
+                            "ferramenta": message.tool.value,
+                            "estado": status,
+                            "servicos": writer.services,
+                            "achados": len(writer.findings),
+                        }
+                    ),
+                ),
+            )
+    except psycopg.errors.UniqueViolation as exc:
+        raise _RejectedError("passo já processado (repetido)") from exc
+    except ScanOutputError as exc:
+        raise _RejectedError(f"saída rejeitada pelo parser: {exc}") from exc
+    return Processed(status, reason, writer.services, len(writer.findings))

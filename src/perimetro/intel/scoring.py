@@ -35,12 +35,16 @@ class NonCveRule(StrEnum):
     ADMIN_NO_AUTH = "admin_sem_autenticacao"
     CERT_EXPIRED = "certificado_expirado"
     SENSITIVE_FILE = "ficheiro_sensivel_exposto"
+    INSECURE_CONFIG = "configuracao_insegura"  # template sem CVE, gravidade alta/crítica
+    HARDENING = "endurecimento"  # template sem CVE, gravidade baixa/média
 
 
 NON_CVE_TIER = {
     NonCveRule.ADMIN_NO_AUTH: "P1",
     NonCveRule.SENSITIVE_FILE: "P1",
     NonCveRule.CERT_EXPIRED: "P2",
+    NonCveRule.INSECURE_CONFIG: "P3",
+    NonCveRule.HARDENING: "P4",
 }
 TIER_DEADLINE_DAYS = {"P1": 3, "P2": 7, "P3": 30, "P4": 90}
 

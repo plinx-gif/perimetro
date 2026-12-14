@@ -1,0 +1,298 @@
+"""Processador de resultados contra um PostgreSQL real e um worker hostil."""
+
+from __future__ import annotations
+
+import base64
+import json
+import secrets
+import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from perimetro.core import manifest as m
+from perimetro.core.crypto import MasterKey
+from perimetro.core.netpolicy import AuthorizationState as S
+from perimetro.core.queue import OutcomeMessage, ResultMessage
+from perimetro.db.admin import create_organization
+from perimetro.db.keys import tenant_cipher
+from perimetro.db.session import Database
+from perimetro.processor.process import CveIntel, process_result
+
+from .conftest import DbEnv
+
+MASTER = MasterKey("kek-1", secrets.token_bytes(32))
+_PRIVATE = Ed25519PrivateKey.generate()
+KEY = m.SigningKey("orq-1", _PRIVATE)
+KEYRING = {"orq-1": _PRIVATE.public_key()}
+IP = "81.92.200.10"
+HOST = "www.exemplo.pt"
+
+NMAP = (
+    b'<?xml version="1.0"?>\n<!DOCTYPE nmaprun>\n<nmaprun><host>'
+    b'<address addr="81.92.200.10" addrtype="ipv4"/><ports>'
+    b'<port protocol="tcp" portid="443"><state state="open"/>'
+    b'<service name="http" product="nginx" version="1.18.0">'
+    b"<cpe>cpe:/a:igor_sysoev:nginx:1.18.0</cpe></service></port>"
+    b'<port protocol="tcp" portid="22"><state state="closed"/></port>'
+    b"</ports></host></nmaprun>"
+)
+
+
+def _nuclei_line(template: str, severity: str, tags: list[str], cve: str | None = None) -> bytes:
+    return json.dumps(
+        {
+            "template-id": template,
+            "info": {
+                "name": template,
+                "severity": severity,
+                "tags": tags,
+                "classification": {
+                    "cve-id": [cve] if cve else None,
+                    "cvss-score": 9.8 if cve else None,
+                },
+            },
+            "ip": IP,
+            "port": "443",
+            "matched-at": f"https://{IP}:443/x",
+            "extracted-results": ["admin:palavra-passe-do-cliente"],
+        }
+    ).encode()
+
+
+NUCLEI = b"\n".join(
+    [
+        _nuclei_line("git-config", "medium", ["config", "git", "exposure"]),
+        _nuclei_line("CVE-2021-41773", "critical", ["cve", "apache"], "CVE-2021-41773"),
+        _nuclei_line("tech-detect", "info", ["tech"]),
+    ]
+)
+
+
+@dataclass
+class Scan:
+    org: uuid.UUID
+    job: uuid.UUID
+    token: str
+
+
+class FakeIntel:
+    def lookup(self, cve: str) -> CveIntel | None:
+        return (
+            CveIntel(in_kev=True, kev_date_added="2021-11-03") if cve == "CVE-2021-41773" else None
+        )
+
+
+@pytest.fixture(scope="module")
+def db(db_env: DbEnv) -> Iterator[Database]:
+    database = Database(db_env.app_dsn, max_size=4)
+    database.open()
+    yield database
+    database.close()
+
+
+def _scan(
+    db: Database, tools: tuple[m.Tool, ...] = (m.Tool.NMAP, m.Tool.HTTPX, m.Tool.NUCLEI)
+) -> Scan:
+    user = db.resolve_user("https://idp.test", secrets.token_hex(8), None)
+    org = create_organization(db, MASTER, "Org", user)
+    job = uuid.uuid4()
+    manifest = m.build_manifest(
+        key_id="orq-1",
+        job_id=str(job),
+        org_id=str(org),
+        scope="exemplo.pt",
+        targets=[m.Target(hostname=HOST, ip=IP, state=S.ACTIVE, tools=tools)],
+    )
+    token = m.sign(manifest, KEY)
+    with db.tenant(org) as conn:
+        dom = conn.execute(
+            "INSERT INTO perimetro.domains (org_id, name, token) VALUES (%s, 'exemplo.pt', %s) "
+            "RETURNING id",
+            (org, secrets.token_hex(16)),
+        ).fetchone()
+        assert dom is not None
+        conn.execute(
+            "INSERT INTO perimetro.scan_jobs (id, org_id, domain_id, requested_by, status, "
+            "manifest_token) VALUES (%s, %s, %s, %s, 'running', %s)",
+            (job, org, dom["id"], user, token),
+        )
+    return Scan(org, job, token)
+
+
+def _msg(scan: Scan, tool: m.Tool, stdout: bytes, **over: object) -> ResultMessage:
+    outcome: dict[str, object] = {
+        "hostname": HOST,
+        "ip": IP,
+        "ran": True,
+        "reason": "executado",
+        "returncode": 0,
+        "stdout_b64": base64.b64encode(stdout).decode(),
+    }
+    outcome.update(over)
+    return ResultMessage(
+        job_id=str(scan.job),
+        org_id=str(scan.org),
+        tool=tool,
+        outcomes=(OutcomeMessage.model_validate(outcome),),
+    )
+
+
+def _run(db: Database, msg: ResultMessage) -> str:
+    return process_result(db, KEYRING, MASTER, msg, intel=FakeIntel()).status
+
+
+def _one(db: Database, org: uuid.UUID, sql: str) -> object:
+    with db.tenant(org) as conn:
+        row = conn.execute(sql).fetchone()
+    assert row is not None
+    return next(iter(row.values()))
+
+
+def test_full_scan_writes_services_findings_and_closes_job(db: Database) -> None:
+    scan = _scan(db)
+    assert _run(db, _msg(scan, m.Tool.NMAP, NMAP)) == "ok"
+    assert _one(db, scan.org, "SELECT status FROM perimetro.scan_jobs") == "running"
+    httpx = json.dumps(
+        {
+            "host": IP,
+            "port": "443",
+            "scheme": "https",
+            "status_code": 200,
+            "webserver": "nginx/1.18.0",
+        }
+    ).encode()
+    assert _run(db, _msg(scan, m.Tool.HTTPX, httpx)) == "ok"
+    assert _run(db, _msg(scan, m.Tool.NUCLEI, NUCLEI)) == "ok"
+
+    with db.tenant(scan.org) as conn:
+        services = conn.execute(
+            "SELECT port, service, product, version FROM perimetro.services"
+        ).fetchall()
+        findings = conn.execute(
+            "SELECT id, rule, cve, tier, rationale, evidence_enc FROM perimetro.findings ORDER BY tier"
+        ).fetchall()
+        job = conn.execute("SELECT status, finished_at FROM perimetro.scan_jobs").fetchone()
+        cipher = tenant_cipher(conn, MASTER, scan.org)
+    # Porta fechada não entra; o httpx não apaga produto/versão do nmap.
+    assert services == [{"port": 443, "service": "https", "product": "nginx", "version": "1.18.0"}]
+    # O informativo (tech-detect) não é achado; KEV e ficheiro sensível ficam em P1.
+    assert sorted((f["rule"], f["cve"], f["tier"]) for f in findings) == [
+        ("CVE-2021-41773", "CVE-2021-41773", "P1"),
+        ("git-config", None, "P1"),
+    ]
+    kev = next(f for f in findings if f["cve"])
+    assert any("KEV" in r for r in kev["rationale"])  # type: ignore[union-attr]
+    evidence = json.loads(cipher.decrypt("evidence", kev["id"], kev["evidence_enc"]))  # type: ignore[arg-type]
+    assert evidence["extraido"] == ["admi… (30 car.)"]
+    assert job is not None and job["status"] == "done" and job["finished_at"] is not None
+
+
+def test_org_id_from_worker_is_never_trusted(db: Database) -> None:
+    victim = _scan(db)
+    other = _scan(db)
+    forged = _msg(victim, m.Tool.NMAP, NMAP).model_copy(update={"org_id": str(other.org)})
+    assert _run(db, forged) == "rejeitado"
+    for org in (victim.org, other.org):
+        assert _one(db, org, "SELECT count(*) FROM perimetro.services") == 0
+    assert (
+        _one(
+            db,
+            victim.org,
+            "SELECT count(*) FROM perimetro.audit_log WHERE action = 'scan.relatorio_rejeitado'",
+        )
+        == 1
+    )
+    # O passo não ficou ocupado: o resultado verdadeiro continua a ser aceite.
+    assert _run(db, _msg(victim, m.Tool.NMAP, NMAP)) == "ok"
+
+
+def test_target_or_tool_outside_plan_is_rejected(db: Database) -> None:
+    scan = _scan(db, tools=(m.Tool.NMAP,))
+    assert _run(db, _msg(scan, m.Tool.NUCLEI, NUCLEI)) == "rejeitado"
+    assert _run(db, _msg(scan, m.Tool.NMAP, NMAP, ip="81.92.200.11")) == "rejeitado"
+    assert _run(db, _msg(scan, m.Tool.NMAP, NMAP, hostname="admin.exemplo.pt")) == "rejeitado"
+    assert _one(db, scan.org, "SELECT count(*) FROM perimetro.scan_steps") == 0
+
+
+def test_duplicate_step_is_rejected(db: Database) -> None:
+    scan = _scan(db)
+    assert _run(db, _msg(scan, m.Tool.NMAP, NMAP)) == "ok"
+    assert _run(db, _msg(scan, m.Tool.NMAP, NMAP)) == "rejeitado"
+
+
+def test_nonzero_exit_is_a_failed_step_and_fails_the_job(db: Database) -> None:
+    scan = _scan(db, tools=(m.Tool.NUCLEI,))
+    assert _run(db, _msg(scan, m.Tool.NUCLEI, NUCLEI, returncode=137)) == "falhou"
+    assert _one(db, scan.org, "SELECT count(*) FROM perimetro.findings") == 0
+    assert _one(db, scan.org, "SELECT status FROM perimetro.scan_jobs") == "failed"
+    assert _one(db, scan.org, "SELECT reason FROM perimetro.scan_steps") == (
+        f"código de saída 137 em {HOST}"
+    )
+
+
+def test_hostile_output_writes_nothing(db: Database) -> None:
+    scan = _scan(db)
+    evil = NMAP.replace(b"81.92.200.10", b"10.0.0.1")
+    assert _run(db, _msg(scan, m.Tool.NMAP, evil)) == "rejeitado"
+    assert _run(db, _msg(scan, m.Tool.NUCLEI, b"{nao e json")) == "rejeitado"
+    assert _run(db, _msg(scan, m.Tool.HTTPX, b"", stdout_b64="%%%")) == "rejeitado"
+    for table in ("assets", "services", "findings", "scan_steps"):
+        assert _one(db, scan.org, f"SELECT count(*) FROM perimetro.{table}") == 0  # noqa: S608
+
+
+def test_tampered_stored_plan_and_unknown_job_are_rejected(db: Database) -> None:
+    scan = _scan(db)
+    other_key = m.SigningKey("orq-1", Ed25519PrivateKey.generate())
+    manifest = m.build_manifest(
+        key_id="orq-1",
+        job_id=str(scan.job),
+        org_id=str(scan.org),
+        scope="exemplo.pt",
+        targets=[m.Target(hostname=HOST, ip=IP, state=S.ACTIVE, tools=(m.Tool.NMAP,))],
+    )
+    with db.tenant(scan.org) as conn:
+        conn.execute(
+            "UPDATE perimetro.scan_jobs SET manifest_token = %s", (m.sign(manifest, other_key),)
+        )
+    assert _run(db, _msg(scan, m.Tool.NMAP, NMAP)) == "rejeitado"
+    ghost = Scan(scan.org, uuid.uuid4(), scan.token)
+    assert _run(db, _msg(ghost, m.Tool.NMAP, NMAP)) == "rejeitado"
+
+
+def test_results_after_job_finished_are_rejected(db: Database) -> None:
+    scan = _scan(db, tools=(m.Tool.NMAP,))
+    assert _run(db, _msg(scan, m.Tool.NMAP, NMAP)) == "ok"
+    assert _one(db, scan.org, "SELECT status FROM perimetro.scan_jobs") == "done"
+    assert _run(db, _msg(scan, m.Tool.NMAP, NMAP)) == "rejeitado"
+
+
+def test_fixed_finding_reopens_on_new_detection(db: Database) -> None:
+    scan = _scan(db, tools=(m.Tool.NUCLEI,))
+    assert _run(db, _msg(scan, m.Tool.NUCLEI, NUCLEI)) == "ok"
+    with db.tenant(scan.org) as conn:
+        conn.execute("UPDATE perimetro.findings SET status = 'corrigido'")
+    # Novo scan da mesma organização encontra o mesmo achado.
+    with db.tenant(scan.org) as conn:
+        dom = conn.execute("SELECT domain_id, requested_by FROM perimetro.scan_jobs").fetchone()
+    assert dom is not None
+    job2 = uuid.uuid4()
+    manifest = m.build_manifest(
+        key_id="orq-1",
+        job_id=str(job2),
+        org_id=str(scan.org),
+        scope="exemplo.pt",
+        targets=[m.Target(hostname=HOST, ip=IP, state=S.ACTIVE, tools=(m.Tool.NUCLEI,))],
+    )
+    with db.tenant(scan.org) as conn:
+        conn.execute(
+            "INSERT INTO perimetro.scan_jobs (id, org_id, domain_id, requested_by, status, "
+            "manifest_token) VALUES (%s, %s, %s, %s, 'running', %s)",
+            (job2, scan.org, dom["domain_id"], dom["requested_by"], m.sign(manifest, KEY)),
+        )
+    assert _run(db, _msg(Scan(scan.org, job2, ""), m.Tool.NUCLEI, NUCLEI)) == "ok"
+    assert (
+        _one(db, scan.org, "SELECT count(*) FROM perimetro.findings WHERE status = 'reaberto'") == 2
+    )

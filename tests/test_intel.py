@@ -124,3 +124,9 @@ def test_input_validation(kw):
 def test_weights_validation():
     with pytest.raises(ValueError):
         Weights(epss=0.9, cvss=0.9, exposure=0, criticality=0)
+
+
+def test_template_rules_without_cve_have_fixed_tiers() -> None:
+    assert prioritize(f(cve=None, non_cve_rule=NonCveRule.SENSITIVE_FILE)).tier == "P1"
+    assert prioritize(f(cve=None, non_cve_rule=NonCveRule.INSECURE_CONFIG)).tier == "P3"
+    assert prioritize(f(cve=None, non_cve_rule=NonCveRule.HARDENING)).tier == "P4"
