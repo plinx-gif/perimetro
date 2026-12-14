@@ -1,0 +1,380 @@
+"""API: autenticação OIDC, RBAC, IDOR e domínios, contra PostgreSQL real."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import secrets
+import time
+import uuid
+from collections.abc import Iterator
+from typing import Any
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from fastapi.testclient import TestClient
+
+from perimetro.api.app import Services, create_app
+from perimetro.api.auth import AuthError, TokenVerifier
+from perimetro.core.crypto import MasterKey
+from perimetro.db.admin import add_member, create_organization
+from perimetro.db.session import Database
+
+from .conftest import DbEnv
+
+ISSUER = "https://idp.example.pt/realms/perimetro"
+AUDIENCE = "perimetro-api"
+MASTER = MasterKey("teste-1", secrets.token_bytes(32))
+
+_RSA = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+_EC = ec.generate_private_key(ec.SECP256R1())
+_OTHER_RSA = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def _jwk(private: Any, kid: str, alg: str) -> jwt.PyJWK:
+    public = private.public_key()
+    if alg == "RS256":
+        data = jwt.algorithms.RSAAlgorithm.to_jwk(public, as_dict=True)
+    else:
+        data = jwt.algorithms.ECAlgorithm.to_jwk(public, as_dict=True)
+    data.update({"kid": kid, "alg": alg, "use": "sig"})
+    return jwt.PyJWK(data)
+
+
+class FakeJwks:
+    def __init__(self) -> None:
+        self.keys = {"rsa-1": _jwk(_RSA, "rsa-1", "RS256"), "ec-1": _jwk(_EC, "ec-1", "ES256")}
+
+    def get_signing_key_from_jwt(self, token: str) -> jwt.PyJWK:
+        kid = jwt.get_unverified_header(token).get("kid")
+        if kid not in self.keys:
+            raise jwt.PyJWKClientError("kid desconhecido")
+        return self.keys[kid]
+
+
+def make_token(
+    sub: str,
+    /,
+    *,
+    key: Any = _RSA,
+    kid: str = "rsa-1",
+    alg: str = "RS256",
+    amr: list[str] | None = None,
+    claims_override: dict[str, Any] | None = None,
+) -> str:
+    now = int(time.time())
+    claims: dict[str, Any] = {
+        "iss": ISSUER,
+        "aud": AUDIENCE,
+        "sub": sub,
+        "iat": now,
+        "exp": now + 300,
+        "amr": ["pwd", "mfa"] if amr is None else amr,
+        "email": f"{sub}@example.pt",
+    }
+    for name, value in (claims_override or {}).items():
+        if value is None:
+            claims.pop(name, None)
+        else:
+            claims[name] = value
+    return jwt.encode(claims, key, algorithm=alg, headers={"kid": kid})
+
+
+def verifier() -> TokenVerifier:
+    return TokenVerifier(issuer=ISSUER, audience=AUDIENCE, keys=FakeJwks())
+
+
+# --- Verificador de tokens (sem base de dados) --------------------------------------
+
+
+def test_valid_rsa_and_ec_tokens() -> None:
+    v = verifier()
+    assert v.verify(make_token("alice")).subject == "alice"
+    assert v.verify(make_token("bob", key=_EC, kid="ec-1", alg="ES256")).subject == "bob"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"iss": "https://evil.example"},
+        {"aud": "outra-api"},
+        {"exp": int(time.time()) - 120},
+        {"exp": None},
+        {"iat": None},
+        {"sub": None},
+        {"sub": ""},
+        {"sub": "x" * 300},
+    ],
+)
+def test_rejects_bad_claims(overrides: dict[str, Any]) -> None:
+    with pytest.raises(AuthError):
+        verifier().verify(make_token("alice", claims_override=overrides))
+
+
+def test_rejects_without_mfa() -> None:
+    with pytest.raises(AuthError, match="multifator"):
+        verifier().verify(make_token("alice", amr=["pwd"]))
+    with pytest.raises(AuthError):
+        verifier().verify(make_token("alice", claims_override={"amr": "mfa"}))
+
+
+def test_rejects_wrong_signature_and_unknown_kid() -> None:
+    with pytest.raises(AuthError):
+        verifier().verify(make_token("alice", key=_OTHER_RSA))
+    with pytest.raises(AuthError):
+        verifier().verify(make_token("alice", kid="nope"))
+
+
+def test_rejects_alg_none_and_hmac_confusion() -> None:
+    unsigned = jwt.encode(
+        {"iss": ISSUER, "aud": AUDIENCE, "sub": "a", "iat": 1, "exp": 2**31},
+        key=None,
+        algorithm="none",
+        headers={"kid": "rsa-1"},
+    )
+    with pytest.raises(AuthError):
+        verifier().verify(unsigned)
+    # HS256 com a chave pública RSA como segredo (ataque clássico de confusão).
+    pem = _RSA.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+
+    def b64(data: bytes) -> str:
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+    now = int(time.time())
+    header = b64(json.dumps({"alg": "HS256", "kid": "rsa-1", "typ": "JWT"}).encode())
+    payload = b64(
+        json.dumps(
+            {
+                "iss": ISSUER,
+                "aud": AUDIENCE,
+                "sub": "a",
+                "iat": now,
+                "exp": now + 60,
+                "amr": ["mfa"],
+            }
+        ).encode()
+    )
+    mac = hmac.new(pem, f"{header}.{payload}".encode(), hashlib.sha256).digest()
+    forged = f"{header}.{payload}.{b64(mac)}"
+    with pytest.raises(AuthError):
+        verifier().verify(forged)
+
+
+def test_rejects_alg_that_does_not_match_key() -> None:
+    # Token ES256 que aponta para a chave RSA.
+    with pytest.raises(AuthError):
+        verifier().verify(make_token("alice", key=_EC, kid="rsa-1", alg="ES256"))
+
+
+def test_rejects_oversized_and_garbage() -> None:
+    v = verifier()
+    for token in ("", "a.b.c", "x" * 9000):
+        with pytest.raises(AuthError):
+            v.verify(token)
+
+
+def test_verifier_requires_https_issuer() -> None:
+    with pytest.raises(ValueError, match="https"):
+        TokenVerifier(issuer="http://idp", audience="a", keys=FakeJwks())
+
+
+# --- API com base de dados ----------------------------------------------------------
+
+
+class FakeTxt:
+    def __init__(self) -> None:
+        self.records: dict[str, list[bytes]] = {}
+
+    def __call__(self, name: str) -> list[bytes]:
+        return self.records.get(name, [])
+
+
+@pytest.fixture(scope="module")
+def api(db_env: DbEnv) -> Iterator[tuple[TestClient, Database, FakeTxt]]:
+    db = Database(db_env.app_dsn, max_size=4)
+    db.open()
+    txt = FakeTxt()
+    app = create_app(Services(db=db, verifier=verifier(), txt_lookup=txt))
+    with TestClient(app) as client:
+        yield client, db, txt
+    db.close()
+
+
+def _auth(sub: str, **kw: Any) -> dict[str, str]:
+    return {"Authorization": f"Bearer {make_token(sub, **kw)}"}
+
+
+@pytest.fixture(scope="module")
+def world(api: tuple[TestClient, Database, FakeTxt]) -> dict[str, Any]:
+    _, db, _ = api
+    ids = {
+        s: db.resolve_user(ISSUER, s, None) for s in ("admin_a", "analyst_a", "viewer_a", "admin_b")
+    }
+    org_a = create_organization(db, MASTER, "Empresa A", ids["admin_a"])
+    org_b = create_organization(db, MASTER, "Empresa B", ids["admin_b"])
+    add_member(db, org_a, ids["analyst_a"], "analyst")
+    add_member(db, org_a, ids["viewer_a"], "viewer")
+    return {"a": org_a, "b": org_b}
+
+
+def test_healthz_and_security_headers(api: tuple[TestClient, Database, FakeTxt]) -> None:
+    r = api[0].get("/healthz")
+    assert r.status_code == 200
+    assert r.headers["cache-control"] == "no-store"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+
+
+def test_openapi_docs_are_disabled(api: tuple[TestClient, Database, FakeTxt]) -> None:
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert api[0].get(path).status_code == 404
+
+
+def test_requires_authentication(
+    api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]
+) -> None:
+    client = api[0]
+    url = f"/v1/orgs/{world['a']}/domains"
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers={"Authorization": "Basic YTpi"}).status_code == 401
+    assert client.get(url, headers=_auth("admin_a", amr=["pwd"])).status_code == 401
+    assert client.get(url, headers=_auth("admin_a", key=_OTHER_RSA)).status_code == 401
+
+
+def test_domain_lifecycle(api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]) -> None:
+    client, _, txt = api
+    base = f"/v1/orgs/{world['a']}/domains"
+    r = client.post(base, json={"name": "Exemplo-A.PT."}, headers=_auth("admin_a"))
+    assert r.status_code == 201, r.text
+    d = r.json()
+    assert d["name"] == "exemplo-a.pt"
+    assert d["status"] == "pending"
+    assert d["txt_record_name"] == "_perimetro-verify.exemplo-a.pt"
+
+    verify = f"{base}/{d['id']}/verify"
+    r = client.post(verify, headers=_auth("admin_a"))
+    assert r.json() == {"id": d["id"], "status": "pending", "result": "missing"}
+
+    txt.records[d["txt_record_name"]] = [b"perimetro-verify=errado"]
+    assert client.post(verify, headers=_auth("admin_a")).json()["result"] == "mismatch"
+
+    txt.records[d["txt_record_name"]] = [d["txt_record_value"].encode()]
+    r = client.post(verify, headers=_auth("admin_a"))
+    assert r.json()["status"] == "verified"
+
+    listed = client.get(base, headers=_auth("viewer_a")).json()
+    assert [x["name"] for x in listed] == ["exemplo-a.pt"]
+
+
+def test_domain_validation_and_duplicates(
+    api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]
+) -> None:
+    client = api[0]
+    base = f"/v1/orgs/{world['a']}/domains"
+    for bad in ("co.uk", "pt", "localhost", "exemplo..pt", "http://x.pt/"):
+        assert client.post(base, json={"name": bad}, headers=_auth("admin_a")).status_code == 422
+    r = client.post(
+        base, json={"name": "x.pt", "org_id": str(world["b"])}, headers=_auth("admin_a")
+    )
+    assert r.status_code == 422  # campos extra rejeitados (mass assignment)
+    assert client.post(base, json={"name": "dup.pt"}, headers=_auth("admin_a")).status_code == 201
+    assert client.post(base, json={"name": "dup.pt"}, headers=_auth("admin_a")).status_code == 409
+
+
+def test_rbac(api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]) -> None:
+    client = api[0]
+    base = f"/v1/orgs/{world['a']}/domains"
+    assert client.get(base, headers=_auth("viewer_a")).status_code == 200
+    assert client.get(base, headers=_auth("analyst_a")).status_code == 200
+    for sub in ("viewer_a", "analyst_a"):
+        r = client.post(base, json={"name": "proibido.pt"}, headers=_auth(sub))
+        assert r.status_code == 403
+        # Autorização antes da validação: um viewer não aprende nada com nomes inválidos.
+        r = client.post(base, json={"name": "co.uk"}, headers=_auth(sub))
+        assert r.status_code == 403
+
+
+def test_idor_other_org_is_404(
+    api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]
+) -> None:
+    client = api[0]
+    created = client.post(
+        f"/v1/orgs/{world['b']}/domains", json={"name": "segredo-b.pt"}, headers=_auth("admin_b")
+    ).json()
+    # admin de A não é membro de B: 404, igual a uma organização inexistente.
+    assert client.get(f"/v1/orgs/{world['b']}/domains", headers=_auth("admin_a")).status_code == 404
+    assert (
+        client.get(f"/v1/orgs/{uuid.uuid4()}/domains", headers=_auth("admin_a")).status_code == 404
+    )
+    # domínio de B pedido através da organização A: invisível pela RLS.
+    r = client.post(
+        f"/v1/orgs/{world['a']}/domains/{created['id']}/verify", headers=_auth("admin_a")
+    )
+    assert r.status_code == 404
+    # e a lista de A nunca contém dados de B.
+    names = {
+        d["name"]
+        for d in client.get(f"/v1/orgs/{world['a']}/domains", headers=_auth("admin_a")).json()
+    }
+    assert "segredo-b.pt" not in names
+
+
+def test_unknown_user_gets_404_not_403(
+    api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]
+) -> None:
+    r = api[0].get(f"/v1/orgs/{world['a']}/findings", headers=_auth("desconhecido"))
+    assert r.status_code == 404
+
+
+def test_invalid_path_ids(api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]) -> None:
+    client = api[0]
+    assert client.get("/v1/orgs/not-a-uuid/domains", headers=_auth("admin_a")).status_code == 422
+    r = client.get(f"/v1/orgs/{world['a']}/findings?limit=100000", headers=_auth("admin_a"))
+    assert r.status_code == 422
+
+
+def test_resolver_error_is_503_and_never_verifies(
+    db_env: DbEnv, api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]
+) -> None:
+    import dns.exception
+
+    _, db, _ = api
+
+    def broken(_: str) -> list[bytes]:
+        raise dns.exception.Timeout
+
+    app = create_app(Services(db=db, verifier=verifier(), txt_lookup=broken))
+    with TestClient(app) as client:
+        base = f"/v1/orgs/{world['a']}/domains"
+        d = client.post(base, json={"name": "lento.pt"}, headers=_auth("admin_a")).json()
+        r = client.post(f"{base}/{d['id']}/verify", headers=_auth("admin_a"))
+        assert r.status_code == 503
+        assert {x["name"]: x["status"] for x in client.get(base, headers=_auth("admin_a")).json()}[
+            "lento.pt"
+        ] == "pending"
+
+
+def test_mutations_are_audited(
+    api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]
+) -> None:
+    client, db, _ = api
+    client.post(
+        f"/v1/orgs/{world['a']}/domains", json={"name": "auditado.pt"}, headers=_auth("admin_a")
+    )
+    with db.tenant(world["a"]) as conn:
+        rows = conn.execute(
+            "SELECT action FROM perimetro.audit_log WHERE target = 'auditado.pt'"
+        ).fetchall()
+    assert [r["action"] for r in rows] == ["domain.create"]
+
+
+def test_findings_empty_list(
+    api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]
+) -> None:
+    assert api[0].get(f"/v1/orgs/{world['a']}/findings", headers=_auth("viewer_a")).json() == []
