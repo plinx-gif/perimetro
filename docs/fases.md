@@ -42,7 +42,7 @@ fechar. Não substitui um pentest feito por terceiros (passo 3.6).
 | 3.2 | Fuzzing dos parsers e leitores (XML do nmap, JSONL do httpx e do nuclei, mensagens das filas, leitor TrueType, CSV e PDF) com Hypothesis | Feito (ADR 0025). Encontrou mensagens aninhadas e tipos inesperados que derrubavam serviços; corrigido, com testes de regressão |
 | 3.3 | Auditoria de configuração: testssl.sh ao Caddy, CIS Docker Benchmark (docker-bench-security) aos contentores, OpenSSF Scorecard e OSV-Scanner ao repositório | Feito (ADR 0026). TLS com nota A+; pip retirado das imagens, limites de CPU e healthchecks acrescentados; exceções justificadas por escrito |
 | 3.4 | Ataques dirigidos no laboratório: tokens forjados, troca de organização, sqlmap à API, ffuf e nuclei ao painel | Feito (ADR 0027). Nenhuma falha de segurança; dois ajustes ao Caddy (404 em caminhos ocultos e X-Permitted-Cross-Domain-Policies) |
-| 3.5 | Riscos residuais: limite de pedidos por IP e por sessão no BFF; gVisor (runsc) como runtime opcional dos workers | Limite de pedidos feito (ADR 0028), com 429 provado no E2E. gVisor: teste de worker comprometido também com runsc |
+| 3.5 | Riscos residuais: limite de pedidos por IP e por sessão no BFF; gVisor (runsc) como runtime opcional dos workers | Feito. Limite de pedidos (ADR 0028), com 429 provado no E2E; gVisor opcional (ADR 0029), worker comprometido 43/43 também com runsc no CI |
 | 3.6 | Pacote para pentest externo: âmbito, regras de envolvimento, laboratório e contas de teste | Documento entregue |
 | 3.7 | Versão 1.1 com tudo o que saiu desta fase | Release assinada e verificada |
 

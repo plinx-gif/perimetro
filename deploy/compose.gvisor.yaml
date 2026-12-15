@@ -1,0 +1,20 @@
+# Opcional: workers dentro do gVisor (runsc), um kernel em espaço de utilizador entre o
+# código das ferramentas de scan e o kernel do anfitrião (ADR 0029).
+#
+#   docker compose -f compose.yaml -f compose.gvisor.yaml up -d
+#
+# Exige o runtime "runsc" registado no Docker (docs/operacao.md). O egress continua a
+# ser filtrado pelo nftables do anfitrião: o tráfego do gVisor sai pela mesma veth.
+#
+# O DNS embutido do Docker (127.0.0.11) depende de regras iptables dentro do namespace
+# de rede do contentor, que a pilha de rede do gVisor não vê. Por isso o nome do broker
+# vai fixo em /etc/hosts (IP fixo na rede scan-broker, compose.yaml). Os workers não
+# precisam de outro nome: os alvos são resolvidos pelo resolver fixo (PERIMETRO_RESOLVER).
+x-gvisor: &gvisor
+  runtime: runsc
+  extra_hosts: ["broker-scan:172.31.252.10"]
+
+services:
+  worker-ports: *gvisor
+  worker-web: *gvisor
+  worker-vuln: *gvisor

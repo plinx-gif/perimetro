@@ -328,3 +328,14 @@ def test_http_services_have_healthchecks(name: str, port: int) -> None:
     test = SERVICES[name]["healthcheck"]["test"]
     assert test[0] == "CMD", "sem shell no healthcheck"
     assert f"127.0.0.1:{port}" in " ".join(test)
+
+
+def test_gvisor_overlay_only_changes_the_worker_runtime() -> None:
+    """O overlay opcional do gVisor muda o runtime dos workers e mais nada (ADR 0029)."""
+    overlay = yaml.safe_load((COMPOSE.parent / "compose.gvisor.yaml").read_text())
+    assert set(overlay) == {"x-gvisor", "services"}
+    workers = {name for name in SPEC["services"] if name.startswith("worker-")}
+    assert set(overlay["services"]) == workers
+    broker_ip = SPEC["services"]["broker-scan"]["networks"]["scan-broker"]["ipv4_address"]
+    expected = {"runtime": "runsc", "extra_hosts": [f"broker-scan:{broker_ip}"]}
+    assert all(svc == expected for svc in overlay["services"].values())

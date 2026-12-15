@@ -16,6 +16,10 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    ignore:
+      # Os tipos acompanham a versão do Node usada no build (22.x), não a mais recente.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -29,6 +33,14 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    ignore:
+      # Versões major do PostgreSQL mudam o formato dos dados (pg_upgrade) e a
+      # estrutura de diretórios da imagem: são uma migração planeada, não um bump.
+      # O Node segue as versões LTS escolhidas no projeto.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker-compose
     directory: /deploy
     schedule:

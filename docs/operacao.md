@@ -87,6 +87,21 @@ linha por IP ou sessão e por minuto). O limite é de cada processo: com várias
 do BFF multiplica-se pelo número de réplicas, por isso nesse caso deve ser aplicado no
 balanceador.
 
+## Workers no gVisor (opcional)
+
+Põe nmap, httpx e nuclei atrás de um kernel em espaço de utilizador (ADR 0029). No
+anfitrião, como root (reinicia o Docker):
+
+```sh
+sudo bash deploy/scripts/install_gvisor.sh
+cd deploy
+docker compose -f compose.yaml -f compose.gvisor.yaml up -d
+docker inspect --format '{{.Name}} {{.HostConfig.Runtime}}' $(docker compose ps -q worker-ports worker-web worker-vuln)
+```
+
+As três linhas devem dizer `runsc`. Para validar no próprio anfitrião:
+`sudo PERIMETRO_RUNTIME=runsc bash deploy/tests/compromised_worker.sh`.
+
 ## Anfitrião (CIS Docker, secções 1 a 3)
 
 O CI verifica as imagens e os contentores (secções 4 e 5 do CIS Docker Benchmark). A

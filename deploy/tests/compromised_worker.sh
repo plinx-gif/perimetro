@@ -19,6 +19,14 @@ bash scripts/host_prereqs.sh
 # Idempotente: cria o que faltar e acerta grupos e permissões.
 python3 scripts/init_secrets.py "$ROOT/secrets" >/dev/null
 
+# PERIMETRO_RUNTIME=runsc repete o teste com os workers no gVisor (compose.gvisor.yaml).
+RUNTIME="${PERIMETRO_RUNTIME:-runc}"
+case "$RUNTIME" in
+  runc) ;;
+  runsc) export COMPOSE_FILE=compose.yaml:compose.gvisor.yaml ;;
+  *) echo "PERIMETRO_RUNTIME inválido: $RUNTIME" >&2; exit 2 ;;
+esac
+
 nft delete table inet perimetro_scan 2>/dev/null || true
 nft -f nftables/scan-egress.nft
 
@@ -28,6 +36,10 @@ trap cleanup EXIT
 docker compose up -d --no-build broker-scan resolver worker-ports egress-controller
 sleep 3
 docker compose ps
+# Confirma o runtime efetivo: sem isto, um runsc mal registado passava por runc.
+actual="$(docker inspect --format '{{.HostConfig.Runtime}}' "$(docker compose ps -q worker-ports)")"
+echo "runtime do worker-ports: $actual"
+[ "$actual" = "$RUNTIME" ] || { echo "FALHA: runtime $actual, esperado $RUNTIME"; exit 1; }
 
 # Isolamento entre workers: um par autorizado para o worker-vuln (.13) não pode servir
 # ao worker-ports (.11). A sonda tenta 1.1.1.1:443 a partir do .11 e tem de falhar.
@@ -45,7 +57,7 @@ set -e
 SCAN_NET="$(docker network ls -q --filter label=com.docker.compose.network=scan | head -1)"
 nft add element inet perimetro_scan allowed_v4 "{ 172.31.250.11 . 1.0.0.1 timeout 300s }"
 set +e
-intruder="$(docker run --rm --network "$SCAN_NET" --cap-drop ALL --read-only \
+intruder="$(docker run --rm --runtime "$RUNTIME" --network "$SCAN_NET" --cap-drop ALL --read-only \
   --security-opt no-new-privileges --entrypoint python perimetro/worker:dev -I -c '
 import socket
 try:
