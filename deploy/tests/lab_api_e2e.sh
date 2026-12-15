@@ -22,6 +22,8 @@ sleep 5
 
 rc=0
 python3 -I tests/api_e2e.py || rc=$?
+# ZAP ativo e autenticado contra a API (usa os dados criados pelo api_e2e.py).
+python3 -I tests/zap_api.py || rc=1
 
 # Pelo Caddy e pelo BFF, a partir de um contentor na rede edge (como um browser).
 out=$("${COMPOSE[@]}" --profile e2e run --rm --no-deps lab-client /opt/tests/bff_e2e.py) || rc=1

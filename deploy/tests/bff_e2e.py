@@ -76,6 +76,11 @@ def main() -> int:
             page.headers.get("strict-transport-security", "").startswith("max-age=63072000"), "HSTS"
         )
         check(page.headers.get("x-frame-options") == "DENY", "X-Frame-Options DENY")
+        check(
+            page.headers.get("cross-origin-embedder-policy") == "require-corp"
+            and page.headers.get("cross-origin-opener-policy") == "same-origin",
+            "COEP require-corp e COOP same-origin",
+        )
         check("server" not in page.headers, "sem cabeçalho Server")
         for missing in ("/robots.txt", "/assets/nao-existe.js"):
             err = client.get(f"{SITE}{missing}")

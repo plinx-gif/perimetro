@@ -12,10 +12,11 @@ TARGETS=(/ /scans /auth/session /auth/login /api/v1/me /api/v1/orgs)
 rc=0
 for path in "${TARGETS[@]}"; do
   echo "== ZAP baseline: $SITE$path"
-  # -a: inclui regras alfa; -m 1: 1 min de spider; -T 5: teto de 5 min por alvo;
+  # -m 1: 1 min de spider; -T 5: teto de 5 min por alvo; -silent: sem descarregar
+  # extras nem atualizações em execução (só as regras da imagem fixada).
   # -I não é usado: avisos falham.
   "${COMPOSE[@]}" run --rm --no-deps lab-zap \
-    zap-baseline.py -t "$SITE$path" -c /zap/rules/rules.tsv -a -m 1 -T 5 -s \
+    zap-baseline.py -t "$SITE$path" -c /zap/rules/rules.tsv -m 1 -T 5 -s -z "-silent" \
     || { echo "FALHA ZAP em $path"; rc=1; }
 done
 exit "$rc"

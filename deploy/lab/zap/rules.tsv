@@ -8,3 +8,11 @@
 # 10112: informativo; identifica o cookie de login (__Host-, cifrado, 600 s) e a sessão.
 # A gestão de sessões é testada em tests/test_bff.py e em deploy/tests/bff_e2e.py.
 10112	IGNORE	(Session Management Response Identified)
+#
+# 10049: informativo; as páginas e as respostas da API levam no-store de propósito
+# (dados de clientes não ficam em caches).
+10049	IGNORE	(Non-Storable Content)
+#
+# 90005: avalia os pedidos do próprio ZAP (não enviam Sec-Fetch-Dest), não o servidor.
+# O BFF exige Sec-Fetch-Site/Origin nos pedidos que alteram estado (ADR 0013).
+90005	IGNORE	(Sec-Fetch-Dest Header is Missing)

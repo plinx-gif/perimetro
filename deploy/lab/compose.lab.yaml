@@ -96,6 +96,7 @@ services:
     profiles: [zap]
     image: zaproxy/zap-stable:2.17.0@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af
     read_only: true
+    working_dir: /zap/wrk  # os scripts do ZAP escrevem no diretório atual
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     pids_limit: 512
@@ -104,7 +105,7 @@ services:
       - /zap/wrk:size=64m,uid=1000,gid=1000,mode=0700
       - /tmp:size=256m,mode=1777,nosuid,nodev
     volumes:
-      - ./lab/zap/rules.tsv:/zap/rules/rules.tsv:ro
+      - ./lab/zap:/zap/rules:ro
     networks: [edge]
     mem_limit: 2g
 
