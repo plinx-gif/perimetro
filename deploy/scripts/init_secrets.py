@@ -31,6 +31,8 @@ SERVICE_GID = {
     "postgres_owner.txt": 10001,
     "postgres_app.txt": 10001,
     "postgres_bff.txt": 10001,
+    "bff_key.b64": 10001,  # só montado no BFF
+    "oidc_client_secret.txt": 10001,  # BFF (e o IdP do laboratório)
     "signing-orq-1.pem": 10001,  # só montado no orquestrador
     "scan-broker.acl": 1000,  # redis:alpine
     "broker_worker-ports.txt": 10001,
@@ -76,6 +78,9 @@ def main(target: Path) -> None:
     for name in ("postgres_admin", "postgres_owner", "postgres_app", "postgres_bff"):
         _write(target / f"{name}.txt", secrets.token_urlsafe(32).encode())
     _write(target / "kek.b64", base64.b64encode(secrets.token_bytes(32)))
+    _write(target / "bff_key.b64", base64.b64encode(secrets.token_bytes(32)))
+    # Gerado para o laboratório; em produção, substituir pelo segredo do cliente no IdP.
+    _write(target / "oidc_client_secret.txt", secrets.token_urlsafe(32).encode())
     keyring = target / "keyring"
     keyring.mkdir(mode=0o755, exist_ok=True)
     signing = target / f"signing-{KEY_ID}.pem"

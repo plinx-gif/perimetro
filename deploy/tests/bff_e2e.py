@@ -1,0 +1,186 @@
+"""Ponta a ponta pelo Caddy e pelo BFF, como um browser (corre no contentor lab-client).
+
+Fluxo: página do painel com os cabeçalhos de segurança -> login OIDC no IdP do
+laboratório (código + PKCE) -> cookie de sessão -> API através do BFF -> CSRF ->
+exportação -> logout. Também prova que o X-Forwarded-For do cliente é ignorado e que
+um utilizador sem MFA não entra.
+
+Imprime ``IP_CLIENTE=...`` para o script de shell confirmar a auditoria na BD.
+"""
+
+from __future__ import annotations
+
+import socket
+import sys
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+
+SITE = "https://perimetro.lab.invalid"
+IDP = "idp.lab.invalid"
+SAME = {"Sec-Fetch-Site": "same-origin"}
+UNSAFE = {**SAME, "Origin": SITE, "X-Perimetro-Csrf": "1"}
+
+failures: list[str] = []
+
+
+def check(cond: bool, what: str) -> None:
+    print(("ok    " if cond else "FALHA ") + what, flush=True)
+    if not cond:
+        failures.append(what)
+
+
+def set_cookies(response: httpx.Response, name: str) -> list[str]:
+    return [h for h in response.headers.get_list("set-cookie") if h.startswith(f"{name}=")]
+
+
+def login(client: httpx.Client, user: str) -> httpx.Response:
+    """Segue o fluxo como um browser, passo a passo, e devolve a resposta do callback."""
+    client.cookies.set("lab_user", user, domain=IDP)
+    start = client.get(f"{SITE}/auth/login")
+    location = start.headers.get("location", "")
+    check(
+        start.status_code == 303 and location.startswith(f"https://{IDP}/"),
+        f"{user}: login redireciona para o IdP",
+    )
+    query = dict(p.split("=", 1) for p in urlsplit(location).query.split("&"))
+    check(
+        query.get("code_challenge_method") == "S256", f"{user}: PKCE S256 no pedido de autorização"
+    )
+    authorize = client.get(location)
+    callback = authorize.headers.get("location", "")
+    check(
+        callback.startswith(f"{SITE}/auth/callback?"), f"{user}: IdP devolve ao callback registado"
+    )
+    return client.get(callback)
+
+
+def main() -> int:
+    my_ip = socket.gethostbyname(socket.gethostname())
+    print(f"IP_CLIENTE={my_ip}", flush=True)
+    with httpx.Client(follow_redirects=False, timeout=30) as client:
+        page = client.get(f"{SITE}/")
+        csp = page.headers.get("content-security-policy", "")
+        check(
+            page.status_code == 200 and '<div id="raiz">' in page.text, "painel servido pelo Caddy"
+        )
+        check(
+            "script-src 'self'" in csp
+            and "require-trusted-types-for 'script'" in csp
+            and "frame-ancestors 'none'" in csp
+            and "unsafe-inline" not in csp,
+            f"CSP estrita: {csp}",
+        )
+        check(
+            page.headers.get("strict-transport-security", "").startswith("max-age=63072000"), "HSTS"
+        )
+        check(page.headers.get("x-frame-options") == "DENY", "X-Frame-Options DENY")
+        check("server" not in page.headers, "sem cabeçalho Server")
+        check(
+            client.get(f"{SITE}/v1/me").headers.get("content-type", "").startswith("text/html"),
+            "API não exposta pelo Caddy",
+        )
+        check(
+            client.get(f"{SITE}/auth/session", headers=SAME).json() == {"autenticado": False},
+            "sem sessão no início",
+        )
+        check(
+            client.get(f"{SITE}/api/v1/me", headers=SAME).status_code == 401,
+            "API pelo BFF exige sessão",
+        )
+
+        done = login(client, "admin-a")
+        cookie = set_cookies(done, "__Host-perimetro_sessao")
+        flags = cookie[0].lower() if cookie else ""
+        check(
+            done.status_code == 303
+            and done.headers.get("location") == "/"
+            and all(f in flags for f in ("httponly", "secure", "samesite=strict", "path=/"))
+            and "domain=" not in flags,
+            f"sessão criada com cookie __Host- HttpOnly/Secure/Strict: {flags[:120]}",
+        )
+        me = client.get(f"{SITE}/api/v1/me", headers=SAME)
+        orgs: list[dict[str, Any]] = (
+            me.json().get("organizations", []) if me.status_code == 200 else []
+        )
+        check(
+            me.status_code == 200 and any(o["name"] == "Lab A" for o in orgs),
+            f"/v1/me pelo BFF: {orgs}",
+        )
+        org = next((o["id"] for o in orgs if o["name"] == "Lab A"), "")
+
+        url = f"{SITE}/api/v1/orgs/{org}/domains"
+        check(
+            client.post(url, json={"name": "example.org"}, headers=SAME).status_code == 403,
+            "POST sem Origin nem cabeçalho anti-CSRF recusado",
+        )
+        check(
+            client.post(
+                url,
+                json={"name": "example.org"},
+                headers={**UNSAFE, "Origin": "https://evil.invalid"},
+            ).status_code
+            == 403,
+            "POST de outra origem recusado",
+        )
+        check(
+            client.get(url, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403,
+            "leitura cross-site recusada",
+        )
+        created = client.post(
+            url,
+            json={"name": "example.org"},
+            headers={**UNSAFE, "X-Forwarded-For": "203.0.113.99", "X-Real-IP": "203.0.113.99"},
+        )
+        check(
+            created.status_code == 201, f"POST com as defesas CSRF aceite ({created.status_code})"
+        )
+
+        csv = client.get(f"{SITE}/api/v1/orgs/{org}/findings.csv", headers=SAME)
+        check(
+            csv.status_code == 200
+            and csv.headers.get("content-disposition", "").startswith("attachment;")
+            and "git-config" in csv.text,
+            "exportação CSV pelo BFF",
+        )
+        check("set-cookie" not in csv.headers, "a API não define cookies através do BFF")
+
+        out = client.post(f"{SITE}/auth/logout", headers=UNSAFE)
+        target = out.json().get("logout_url", "") if out.status_code == 200 else ""
+        check(
+            target.startswith(f"https://{IDP}/realms/lab/protocol/openid-connect/logout?"),
+            "logout devolve o end_session do IdP",
+        )
+        check(
+            client.get(f"{SITE}/api/v1/me", headers=SAME).status_code == 401,
+            "sessão terminada após logout",
+        )
+        back = client.get(target)
+        check(
+            back.status_code == 302 and back.headers.get("location") == f"{SITE}/",
+            "IdP volta ao painel após logout",
+        )
+
+    with httpx.Client(follow_redirects=False, timeout=30) as other:
+        refused = login(other, "sem-mfa")
+        check(
+            refused.headers.get("location") == "/?erro=login"
+            and not set_cookies(refused, "__Host-perimetro_sessao"),
+            "utilizador sem MFA não recebe sessão",
+        )
+    with httpx.Client(follow_redirects=False, timeout=30) as other:
+        login(other, "admin-b")
+        orgs_b = other.get(f"{SITE}/api/v1/me", headers=SAME).json().get("organizations", [])
+        check(all(o["name"] != "Lab A" for o in orgs_b), "admin de outra organização não vê Lab A")
+        check(
+            other.get(f"{SITE}/api/v1/orgs/{org}/findings", headers=SAME).status_code == 404,
+            "IDOR pelo BFF devolve 404",
+        )
+
+    print("RESULTADO:", "FALHA" if failures else "OK", flush=True)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

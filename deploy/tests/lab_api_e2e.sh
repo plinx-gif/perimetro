@@ -21,5 +21,18 @@ sleep 5
 
 rc=0
 python3 -I tests/api_e2e.py || rc=$?
-"${COMPOSE[@]}" logs --no-color db-init api orchestrator processor egress-controller | tail -40
+
+# Pelo Caddy e pelo BFF, a partir de um contentor na rede edge (como um browser).
+out=$("${COMPOSE[@]}" --profile e2e run --rm --no-deps lab-client /opt/tests/bff_e2e.py) || rc=1
+echo "$out"
+client_ip=$(echo "$out" | sed -n 's/^IP_CLIENTE=//p')
+audited=$("${COMPOSE[@]}" exec -T postgres psql -U postgres -d perimetro -tAc \
+  "SELECT host(source_ip) FROM perimetro.audit_log WHERE action = 'domain.create' AND target = 'example.org'")
+if [ -n "$client_ip" ] && [ "$audited" = "$client_ip" ]; then
+  echo "ok    auditoria com o IP real do cliente ($audited); X-Forwarded-For forjado ignorado"
+else
+  echo "FALHA auditoria: '$audited' em vez de '$client_ip'"
+  rc=1
+fi
+"${COMPOSE[@]}" logs --no-color db-init api bff caddy lab-idp orchestrator processor egress-controller | tail -60
 exit "$rc"

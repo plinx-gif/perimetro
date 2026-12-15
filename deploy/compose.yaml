@@ -10,7 +10,8 @@
 #   dns-upstream resolver para a Internet (fora da tabela da zona de scan).
 #   core         interna: PostgreSQL e serviços core. Sem saída.
 #   core-dns     interna: orquestrador e API consultam o resolver (TXT e planeamento).
-#   edge         API exposta só ao proxy (Caddy, passo 6) / porta local do laboratório.
+#   edge         Caddy (único serviço publicado), BFF e saída da API e do BFF para o IdP.
+#                O Caddy só encaminha para o BFF; a API não é exposta.
 #
 # Nenhum serviço monta o socket Docker. Segredos via Docker secrets (ficheiros 0600).
 # Preparar: sudo bash deploy/scripts/host_prereqs.sh (br_netfilter) &&
@@ -204,13 +205,69 @@ services:
       PERIMETRO_OIDC_ISSUER: ${PERIMETRO_OIDC_ISSUER:-https://idp.invalid/realms/perimetro}
       PERIMETRO_OIDC_AUDIENCE: ${PERIMETRO_OIDC_AUDIENCE:-perimetro-api}
       PERIMETRO_OIDC_JWKS_URL: ${PERIMETRO_OIDC_JWKS_URL:-https://idp.invalid/realms/perimetro/protocol/openid-connect/certs}
+      # Só o BFF (IP fixo na rede core) é proxy de confiança para X-Forwarded-For.
+      PERIMETRO_TRUSTED_PROXY: 172.31.253.20
     secrets: [postgres_app]
     depends_on:
       db-init: {condition: service_completed_successfully}
     networks:
-      core: {}
+      core: {ipv4_address: 172.31.253.10}
       core-dns: {}
-      edge: {}
+      # Só para obter o JWKS do IdP; o Caddy não encaminha para a API.
+      edge: {ipv4_address: 172.31.254.10}
+
+  bff:
+    <<: *core-app
+    command: ["perimetro.bff.main"]
+    environment:
+      PERIMETRO_SERVICE: bff
+      PERIMETRO_DB_HOST: postgres
+      PERIMETRO_DB_NAME: perimetro
+      PERIMETRO_DB_USER: perimetro_bff
+      PERIMETRO_DB_PASSWORD_FILE: /run/secrets/postgres_bff
+      PERIMETRO_PUBLIC_ORIGIN: ${PERIMETRO_PUBLIC_ORIGIN:-https://perimetro.invalid}
+      PERIMETRO_OIDC_ISSUER: ${PERIMETRO_OIDC_ISSUER:-https://idp.invalid/realms/perimetro}
+      PERIMETRO_OIDC_CLIENT_ID: ${PERIMETRO_OIDC_CLIENT_ID:-perimetro-painel}
+      PERIMETRO_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
+      PERIMETRO_BFF_KEY_FILE: /run/secrets/bff_key
+      PERIMETRO_API_URL: http://172.31.253.10:8000
+      # Só o Caddy (IP fixo na rede edge) é proxy de confiança para X-Forwarded-For.
+      PERIMETRO_TRUSTED_PROXY: 172.31.254.30
+    secrets: [postgres_bff, oidc_client_secret, bff_key]
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+      api: {condition: service_started}
+    networks:
+      core: {ipv4_address: 172.31.253.20}
+      edge: {ipv4_address: 172.31.254.20}
+
+  caddy:
+    <<: *hardening
+    image: perimetro/web:dev
+    build:
+      context: ..
+      dockerfile: deploy/docker/web.Dockerfile
+    user: "10004:10004"
+    environment:
+      PERIMETRO_SITE: ${PERIMETRO_SITE:-perimetro.invalid}
+      PERIMETRO_ACME_EMAIL: ${PERIMETRO_ACME_EMAIL:-admin@perimetro.invalid}
+      PERIMETRO_BFF_UPSTREAM: 172.31.254.20:8080
+    # Portas 80/443 sem capacidades: o kernel deixa utilizadores normais usá-las.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 80
+    ports:
+      - "80:80"
+      - "443:443"
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+      - /config:size=4m,uid=10004,gid=10004,mode=0700
+    volumes:
+      - caddy-data:/data
+    depends_on:
+      bff: {condition: service_started}
+    networks:
+      edge: {ipv4_address: 172.31.254.30}
+    mem_limit: 256m
 
   orchestrator:
     <<: *core-app
@@ -273,12 +330,16 @@ networks:
 volumes:
   broker-scan-data: {}
   postgres-data: {}
+  caddy-data: {}
 
 secrets:
   postgres_admin: {file: ../secrets/postgres_admin.txt}
   postgres_owner: {file: ../secrets/postgres_owner.txt}
   postgres_app: {file: ../secrets/postgres_app.txt}
   postgres_bff: {file: ../secrets/postgres_bff.txt}
+  bff_key: {file: ../secrets/bff_key.b64}
+  # Em produção: o segredo do cliente "perimetro-painel" criado no IdP (Keycloak/Entra).
+  oidc_client_secret: {file: ../secrets/oidc_client_secret.txt}
   kek: {file: ../secrets/kek.b64}
   signing_key: {file: ../secrets/signing-orq-1.pem}
   broker_orchestrator: {file: ../secrets/broker_orchestrator.txt}

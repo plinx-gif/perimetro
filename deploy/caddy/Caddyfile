@@ -1,0 +1,72 @@
+# Proxy público do Perímetro (Caddy 2). TLS automático (ACME) em produção; no
+# laboratório, tls.d/ recebe o certificado da CA do laboratório.
+#
+# Rotas:
+#   /api/*, /auth/*  -> BFF (sessão por cookie; o BFF fala com a API pela rede core)
+#   resto            -> ficheiros estáticos do painel (build Vite), fallback index.html
+# A API nunca é exposta diretamente.
+{
+	admin off
+	persist_config off
+	email {$PERIMETRO_ACME_EMAIL:admin@perimetro.invalid}
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			read_body 30s
+			write 60s
+			idle 2m
+		}
+	}
+	log {
+		output stdout
+		format json
+	}
+}
+
+{$PERIMETRO_SITE:perimetro.invalid} {
+	import /etc/caddy/tls.d/*.caddy
+
+	request_body {
+		max_size 128KB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		X-Frame-Options "DENY"
+		-Server
+		-Via
+	}
+
+	@dinamico path /api/* /auth/*
+	handle @dinamico {
+		# Sem compressão nas respostas dinâmicas (BREACH). O Caddy substitui qualquer
+		# X-Forwarded-For enviado pelo cliente (o cliente não é um proxy de confiança).
+		reverse_proxy {$PERIMETRO_BFF_UPSTREAM:bff:8080} {
+			header_down -Server
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 60s
+			}
+		}
+	}
+
+	handle {
+		root * /srv/painel
+		encode zstd gzip
+		header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'; upgrade-insecure-requests"
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		@pagina not path /assets/*
+		header @pagina Cache-Control "no-store"
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# HTTP só redireciona para HTTPS (o Caddy trata do redirecionamento automático).

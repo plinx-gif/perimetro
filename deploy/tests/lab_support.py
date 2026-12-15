@@ -1,12 +1,13 @@
-"""Apoio ao laboratório: TXT de verificação e IdP de teste (JWKS + tokens).
+"""Apoio ao laboratório: TXT de verificação, IdP de teste (JWKS + tokens) e CA TLS.
 
-  python3 -I deploy/tests/lab_support.py prepare   # TXT fixo e chave do IdP de teste
+  python3 -I deploy/tests/lab_support.py prepare   # TXT, chave do IdP, CA e certificados
 
 Tudo isto só existe em secrets/lab/ e só é montado pela sobreposição do laboratório.
 """
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import sys
@@ -15,8 +16,10 @@ from pathlib import Path
 from typing import Any
 
 import jwt
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 LAB = Path(__file__).resolve().parents[2] / "secrets" / "lab"
 ISSUER = "https://idp.lab.invalid/realms/lab"
@@ -34,8 +37,94 @@ def write_txt(value: str) -> None:
     (LAB / "unbound" / "txt.conf").write_text("server:\n    " + line)
 
 
+# Dono dos ficheiros de chave montados em cada contentor do laboratório.
+TLS_OWNERS = {"idp": 10001, "site": 10004}
+
+
+def _private_file(path: Path, data: bytes, uid: int) -> None:
+    path.unlink(missing_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+    if os.geteuid() == 0:
+        os.chown(path, uid, uid)
+
+
+def _pem_key(key: ec.EllipticCurvePrivateKey) -> bytes:
+    return key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+
+
+def make_tls() -> None:
+    """CA do laboratório (válida 2 dias) e certificados para o IdP e para o painel."""
+    tls = LAB / "tls"
+    tls.mkdir(parents=True, exist_ok=True)
+    tls.chmod(0o755)
+    now = datetime.datetime.now(datetime.UTC)
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Perimetro laboratorio CA")])
+    ca = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name)
+        .issuer_name(ca_name)
+        .public_key(ca_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=2))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .add_extension(
+            x509.KeyUsage(False, False, False, False, False, True, True, False, False),
+            critical=True,
+        )
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), critical=False
+        )
+        .sign(ca_key, hashes.SHA256())
+    )
+    (tls / "ca.crt").write_bytes(ca.public_bytes(serialization.Encoding.PEM))
+    (tls / "ca.crt").chmod(0o644)
+    for name, host in (("idp", "idp.lab.invalid"), ("site", "perimetro.lab.invalid")):
+        key = ec.generate_private_key(ec.SECP256R1())
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host)]))
+            .issuer_name(ca_name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(minutes=5))
+            .not_valid_after(now + datetime.timedelta(days=2))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+            .add_extension(
+                x509.KeyUsage(True, False, False, False, False, False, False, False, False),
+                critical=True,
+            )
+            .add_extension(
+                x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False
+            )
+            # Python 3.13 (VERIFY_X509_STRICT) exige o AKI nos certificados finais.
+            .add_extension(
+                x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()),
+                critical=False,
+            )
+            .sign(ca_key, hashes.SHA256())
+        )
+        (tls / f"{name}.crt").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        (tls / f"{name}.crt").chmod(0o644)
+        _private_file(tls / f"{name}.key", _pem_key(key), TLS_OWNERS[name])
+    # O Caddy importa tls.d/*.caddy: no laboratório, o certificado da CA de teste.
+    snippet = LAB / "caddy-tls"
+    snippet.mkdir(exist_ok=True)
+    snippet.chmod(0o755)
+    (snippet / "lab.caddy").write_text("tls /etc/caddy/lab/site.crt /etc/caddy/lab/site.key\n")
+    (snippet / "lab.caddy").chmod(0o644)
+
+
 def prepare() -> None:
     LAB.mkdir(parents=True, exist_ok=True)
+    LAB.chmod(0o755)
     write_txt(f"perimetro-verify={FIXED_TOKEN}")
     key_path = LAB / "idp-key.pem"
     if not key_path.exists():
@@ -56,6 +145,9 @@ def prepare() -> None:
     jwks = LAB / "jwks.json"
     jwks.write_text(json.dumps({"keys": [public]}))
     jwks.chmod(0o644)
+    if os.geteuid() == 0:
+        os.chown(key_path, 10001, 10001)  # lido pelo IdP do laboratório (utilizador 10001)
+    make_tls()
 
 
 def token(sub: str, *, mfa: bool = True, **claims: Any) -> str:

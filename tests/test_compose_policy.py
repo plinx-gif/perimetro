@@ -21,7 +21,23 @@ WORKERS = [name for name in SERVICES if name.startswith("worker-")]
 WRITABLE_VOLUMES = {
     ("broker-scan", "broker-scan-data:/data"),
     ("postgres", "postgres-data:/var/lib/postgresql/data"),
+    ("caddy", "caddy-data:/data"),  # certificados ACME
 }
+
+
+class _ComposeLoader(yaml.SafeLoader):
+    """Aceita as etiquetas do Compose (!override, !reset) nas sobreposições."""
+
+
+_ComposeLoader.add_constructor("!override", lambda loader, node: loader.construct_sequence(node))  # type: ignore[arg-type]
+_ComposeLoader.add_constructor("!reset", lambda loader, node: None)  # type: ignore[arg-type]
+
+
+def _lab() -> dict[str, Any]:
+    text = (COMPOSE.parent / "lab" / "compose.lab.yaml").read_text()
+    return yaml.load(text, Loader=_ComposeLoader)  # noqa: S506 - SafeLoader + 2 etiquetas
+
+
 CORE = ("postgres", "db-init", "api", "orchestrator", "processor")
 
 
@@ -41,7 +57,10 @@ def test_every_service_is_hardened(name: str) -> None:
     assert not svc.get("privileged", False)
     assert svc.get("pids_limit")
     assert svc.get("mem_limit")
-    assert "ports" not in svc, "nenhuma porta publicada no Compose de produção"
+    if name == "caddy":
+        assert svc["ports"] == ["80:80", "443:443"], "só o Caddy publica portas"
+    else:
+        assert "ports" not in svc, "só o Caddy publica portas no Compose de produção"
     for volume in svc.get("volumes", []):
         assert "docker.sock" not in volume
         writable_ok = (name, volume) in WRITABLE_VOLUMES
@@ -117,9 +136,9 @@ def test_production_compose_has_no_lab() -> None:
 
 
 def test_lab_overlay_only_adds_lab_switches() -> None:
-    lab = yaml.safe_load((COMPOSE.parent / "lab" / "compose.lab.yaml").read_text())
+    lab = _lab()
     for name, svc in lab["services"].items():
-        if name in ("lab-target", "resolver", "api"):
+        if name in ("lab-target", "resolver", "api", "bff", "caddy", "lab-idp", "lab-client"):
             continue
         if name == "orchestrator":
             assert svc["environment"] == {
@@ -135,6 +154,16 @@ def test_lab_overlay_only_adds_lab_switches() -> None:
     target = lab["services"]["lab-target"]
     assert target["read_only"] is True and target["cap_drop"] == ["ALL"]
     assert "privileged" not in target and "volumes" not in target
+    caddy = lab["services"]["caddy"]
+    assert caddy["ports"] == ["127.0.0.1:8443:443"]  # só local no laboratório
+    for name in ("lab-idp", "lab-client"):
+        svc = lab["services"][name]
+        assert svc["read_only"] is True and svc["cap_drop"] == ["ALL"], name
+        assert svc["user"] == "10001:10001" and "ports" not in svc, name
+        assert all(v.endswith(":ro") for v in svc.get("volumes", [])), name
+    assert lab["services"]["lab-client"]["profiles"] == ["e2e"]
+    for name in ("bff", "caddy"):
+        assert all(v.endswith(":ro") for v in lab["services"][name]["volumes"]), name
 
 
 def test_vuln_worker_has_room_for_nuclei() -> None:
@@ -151,6 +180,9 @@ def test_core_zone_is_separated_from_scan_zone() -> None:
     assert _networks(SERVICES["processor"]) == {"core", "scan-broker"}
     assert _networks(SERVICES["orchestrator"]) == {"core", "core-dns", "scan-broker"}
     assert _networks(SERVICES["api"]) == {"core", "core-dns", "edge"}
+    assert _networks(SERVICES["bff"]) == {"core", "edge"}
+    assert _networks(SERVICES["caddy"]) == {"edge"}
+    assert "internal" not in SPEC["networks"]["edge"]  # ACME e IdP
     for name in WORKERS:
         assert "core" not in _networks(SERVICES[name])
     assert SPEC["networks"]["core"]["internal"] is True
@@ -169,6 +201,29 @@ def test_each_secret_only_where_needed() -> None:
     assert holders["broker_processor"] == {"processor"}
     assert holders["broker_orchestrator"] == {"orchestrator"}
     assert SERVICES["api"]["secrets"] == ["postgres_app"]
+    assert holders["postgres_bff"] == {"db-init", "bff"}
+    assert holders["bff_key"] == {"bff"}
+    assert holders["oidc_client_secret"] == {"bff"}
+    assert set(SERVICES["bff"]["secrets"]) == {"postgres_bff", "oidc_client_secret", "bff_key"}
+    assert "secrets" not in SERVICES["caddy"]
+
+
+def test_edge_chain_and_trusted_proxies() -> None:
+    caddy, bff, api = SERVICES["caddy"], SERVICES["bff"], SERVICES["api"]
+    caddy_ip = caddy["networks"]["edge"]["ipv4_address"]
+    bff_edge = bff["networks"]["edge"]["ipv4_address"]
+    bff_core = bff["networks"]["core"]["ipv4_address"]
+    api_core = api["networks"]["core"]["ipv4_address"]
+    # O Caddy só encaminha para o BFF; o BFF só confia no Caddy; a API só no BFF.
+    assert caddy["environment"]["PERIMETRO_BFF_UPSTREAM"] == f"{bff_edge}:8080"
+    assert bff["environment"]["PERIMETRO_TRUSTED_PROXY"] == caddy_ip
+    assert api["environment"]["PERIMETRO_TRUSTED_PROXY"] == bff_core
+    assert bff["environment"]["PERIMETRO_API_URL"] == f"http://{api_core}:8000"
+    assert bff["environment"]["PERIMETRO_DB_USER"] == "perimetro_bff"
+    caddyfile = (COMPOSE.parent / "caddy" / "Caddyfile").read_text()
+    assert "reverse_proxy {$PERIMETRO_BFF_UPSTREAM" in caddyfile
+    assert caddyfile.count("reverse_proxy") == 1
+    assert "admin off" in caddyfile
 
 
 def test_core_services_wait_for_schema() -> None:

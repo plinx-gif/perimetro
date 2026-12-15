@@ -192,7 +192,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/scan"
           for img in perimetro/app:dev perimetro/worker:dev perimetro/egress:dev perimetro/unbound:dev \
-                     perimetro/postgres:dev \
+                     perimetro/postgres:dev perimetro/web:dev \
                      redis:8.4-alpine@sha256:0c0e8ac24792a847348f32f0f319315f450ce05b497cc5ca73aaaa60021e3b45; do
             name=$(echo "$img" | tr '/:@' '___')
             docker pull -q "$img" 2>/dev/null || true
@@ -211,6 +211,6 @@ jobs:
       - name: scan real ao laboratório (nmap, httpx e nuclei reais, egress por plano)
         timeout-minutes: 25
         run: sudo env "PATH=$PATH" bash deploy/tests/lab_scan.sh
-      - name: ponta a ponta pela API (stack completa, scan real ao laboratório)
-        timeout-minutes: 25
+      - name: ponta a ponta pela API e pelo painel (Caddy, BFF, IdP do laboratório)
+        timeout-minutes: 30
         run: sudo env "PATH=$PATH" bash deploy/tests/lab_api_e2e.sh
