@@ -26,6 +26,20 @@ bridge() {
   if [ -n "$name" ] && [ "$name" != "<no value>" ]; then echo "$name"; else echo "br-${id:0:12}"; fi
 }
 
+# Com o ufw ativo ("deny incoming"), o accept da tabela abaixo não chega: o ufw tem as
+# suas próprias cadeias no mesmo hook e descartava a ligação ao Ollama.
+ufw_on() {
+  command -v ufw >/dev/null 2>&1 && grep -q "^Status: active" <<<"$(ufw status)"
+}
+
+ufw_clear() {
+  local n
+  ufw_on || return 0
+  while n="$(ufw status numbered | sed -n 's/^\[ *\([0-9]*\)\].*perimetro-shannon.*/\1/p' | sed -n 1p)"; [ -n "$n" ]; do
+    ufw --force delete "$n" >/dev/null
+  done
+}
+
 connect() {  # connect CONTENTOR ALIAS
   local nets
   nets="$(docker inspect -f '{{json .NetworkSettings.Networks}}' "$1")"
@@ -56,6 +70,12 @@ table inet perimetro_shannon {
   }
 }
 NFT
+    if ufw_on; then
+      gw="$(docker network inspect -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}' bridge)"
+      ufw_clear
+      ufw allow in on "$br" to "$gw" port "$OLLAMA_PORT" proto tcp comment perimetro-shannon >/dev/null
+      echo "ufw: entrada permitida só de $br para $gw:$OLLAMA_PORT"
+    fi
     echo "rede fechada na bridge $br (só o laboratório e o Ollama em :$OLLAMA_PORT)"
     ;;
   verificar)
@@ -100,6 +120,7 @@ sys.exit(1 if fail else 0)
     ;;
   limpar)
     nft delete table inet perimetro_shannon 2>/dev/null || true
+    ufw_clear
     for c in deploy-caddy-1 deploy-lab-idp-1; do docker network disconnect "$NET" "$c" 2>/dev/null || true; done
     echo "rede do Shannon desligada do laboratório"
     ;;

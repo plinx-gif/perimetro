@@ -11,7 +11,12 @@ corre todo na tua máquina:
 
 Requisitos: Linux x86_64 (Ubuntu 22.04 ou 24.04), Docker com Compose v2, Node.js 22 e
 pnpm, a GPU com os drivers instalados, e o laboratório do Perímetro já a funcionar
-(`docs/pentest.md`, secção 3). O WSL2 em Windows não foi testado.
+(`docs/pentest.md`, secção 3). O WSL2 em Windows não foi testado. Para preparar um
+Linux Mint de raiz (firewall, driver, Docker, Node, acesso só de leitura ao repositório),
+começa pelo `docs/mint.md`.
+
+Com o ufw ativo, o `shannon.sh rede` acrescenta a única regra precisa (entrada na porta
+do Ollama, só a partir da bridge do Shannon) e o `shannon.sh limpar` retira-a.
 
 Com 8 GB de VRAM só cabem modelos de 7–8B. Funcionam, mas falham passos e inventam mais
 do que um modelo grande. Qualquer achado tem de ser confirmado à mão antes de contar.
@@ -25,11 +30,15 @@ sh /tmp/ollama-install.sh
 ```
 
 O Ollama tem de escutar no gateway do Docker (172.17.0.1), não em todas as interfaces,
-para não ficar exposto na rede local. E precisa de contexto maior do que o de omissão:
+para não ficar exposto na rede local. Esse endereço só existe depois de o Docker arrancar,
+daí o `After=docker.service`. E precisa de contexto maior do que o de omissão:
 
 ```sh
 sudo systemctl edit ollama
 # no editor, acrescentar:
+#   [Unit]
+#   After=docker.service
+#   Requires=docker.service
 #   [Service]
 #   Environment="OLLAMA_HOST=172.17.0.1:11434"
 #   Environment="OLLAMA_CONTEXT_LENGTH=16384"
@@ -118,7 +127,7 @@ o relatório ou o pedido e resposta de prova, não o código.
 
 Verificado no laboratório: `shannon.sh rede` e `verificar` (painel e IdP acessíveis pela
 `shannon-net`, Internet e anfitrião bloqueados com contadores no nftables, porta do Ollama
-aberta) e o login OIDC completo a partir dessa rede com a CA do laboratório.
+aberta, também com o ufw ativo em "deny incoming") e o login OIDC completo a partir dessa rede com a CA do laboratório.
 
 Não verificado: a construção da imagem do Shannon (a base vem de `cgr.dev`, inacessível
 no ambiente onde isto foi preparado), a confiança do Chromium do Shannon na CA através
