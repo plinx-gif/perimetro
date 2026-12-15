@@ -2,8 +2,7 @@
 
 Critério de aceitação do Perímetro (especificação, "OWASP ASVS 5.0 nível 2"). Esta
 matriz está organizada por capítulo e área de controlo, com a evidência (teste, ficheiro
-ou ADR) que a comprova. O mapeamento requisito a requisito é completado na fase 1d,
-quando existirem o frontend, as sessões e o relatório PDF.
+ou ADR) que a comprova. Estado no fecho da fase 1 (15/12/2026).
 
 Estados: Feito (implementado e testado), Parcial (parte implementada; falta o
 indicado), Fase X (ainda não existe o componente), N/A (não aplicável).
@@ -17,7 +16,7 @@ indicado), Fase X (ainda não existe o componente), N/A (não aplicável).
 | V1 | XML seguro (XXE, billion laughs) | Feito | `defusedxml` com `forbid_dtd`, limite de 10 MB, `tests/test_parsers_and_sanitize.py` | |
 | V2 Validação e lógica de negócio | Validação estrita de entradas (Pydantic `extra=forbid`) | Feito | `api/app.py`, `test_domain_validation_and_duplicates` (mass assignment) | |
 | V2 | Domínios: IDNA, PSL, sufixos públicos | Feito | `core/domain.py`, `tests/test_domain.py` | |
-| V2 | Limites anti-abuso (24 h por IP, pps, tetos de alvos e wildcard) | Parcial | `egress/controller.py`, `orchestrator/planner.py`, `tests/test_scan_zone.py` | Scans por dia por organização (1d) |
+| V2 | Limites anti-abuso (24 h por IP, pps, tetos de alvos e wildcard, 20 scans por dia por organização) | Feito | `egress/controller.py`, `orchestrator/planner.py`, `api/app.py`, `tests/test_scan_zone.py`, `tests/test_api.py` | Limite de pedidos por IP à frente do Caddy (depois do MVP) |
 | V3 Frontend web | CSP estrita com Trusted Types, HSTS, COOP/CORP, sem scripts inline; React sem sinks de XSS (ESLint e teste) | Feito | ADR 0014, `deploy/caddy/Caddyfile`, `web/eslint.config.js`, `web/src/security.test.ts`, `deploy/tests/bff_e2e.py`, `deploy/tests/zap_baseline.sh` | Verificação de violações de CSP num browser real |
 | V4 API e serviços web | Sem documentação pública da API, respostas sem detalhe interno | Feito | `openapi_url=None`, `test_openapi_docs_are_disabled` | |
 | V5 Ficheiros | Upload de ficheiros | N/A | Não há uploads | |
@@ -31,7 +30,7 @@ indicado), Fase X (ainda não existe o componente), N/A (não aplicável).
 | V10 OAuth e OIDC | Code + PKCE S256, state, nonce, cliente confidencial, ID token validado (iss, aud, azp, nonce, MFA), mix-up (issuer da descoberta), sem redirecionamentos | Feito | ADR 0013, `bff/oidc.py`, `tests/test_bff.py` | |
 | V11 Criptografia | AES-256-GCM por tenant, AAD ligado à linha, KEK fora da BD | Feito | ADR 0008, `tests/test_crypto.py` | Rotação da KEK (fase 2) |
 | V11 | Comparações em tempo constante | Feito | `verification.check_challenge` (`hmac.compare_digest`) | |
-| V12 Comunicações | TLS 1.3 na fronteira (Caddy) | Fase 1d | | Caddy; o broker interno não usa TLS (rede interna) |
+| V12 Comunicações | TLS na fronteira com certificado ACME e HSTS de 2 anos (Caddy: TLS 1.2 e 1.3, só cifras AEAD) | Feito | ADR 0014, `deploy/caddy/Caddyfile`, `deploy/tests/bff_e2e.py` | O tráfego interno (BD, broker) não usa TLS: fica em redes Docker internas, sem saída |
 | V13 Configuração | Segredos fora do código, ficheiros 0600/0640, Docker secrets | Feito | `deploy/scripts/init_secrets.py`, gitleaks no CI | Gestor de segredos externo (fase 2) |
 | V13 | Contentores endurecidos (read-only, sem capabilities, sem root, sem socket Docker) | Feito | `tests/test_compose_policy.py`, `deploy/tests/compromised_worker.sh` | |
 | V13 | Dependências fixadas por hash e imagens por digest | Feito | `requirements/*.lock`, Dockerfiles, Dependabot com cooldown | Assinatura cosign e SLSA (fase 2) |

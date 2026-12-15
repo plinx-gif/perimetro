@@ -34,7 +34,7 @@ flowchart LR
 
 | Fronteira | O que a atravessa | Controlo principal | Teste |
 | --- | --- | --- | --- |
-| TB1 Utilizador para API | Pedidos HTTP | OIDC com MFA, RBAC por organização, RLS forçada, CSP, limites de pedidos (fase 1d, no Caddy) | `tests/test_api.py`, `tests/test_db_rls.py` |
+| TB1 Utilizador para API | Pedidos HTTP | Caddy (TLS, cabeçalhos, limites de corpo e tempo), BFF (sessão `__Host-`, CSRF), OIDC com MFA, RBAC por organização, RLS forçada, CSP. Sem limite de pedidos por IP (risco residual, ADR 0014) | `tests/test_api.py`, `tests/test_db_rls.py`, `tests/test_bff.py`, `deploy/tests/bff_e2e.py`, ZAP |
 | TB2 Orquestrador para zona de scan | Planos de execução | Ed25519 com `key_id`, validade de 2 h, `nonce`, tetos nos parâmetros | `tests/test_manifest.py` |
 | TB3 Zona de scan para Processador | Resultados | Esquema, tamanho, alvos só do plano, sanitização | `tests/test_parsers_and_sanitize.py` |
 | TB4 Zona de scan para Internet | Tráfego de scan | nftables estático (forward e input) e allowlist por plano com expiração, resolver endurecido, revalidação no worker | `tests/test_scan_zone.py`, `deploy/tests/compromised_worker.sh` (CI) |
@@ -64,5 +64,5 @@ validação adversarial integrada, não o início dos testes.
 | 1a | Vetores da revisão red team: IP de vítima, sufixos públicos, infraestrutura partilhada, replay, adulteração e rotação de chaves, XXE, injeção CSV, tarpits |
 | 1b | IDOR, RBAC, isolamento entre tenants com pool concorrente |
 | 1c | Worker comprometido (tentar chegar à API, BD, Redis, metadados e IP fora do plano), caos DNS com TTL de 1 s, limite de 24 h por IP e revogação em nftables real, Hadolint e Trivy às imagens |
-| 1d | ZAP baseline e API scan, injeção em PDF e CSV |
+| 1d | ZAP passivo ao painel e ativo e autenticado à API, login com PKCE, CSRF, IDOR e sessões ponta a ponta, injeção em PDF e CSV |
 | 2 e seguintes | Testes de intrusão completos, recuperação de backups, exercícios de compromisso de contas |
