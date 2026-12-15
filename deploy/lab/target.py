@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import http.server
+import os
 import ssl
 import subprocess
 import tempfile
@@ -17,10 +18,21 @@ from pathlib import Path
 WWW = Path(__file__).resolve().parent / "www"
 
 
+# LAB_GIT_EXPOSTO=0 simula o cliente a corrigir a exposição (teste das diferenças
+# entre scans): /.git/ passa a dar 404.
+GIT_EXPOSED = os.environ.get("LAB_GIT_EXPOSTO", "1") != "0"
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     server_version = "nginx/1.18.0"
     sys_version = ""
     timeout = 10  # um cliente lento não prende a thread para sempre
+
+    def send_head(self) -> object:
+        if not GIT_EXPOSED and self.path.split("?", 1)[0].startswith("/.git"):
+            self.send_error(404)
+            return None
+        return super().send_head()
 
 
 class TlsServer(http.server.ThreadingHTTPServer):

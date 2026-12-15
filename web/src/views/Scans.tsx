@@ -1,6 +1,7 @@
 import { useCallback, useState, type SyntheticEvent } from "react";
 
 import { api, parseHostnames, type Organization } from "../api";
+import { ScanChanges } from "./ScanChanges";
 import { errorMessage, useLoad } from "./useLoad";
 
 interface Props {
@@ -23,6 +24,7 @@ export function Scans({ org, onUnauthorized }: Props) {
   const [domainId, setDomainId] = useState("");
   const [hosts, setHosts] = useState("");
   const [message, setMessage] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const canScan = org.role === "analyst" || org.role === "admin";
   const verified = domains.data?.filter((d) => d.status === "verified") ?? [];
   const names = new Map(domains.data?.map((d) => [d.id, d.name]));
@@ -97,6 +99,7 @@ export function Scans({ org, onUnauthorized }: Props) {
             <th>Nomes</th>
             <th>Estado</th>
             <th>Passos</th>
+            <th>Alterações</th>
           </tr>
         </thead>
         <tbody>
@@ -109,15 +112,31 @@ export function Scans({ org, onUnauthorized }: Props) {
                 {s.reason && <span className="discreto"> ({s.reason})</span>}
               </td>
               <td>{s.steps.map((p) => `${p.tool}: ${p.status}`).join(" · ") || "—"}</td>
+              <td>
+                {s.status === "done" ? (
+                  <button
+                    type="button"
+                    aria-expanded={open === s.id}
+                    onClick={() => {
+                      setOpen(open === s.id ? null : s.id);
+                    }}
+                  >
+                    {open === s.id ? "Fechar" : "Ver"}
+                  </button>
+                ) : (
+                  "—"
+                )}
+              </td>
             </tr>
           ))}
           {scans.data?.length === 0 && (
             <tr>
-              <td colSpan={4}>Sem scans.</td>
+              <td colSpan={5}>Sem scans.</td>
             </tr>
           )}
         </tbody>
       </table>
+      {open && <ScanChanges org={org.id} scan={open} onUnauthorized={onUnauthorized} />}
     </section>
   );
 }

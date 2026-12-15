@@ -654,3 +654,63 @@ def test_me_lists_only_own_memberships(
     assert all(o["id"] != str(world["a"]) for o in other["organizations"])
     stranger = client.get("/v1/me", headers=_auth("ninguem")).json()
     assert stranger["organizations"] == []
+
+
+# --- Diferenças entre scans (fase 2) -----------------------------------------------
+
+
+def test_scan_changes_are_listed_and_tenant_scoped(
+    api: tuple[TestClient, Database, FakeTxt], export_world: dict[str, Any]
+) -> None:
+    client, db, _ = api
+    org = export_world["a"]
+    with db.tenant(org) as conn:
+        row = conn.execute(
+            "SELECT f.id AS finding, a.domain_id, m.user_id FROM perimetro.findings f "
+            "JOIN perimetro.services s ON s.id = f.service_id "
+            "JOIN perimetro.assets a ON a.id = s.asset_id "
+            "JOIN perimetro.memberships m ON m.org_id = f.org_id AND m.role = 'admin' LIMIT 1"
+        ).fetchone()
+        assert row is not None
+        job = conn.execute(
+            "INSERT INTO perimetro.scan_jobs (org_id, domain_id, requested_by, status) "
+            "VALUES (%s, %s, %s, 'done') RETURNING id",
+            (org, row["domain_id"], row["user_id"]),
+        ).fetchone()
+        assert job is not None
+        conn.execute(
+            "INSERT INTO perimetro.finding_events (org_id, job_id, finding_id, kind) "
+            "VALUES (%s, %s, %s, 'novo')",
+            (org, job["id"], row["finding"]),
+        )
+    url = f"/v1/orgs/{org}/scans/{job['id']}/changes"
+    r = client.get(url, headers=_auth("viewer_a"))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert (body["novos"], body["corrigidos"], body["reabertos"]) == (1, 0, 0)
+    assert body["changes"] == [
+        {
+            "kind": "novo",
+            "finding_id": str(row["finding"]),
+            "cve": None,
+            "rule": "git-config",
+            "tier": "P1",
+            "hostname": "www.exporta-a.pt",
+            "port": 443,
+        }
+    ]
+    # IDOR: outra organização não vê o scan, nem pela sua org nem pela de A.
+    other = export_world["b"]
+    assert client.get(url, headers=_auth("admin_b")).status_code == 404
+    assert (
+        client.get(
+            f"/v1/orgs/{other}/scans/{job['id']}/changes", headers=_auth("admin_b")
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/v1/orgs/{org}/scans/{uuid.uuid4()}/changes", headers=_auth("viewer_a")
+        ).status_code
+        == 404
+    )

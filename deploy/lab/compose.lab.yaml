@@ -136,6 +136,8 @@ services:
     tmpfs:
       - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
     image: perimetro/lab:dev
+    environment:
+      LAB_GIT_EXPOSTO: ${LAB_GIT_EXPOSTO:-1}  # 0 = cliente corrigiu (teste de diferenças)
     build:
       context: ..
       dockerfile: deploy/docker/lab.Dockerfile

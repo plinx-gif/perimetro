@@ -109,6 +109,27 @@ class FindingOut(StrictModel):
     status: str
 
 
+class ChangeOut(StrictModel):
+    kind: str  # novo | corrigido | reaberto
+    finding_id: uuid.UUID
+    cve: str | None
+    rule: str | None
+    tier: str
+    hostname: str
+    port: int
+
+
+class ScanChangesOut(StrictModel):
+    scan_id: uuid.UUID
+    novos: int
+    corrigidos: int
+    reabertos: int
+    changes: list[ChangeOut]
+
+
+MAX_CHANGES = 500
+
+
 class MembershipOut(StrictModel):
     id: uuid.UUID
     name: str
@@ -434,6 +455,44 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
         if row is None:
             raise _NOT_FOUND
         return ScanOut.model_validate({**row, "steps": steps})
+
+    @app.get("/v1/orgs/{org_id}/scans/{scan_id}/changes")
+    def scan_changes(
+        org_id: OrgId, scan_id: uuid.UUID, actor: ActorDep, request: Request
+    ) -> ScanChangesOut:
+        """O que mudou neste scan em relação aos anteriores: achados novos, corrigidos e
+        reabertos. Os totais contam tudo; a lista traz no máximo MAX_CHANGES, por
+        prioridade."""
+        with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
+            if (
+                conn.execute(
+                    "SELECT 1 FROM perimetro.scan_jobs WHERE id = %s", (scan_id,)
+                ).fetchone()
+                is None
+            ):
+                raise _NOT_FOUND
+            counts = conn.execute(
+                "SELECT kind, count(*) AS n FROM perimetro.finding_events WHERE job_id = %s "
+                "GROUP BY kind",
+                (scan_id,),
+            ).fetchall()
+            rows = conn.execute(
+                "SELECT e.kind, f.id AS finding_id, f.cve, f.rule, f.tier, a.hostname, s.port "
+                "FROM perimetro.finding_events e "
+                "JOIN perimetro.findings f ON f.org_id = e.org_id AND f.id = e.finding_id "
+                "JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id "
+                "JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id "
+                "WHERE e.job_id = %s ORDER BY f.tier, f.score DESC, a.hostname, s.port LIMIT %s",
+                (scan_id, MAX_CHANGES),
+            ).fetchall()
+        n = {str(r["kind"]): int(str(r["n"])) for r in counts}
+        return ScanChangesOut(
+            scan_id=scan_id,
+            novos=n.get("novo", 0),
+            corrigidos=n.get("corrigido", 0),
+            reabertos=n.get("reaberto", 0),
+            changes=[ChangeOut.model_validate(r) for r in rows],
+        )
 
     @app.get("/v1/orgs/{org_id}/findings")
     def list_findings(

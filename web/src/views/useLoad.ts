@@ -16,7 +16,10 @@ export function useLoad<T>(load: () => Promise<T>, onUnauthorized: () => void): 
 
   useEffect(() => {
     let active = true;
-    load()
+    // Em promessa: um erro síncrono (ex.: safeId a recusar um id) vira erro mostrado,
+    // em vez de rebentar o componente.
+    Promise.resolve()
+      .then(load)
       .then((value) => {
         if (active) {
           setData(value);

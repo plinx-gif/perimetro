@@ -11,6 +11,7 @@ scans (403), outra organização não vê nada (404).
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -114,6 +115,65 @@ def wait_api() -> None:
     raise SystemExit("FALHA: a API não arrancou")
 
 
+def wait_scan(c: httpx.Client, org: str, scan: dict[str, Any]) -> dict[str, Any]:
+    deadline = time.monotonic() + 20 * 60
+    state: dict[str, Any] = scan
+    while time.monotonic() < deadline:
+        state = c.get(f"/v1/orgs/{org}/scans/{scan['id']}", headers=auth("admin-a")).json()
+        if state["status"] in ("done", "failed"):
+            break
+        time.sleep(10)
+    return state
+
+
+def set_git_exposed(exposed: bool) -> None:
+    """Recria o alvo do laboratório com ou sem o /.git/ exposto."""
+    subprocess.run(
+        [*COMPOSE, "up", "-d", "--no-deps", "--force-recreate", "lab-target"],
+        cwd=DEPLOY,
+        env={**os.environ, "LAB_GIT_EXPOSTO": "1" if exposed else "0"},
+        capture_output=True,
+        check=True,
+        timeout=120,
+    )
+    time.sleep(3)
+
+
+def changes_test(c: httpx.Client, org: str, domain_id: str, first_scan: str, check: Any) -> None:
+    """Diferenças entre scans: o cliente corrige o /.git/ e o scan seguinte mostra-o."""
+    changes = c.get(f"/v1/orgs/{org}/scans/{first_scan}/changes", headers=auth("admin-a")).json()
+    check(
+        any(x["kind"] == "novo" and x["rule"] == "git-config" for x in changes["changes"]),
+        f"1.º scan: git-config aparece como novo ({changes['novos']} novos)",
+    )
+    set_git_exposed(False)
+    try:
+        r = c.post(
+            f"/v1/orgs/{org}/scans",
+            json={"domain_id": domain_id, "hostnames": ["alvo.example.com"]},
+            headers=auth("admin-a"),
+        )
+        check(r.status_code == 202, f"2.º scan pedido ({r.status_code})")
+        state = wait_scan(c, org, r.json())
+        check(state["status"] == "done", f"2.º scan terminou com sucesso ({state['status']})")
+        second = c.get(
+            f"/v1/orgs/{org}/scans/{state['id']}/changes", headers=auth("admin-a")
+        ).json()
+        print("alterações do 2.º scan:", second)
+        check(
+            [(x["kind"], x["rule"]) for x in second["changes"] if x["rule"] == "git-config"]
+            == [("corrigido", "git-config")],
+            "2.º scan: git-config corrigido pelo cliente aparece como corrigido",
+        )
+        findings = c.get(f"/v1/orgs/{org}/findings", headers=auth("admin-a")).json()
+        check(
+            all(f["status"] == "corrigido" for f in findings if f["rule"] == "git-config"),
+            "achado git-config com estado corrigido",
+        )
+    finally:
+        set_git_exposed(True)
+
+
 def main() -> int:
     ok = True
 
@@ -176,13 +236,7 @@ def main() -> int:
         "scan invisível para outra organização",
     )
 
-    deadline = time.monotonic() + 20 * 60
-    state: dict[str, Any] = scan
-    while time.monotonic() < deadline:
-        state = c.get(f"/v1/orgs/{org}/scans/{scan['id']}", headers=auth("admin-a")).json()
-        if state["status"] in ("done", "failed"):
-            break
-        time.sleep(10)
+    state = wait_scan(c, org, scan)
     print("scan:", state)
     check(state["status"] == "done", "scan terminou com sucesso")
     check(
@@ -220,6 +274,7 @@ def main() -> int:
     )
     other_csv = c.get(f"/v1/orgs/{other}/findings.csv", headers=auth("admin-b")).content
     check(b"alvo.example.com" not in other_csv, "CSV de outra organização sem achados alheios")
+    changes_test(c, org, domain["id"], scan["id"], check)
     print("RESULTADO:", "OK" if ok else "FALHA")
     return 0 if ok else 1
 

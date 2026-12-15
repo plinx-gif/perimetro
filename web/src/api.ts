@@ -43,6 +43,24 @@ export interface Scan {
   steps: ScanStep[];
 }
 
+export interface Change {
+  kind: "novo" | "corrigido" | "reaberto";
+  finding_id: string;
+  cve: string | null;
+  rule: string | null;
+  tier: string;
+  hostname: string;
+  port: number;
+}
+
+export interface ScanChanges {
+  scan_id: string;
+  novos: number;
+  corrigidos: number;
+  reabertos: number;
+  changes: Change[];
+}
+
 export interface Finding {
   id: string;
   cve: string | null;
@@ -123,6 +141,8 @@ export const api = {
   scans: (org: string) => request<Scan[]>("GET", `/api/v1/orgs/${safeId(org)}/scans`),
   scan: (org: string, scan: string) =>
     request<Scan>("GET", `/api/v1/orgs/${safeId(org)}/scans/${safeId(scan)}`),
+  scanChanges: (org: string, scan: string) =>
+    request<ScanChanges>("GET", `/api/v1/orgs/${safeId(org)}/scans/${safeId(scan)}/changes`),
   createScan: (org: string, domainId: string, hostnames: string[]) =>
     request<Scan>("POST", `/api/v1/orgs/${safeId(org)}/scans`, {
       domain_id: safeId(domainId),

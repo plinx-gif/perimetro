@@ -177,8 +177,10 @@ _SERVICE_FILL = _SERVICE_INSERT + (
 
 
 class _Writer:
-    def __init__(self, conn: Conn, org: uuid.UUID, domain_id: uuid.UUID, intel: Intel) -> None:
-        self.conn, self.org, self.domain_id, self.intel = conn, org, domain_id, intel
+    def __init__(
+        self, conn: Conn, org: uuid.UUID, job: uuid.UUID, domain_id: uuid.UUID, intel: Intel
+    ) -> None:
+        self.conn, self.org, self.job, self.domain_id, self.intel = conn, org, job, domain_id, intel
         self.services = 0
         self.findings: list[tuple[uuid.UUID, bytes]] = []
 
@@ -233,6 +235,10 @@ class _Writer:
         )
         key = (self.org, target.hostname, target.ip, match.port, match.template_id, cve or "")
         dedup = hashlib.sha256("|".join(map(str, key)).encode()).hexdigest()
+        before = self.conn.execute(
+            "SELECT status FROM perimetro.findings WHERE org_id = %s AND dedup_key = %s FOR UPDATE",
+            (self.org, dedup),
+        ).fetchone()
         row = self.conn.execute(
             "INSERT INTO perimetro.findings (org_id, service_id, dedup_key, cve, rule, "
             "confidence, tier, score, rationale, epss, epss_date, cvss, cvss_version, "
@@ -259,6 +265,7 @@ class _Writer:
             ),
         ).fetchone()
         finding_id = _returned_id(row)
+        self._observe(finding_id, None if before is None else str(before["status"]))
         evidence = json.dumps(
             {
                 "template": match.template_id,
@@ -271,6 +278,21 @@ class _Writer:
             ensure_ascii=False,
         ).encode()
         self.findings.append((finding_id, evidence))
+
+    def _observe(self, finding_id: uuid.UUID, previous: str | None) -> None:
+        """Regista que o achado foi visto neste scan e o que mudou em relação ao anterior."""
+        self.conn.execute(
+            "INSERT INTO perimetro.finding_observations (org_id, job_id, finding_id) "
+            "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+            (self.org, self.job, finding_id),
+        )
+        kind = "novo" if previous is None else "reaberto" if previous == "corrigido" else None
+        if kind is not None:
+            self.conn.execute(
+                "INSERT INTO perimetro.finding_events (org_id, job_id, finding_id, kind) "
+                "VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                (self.org, self.job, finding_id, kind),
+            )
 
 
 def _apply(writer: _Writer, tool: m.Tool, target: m.Target, raw: bytes) -> None:
@@ -299,6 +321,36 @@ def _apply(writer: _Writer, tool: m.Tool, target: m.Target, raw: bytes) -> None:
         raise _RejectedError(f"ferramenta sem processador: {tool.value}")
 
 
+_RESOLVE_MISSING = """
+WITH fixed AS (
+    UPDATE perimetro.findings f SET status = 'corrigido'
+    FROM perimetro.services s
+    JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
+    JOIN perimetro.scan_coverage c
+      ON c.org_id = a.org_id AND c.job_id = %(job)s
+     AND c.hostname = a.hostname AND c.ip = a.ip
+    WHERE f.org_id = s.org_id AND f.service_id = s.id
+      AND c.tool = f.source_tool
+      AND f.status IN ('aberto', 'reaberto')
+      AND NOT EXISTS (
+          SELECT 1 FROM perimetro.finding_observations o
+          WHERE o.org_id = f.org_id AND o.job_id = %(job)s AND o.finding_id = f.id)
+    RETURNING f.org_id, f.id
+)
+INSERT INTO perimetro.finding_events (org_id, job_id, finding_id, kind)
+SELECT org_id, %(job)s, id, 'corrigido' FROM fixed
+ON CONFLICT DO NOTHING
+"""
+
+
+def _resolve_missing(conn: Conn, job: uuid.UUID) -> None:
+    """Achados abertos que a ferramenta de origem não voltou a ver num alvo que analisou
+    mesmo neste scan passam a corrigido. Só corre quando o scan acabou sem falhas: um
+    passo que falhou ou um alvo que não respondeu nunca corrige nada. Estados decididos
+    por pessoas (risco aceite, falso positivo) não mudam."""
+    conn.execute(_RESOLVE_MISSING, {"job": job})
+
+
 def _finish_job(conn: Conn, job: uuid.UUID, tools: set[m.Tool]) -> None:
     rows = conn.execute(
         "SELECT tool, status FROM perimetro.scan_steps WHERE job_id = %s", (job,)
@@ -310,6 +362,8 @@ def _finish_job(conn: Conn, job: uuid.UUID, tools: set[m.Tool]) -> None:
             "UPDATE perimetro.scan_jobs SET status = %s, finished_at = now() WHERE id = %s",
             (final, job),
         )
+        if final == "done":
+            _resolve_missing(conn, job)
     else:
         conn.execute(
             "UPDATE perimetro.scan_jobs SET status = 'running' WHERE id = %s AND status = 'queued'",
@@ -393,10 +447,15 @@ def _process(  # noqa: PLR0913, PLR0917
                 "VALUES (%s, %s, %s, %s, %s)",
                 (org, job, message.tool.value, status, reason[:200]),
             )
-            writer = _Writer(conn, org, uuid.UUID(str(row["domain_id"])), intel)
+            writer = _Writer(conn, org, job, uuid.UUID(str(row["domain_id"])), intel)
             for outcome, target in pairs:
                 if outcome.ran and outcome.returncode == 0:
                     _apply(writer, message.tool, target, _stdout(outcome))
+                    conn.execute(
+                        "INSERT INTO perimetro.scan_coverage (org_id, job_id, tool, hostname, ip) "
+                        "VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                        (org, job, message.tool.value, target.hostname, target.ip),
+                    )
             if writer.findings:
                 cipher = tenant_cipher(conn, master, org)
                 for finding_id, evidence in writer.findings:

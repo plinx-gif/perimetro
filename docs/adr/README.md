@@ -20,3 +20,4 @@ substitui-se por outra que a declare obsoleta.
 | [0012](0012-exportacao-csv-e-pdf-sem-rede.md) | Exportação CSV e relatório PDF sem rede, com escritor de PDF próprio | Aceite |
 | [0013](0013-bff-e-sessoes.md) | BFF do painel: login OIDC com PKCE e sessões cifradas no servidor | Aceite |
 | [0014](0014-caddy-e-painel.md) | Caddy à frente do painel e do BFF (TLS, CSP, cadeia de IP) | Aceite |
+| [0015](0015-diferencas-entre-scans.md) | Diferenças entre scans: novo, corrigido e reaberto, só com prova de cobertura | Aceite |

@@ -10,7 +10,23 @@ estrito, bandit, Semgrep, CodeQL, gitleaks, pip-audit) e revisão de código.
 | 1b | Modelo de dados canónico, migrações, PostgreSQL com FORCE RLS e dois papéis, API FastAPI com OIDC e RBAC, testes de isolamento com dois tenants | 259 testes; IDOR, RBAC, autenticação e pool concorrente contra PostgreSQL real no CI | Feita |
 | 1c | Orquestrador, broker de scan com ACL por papel, workers por função em contentores endurecidos, controlador de egress, resolver endurecido | Worker comprometido em contentores reais no CI (38 tentativas bloqueadas e visíveis nos contadores nftables), caos DNS, ponta a ponta | Feita |
 | 1d | Ferramentas nos workers (versões e digests fixos), laboratório Docker, processador, stack completa no Compose, exportação CSV e PDF sem rede, BFF com OIDC e PKCE, painel React, Caddy com TLS | ZAP passivo ao painel e ativo e autenticado à API sem avisos por rever; login, CSRF e IDOR testados ponta a ponta | Feita |
-| 2 | Diferenças entre scans, agendamento, alertas, TLS e cabeçalhos, relatórios executivos | v1.0 com SBOM e imagens assinadas | Por fazer |
+| 2 | Diferenças entre scans, agendamento, alertas, TLS e cabeçalhos, relatórios executivos, retenção e backups | v1.0 com SBOM e imagens assinadas | Em curso (plano abaixo) |
+
+## Fase 2, passo a passo
+
+Cada passo fecha com testes, CI e CodeQL verdes e uma revisão curta. A fase fecha com
+uma revisão completa e a versão 1.0.
+
+| Passo | Conteúdo | Como se prova |
+| --- | --- | --- |
+| 2.1 | Diferenças entre scans: cada achado regista em que scans foi visto; no fim de um scan bem-sucedido, o que deixou de aparecer passa a corrigido e o que volta passa a reaberto. Só se conclui "corrigido" para alvos que o nuclei analisou mesmo nesse scan. API e painel mostram o que mudou | Testes do processador; ponta a ponta no laboratório com o alvo corrigido entre dois scans |
+| 2.2 | Agendamento por domínio (diário, semanal ou mensal), no orquestrador, dentro do limite diário de scans | Testes com relógio controlado; sem scans duplicados com dois orquestradores |
+| 2.3 | TLS e cabeçalhos HTTP como achados (certificado a expirar ou expirado, versões antigas de TLS, HSTS e CSP em falta), a partir da saída do httpx | Testes dos parsers; achados reais no laboratório |
+| 2.4 | Alertas por email (SMTP) e webhook assinado (HMAC). O serviço de alertas fica numa rede própria, valida o destino contra redes internas, não segue redirecionamentos e fixa o IP resolvido | Testes de SSRF (IP privados, rebinding, redirecionamentos); ponta a ponta com um recetor no laboratório |
+| 2.5 | Relatório executivo em PDF: resumo por prioridade, evolução entre scans e as 10 ações principais | Testes do PDF (sem rede, injeção) |
+| 2.6 | Retenção (90 dias para provas e resultados brutos), rotação da KEK e backups cifrados com teste de reposição | Testes de BD; reposição real no CI |
+| 2.7 | Egress por worker (`ip saddr . ip daddr`) e revisão do endurecimento | Teste de worker comprometido alargado |
+| 2.8 | Versão 1.0: SBOM (CycloneDX) das imagens e do painel, imagens assinadas e notas de versão | Verificação da assinatura e do SBOM no CI |
 
 ## Rastreabilidade das 8 lacunas da revisão red team
 
