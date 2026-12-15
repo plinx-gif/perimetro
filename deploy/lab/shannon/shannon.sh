@@ -113,9 +113,38 @@ sys.exit(1 if fail else 0)
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
     cp "$ROOT/secrets/lab/tls/ca.crt" "$tmp/lab-ca.crt"
-    cp Dockerfile.ca "$tmp/Dockerfile"
-    docker tag shannon-worker shannon-worker:original 2>/dev/null || true
-    docker build -q -t shannon-worker --build-arg BASE=shannon-worker:original "$tmp"
+    # Só a imagem saída do "./shannon build" passa a ser a original; a derivada tem a
+    # etiqueta perimetro.lab-ca e correr isto de novo não a toma pela base.
+    if [ -z "$(docker image inspect -f '{{index .Config.Labels "perimetro.lab-ca"}}' shannon-worker)" ]; then
+      docker tag shannon-worker shannon-worker:original
+    fi
+    # O Dockerfile é gerado aqui e não guardado no repositório: a base é a imagem local
+    # que o "./shannon build" acabou de construir (commit fixo do Shannon), sem digest de
+    # registo para fixar. Não há pull de nenhum registo.
+    cat > "$tmp/Dockerfile" <<'DOCKERFILE'
+FROM shannon-worker:original
+# A imagem original também acaba como root: o entrypoint do Shannon baixa para o
+# utilizador "pentest" (su). Mudar aqui partia esse arranque.
+# hadolint ignore=DL3002
+USER 0
+COPY lab-ca.crt /usr/local/share/ca-certificates/perimetro-lab.crt
+# Sistema (curl, Python), Node e NSS do Chromium (o browser do Playwright não lê o
+# armazém do sistema; usa a base NSS do utilizador). O Wolfi não guarda versões antigas
+# dos pacotes, por isso não há versão para fixar no nss-tools.
+# hadolint ignore=DL3018
+RUN apk add --no-cache nss-tools \
+ && cat /usr/local/share/ca-certificates/perimetro-lab.crt >> /etc/ssl/certs/ca-certificates.crt \
+ && for home in /home/pentest /tmp; do \
+      mkdir -p "$home/.pki/nssdb" \
+      && certutil -d "sql:$home/.pki/nssdb" -N --empty-password \
+      && certutil -d "sql:$home/.pki/nssdb" -A -t "C,," -n perimetro-lab \
+           -i /usr/local/share/ca-certificates/perimetro-lab.crt; \
+    done \
+ && chown -R pentest:pentest /home/pentest/.pki /tmp/.pki
+ENV NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/perimetro-lab.crt
+LABEL perimetro.lab-ca="1"
+DOCKERFILE
+    docker build -q -t shannon-worker "$tmp"
     echo "shannon-worker passa a confiar na CA do laboratório (original em shannon-worker:original)"
     ;;
   limpar)

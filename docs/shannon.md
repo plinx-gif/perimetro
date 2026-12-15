@@ -131,5 +131,5 @@ aberta, também com o ufw ativo em "deny incoming") e o login OIDC completo a pa
 
 Não verificado: a construção da imagem do Shannon (a base vem de `cgr.dev`, inacessível
 no ambiente onde isto foi preparado), a confiança do Chromium do Shannon na CA através
-de `Dockerfile.ca`, e o comportamento de um modelo de 8B. Se o `--validate-auth` falhar
-com erro de certificado, guarda a mensagem: o ajuste é no `Dockerfile.ca`.
+do Dockerfile que o `shannon.sh imagem` gera, e o comportamento de um modelo de 8B. Se o `--validate-auth` falhar
+com erro de certificado, guarda a mensagem: o ajuste é nesse Dockerfile, dentro do `shannon.sh`.
