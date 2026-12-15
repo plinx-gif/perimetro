@@ -5,8 +5,8 @@ matriz está organizada por capítulo e área de controlo, com a evidência (tes
 ou ADR) que a comprova. O mapeamento requisito a requisito é completado na fase 1d,
 quando existirem o frontend, as sessões e o relatório PDF.
 
-Estados: **Feito** (implementado e testado), **Parcial** (parte implementada; falta o
-indicado), **Fase X** (ainda não existe o componente), **N/A** (não aplicável).
+Estados: Feito (implementado e testado), Parcial (parte implementada; falta o
+indicado), Fase X (ainda não existe o componente), N/A (não aplicável).
 
 | Capítulo | Área | Estado | Evidência | Falta |
 | --- | --- | --- | --- | --- |

@@ -28,6 +28,23 @@ também 401 sem MFA, 404 entre organizações, scan recusado antes da verificaç
 worker não chega à BD, à API nem ao resolver core. O IdP é simulado com um JWKS local
 (`deploy/tests/lab_support.py`), só montado pela sobreposição do laboratório.
 
+## Painel, login e ZAP
+O mesmo script testa o percurso de um browser, a partir de um contentor na rede `edge`
+(`deploy/tests/bff_e2e.py`):
+
+- o Caddy serve o painel com a CSP, o HSTS e os restantes cabeçalhos, também nos 404;
+- a API não é acessível diretamente pelo Caddy, só pelo BFF;
+- o login passa pelo IdP do laboratório (`deploy/lab/idp.py`) com PKCE e termina num
+  cookie `__Host-` com `SameSite=Strict`;
+- pedidos de outra origem, sem `Origin` ou sem o cabeçalho anti-CSRF são recusados;
+- um utilizador sem MFA não entra e um administrador de outra organização recebe 404;
+- a auditoria guarda o IP real do cliente, mesmo com um `X-Forwarded-For` forjado.
+
+No fim corre o ZAP. O `zap_baseline.sh` faz uma análise passiva ao painel e às rotas do
+BFF. O `zap_api.py` gera a OpenAPI a partir do código, com os ids reais criados pelo
+teste, e faz uma análise ativa e autenticada à API. Qualquer aviso falha o CI, a não ser
+que esteja revisto e justificado em `deploy/lab/zap/`.
+
 ## O alvo
 `deploy/lab/target.py`: HTTPS na 443 com certificado gerado no arranque, cabeçalho
 `Server: nginx/1.18.0` e `/.git/config` exposto de propósito. Sem segredos: tudo o que
@@ -41,8 +58,11 @@ e as ~1500 templates do nuclei não o deixem sem resposta.
 - 512 MB não chegam ao nuclei (OOM, rc 137): `worker-vuln` tem 2 GB.
 - `-omit-raw`: o resultado deixa de trazer pedido/resposta em bruto (minimização).
 
+- O nuclei saltava o alvo em silêncio depois de vários timeouts (limite de erros por
+  host) e devolvia 0 resultados. Agora corre com `-no-mhe -retries 2`.
+- Os 404 gerados pelo Caddy saíam sem HSTS nem X-Frame-Options e com `Server: Caddy`
+  (encontrado pelo ZAP).
+
 ## Pendentes conhecidos
 - O nuclei avisa ~262 templates com erro de execução nesta combinação de versões; não
   afeta as tags usadas no teste, mas tem de ser revisto antes de promover templates.
-- Um código de saída diferente de 0 tem de ser tratado como falha pelo processador
-  (fase 1d, passo 3).

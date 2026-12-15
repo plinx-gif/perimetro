@@ -2,8 +2,8 @@
 
 ## Reportar uma vulnerabilidade
 
-Não abra issues públicas para vulnerabilidades. Use o separador **Security → Report a
-vulnerability** deste repositório (GitHub Private Vulnerability Reporting).
+Não abra issues públicas para vulnerabilidades. Use o separador "Security > Report a
+vulnerability" deste repositório (GitHub Private Vulnerability Reporting).
 
 Inclua: versão ou commit afetado, passos para reproduzir, impacto e, se possível, uma
 prova de conceito mínima.

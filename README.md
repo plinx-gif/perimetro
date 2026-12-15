@@ -1,49 +1,82 @@
 # Perímetro
 
-Gestão da superfície de ataque externa (EASM) open-source para PME. Descobre os ativos
-expostos de um domínio verificado, identifica serviços e versões e prioriza o que corrigir
-primeiro com base em exploração real (CISA KEV), probabilidade de exploração (FIRST EPSS)
-e gravidade (CVSS).
+Plataforma open-source de gestão da superfície de ataque externa (EASM), pensada para
+PME. Dado um domínio que a empresa controla, o Perímetro descobre o que está exposto na
+Internet (subdomínios, IP, portas, serviços web), procura vulnerabilidades conhecidas e
+ordena o que corrigir primeiro.
 
-> Estado: **fase 1d em curso.** Stack completa no Compose com scan real ponta a ponta
-> pela API (testado no CI contra um laboratório). Ainda sem interface web, sem
-> exportação e sem proxy TLS. Use apenas contra domínios que controla e com autorização
-> do titular.
+A ordem não depende só da nota CVSS. Primeiro vem o que já está a ser explorado
+(catálogo KEV da CISA), depois a probabilidade de exploração (EPSS da FIRST) e só no fim
+a gravidade. Cada achado traz uma explicação curta do porquê da prioridade.
 
-## Princípios
+> Estado: a fase 1 (MVP técnico) está concluída. Ainda não há versão publicada. Use o
+> Perímetro apenas em domínios seus ou com autorização escrita do titular.
 
-- **Só domínios verificados.** Um registo TXT prova o controlo do DNS; os testes ativos
-  exigem ainda prova de que o IP é do cliente (PTR confirmado ou bloco declarado).
-- **Nenhum scanner decide o próprio alvo.** O Orquestrador gera um plano de execução
-  assinado (Ed25519, validade máxima de 2 h, nonce contra replay). Os workers só têm a
-  chave pública.
-- **Sem privilégios.** Nmap em connect scan (`-sT`): nenhum contentor precisa de
-  `NET_RAW`. Binários com origem fixada por digest (ADR 0010), executados sem shell,
-  com ambiente vazio e timeouts rígidos.
-- **A saída dos alvos é não confiável.** XML com DTD proibido, texto sem controlos ANSI
-  nem bidi, CSV protegido contra injeção de fórmulas, resultados fora do plano recusados.
-- **Prioridade explicável.** Escalões por regras (KEV nunca desce de P1) e uma justificação
-  em linguagem simples para cada achado.
+## Como funciona
 
-## Estrutura
+1. O utilizador regista um domínio e publica um registo TXT com um valor gerado pelo
+   Perímetro. Enquanto o TXT não for confirmado, não há scans.
+2. O orquestrador resolve os nomes e decide o que pode ser testado. Um IP só é testado
+   ativamente se o PTR confirmar o domínio ou se o bloco tiver sido declarado. Serviços
+   partilhados (CDN, alojamento partilhado) ficam de fora.
+3. O orquestrador gera um plano de execução assinado com Ed25519. Os workers só têm a
+   chave pública e recusam qualquer plano alterado, expirado ou repetido.
+4. Os workers (nmap, httpx e nuclei) correm em contentores sem privilégios. A saída de
+   rede é controlada por nftables: cada worker só chega aos IP do plano aceite.
+5. O processador valida os resultados contra o plano, guarda-os na base de dados e
+   calcula a prioridade.
+6. O utilizador vê os resultados no painel web e pode exportar CSV ou PDF.
+
+## Segurança
+
+O Perímetro é uma ferramenta que faz scans a terceiros, por isso o desenho parte do
+princípio de que alguma peça pode ser comprometida e limita o estrago:
+
+- Nenhum scanner escolhe o próprio alvo. Um worker comprometido não consegue chegar à
+  base de dados, à API nem a IP fora do plano (testado no CI com contentores reais).
+- Cada organização só vê os seus dados. O PostgreSQL aplica Row Level Security forçada e
+  as provas recolhidas são cifradas com uma chave por organização (AES-GCM).
+- O login é feito por OIDC com MFA obrigatório. O browser nunca recebe tokens: o BFF
+  guarda-os cifrados e o painel usa apenas um cookie de sessão `__Host-` com
+  `SameSite=Strict`.
+- O Caddy é o único serviço exposto. Aplica HSTS, uma CSP estrita com Trusted Types e
+  os restantes cabeçalhos de segurança, também nas páginas de erro.
+- O CI corre testes unitários e de integração, análise estática (ruff, mypy, bandit,
+  Semgrep, CodeQL), procura de segredos (gitleaks), auditoria de dependências, Trivy às
+  imagens e o ZAP (passivo ao painel e ativo e autenticado à API).
+
+Nada disto torna o sistema imune a ataques. Os riscos que ficam por resolver estão
+descritos no [modelo de ameaças](docs/threat-model.md) e em cada ADR.
+
+## Tecnologia
+
+| Parte | Escolha |
+| --- | --- |
+| API, orquestrador, processador, BFF | Python 3.13 nas imagens (3.12 ou superior), FastAPI, Pydantic |
+| Base de dados | PostgreSQL 16 com RLS forçada |
+| Fila da zona de scan | Redis 8 com ACL por papel |
+| Scanners | nmap (`-sT`), httpx e nuclei, com versões e digests fixos |
+| Rede da zona de scan | nftables e Unbound |
+| Painel | React 19 e TypeScript estrito, servido pelo Caddy |
+| Identidade | Qualquer IdP OIDC com MFA (ex.: Keycloak ou Entra ID) |
+
+## Estrutura do repositório
 
 ```
-src/perimetro/core/          domínio, verificação TXT, política de rede, plano assinado,
-                             cifra por tenant, sanitização, registos JSON, filas
-src/perimetro/db/            migrações, papéis, RLS forçada, sessão por tenant
-src/perimetro/api/           API FastAPI: OIDC com MFA, RBAC, domínios, scans, achados
-src/perimetro/orchestrator/  fila de scans, planeamento (DNS, FCrDNS, wildcard), envio
-src/perimetro/processor/     resultados validados contra o plano, gravados com prioridade
-src/perimetro/reports/       exportação CSV e relatório PDF, sem rede (ADR 0012)
-src/perimetro/bff/           login OIDC (código + PKCE), sessões cifradas e proxy da API
-web/                         painel React + TypeScript estrito (sem tokens no browser)
-src/perimetro/worker/        execução dos passos com revalidação DNS e revogação
-src/perimetro/egress/        controlador nftables (allowlist por plano, 24 h por IP)
-src/perimetro/scanners/      comandos, runner isolado, parsers nmap/httpx/nuclei
-src/perimetro/intel/         feeds KEV/EPSS validados e motor de priorização
-deploy/                      Compose endurecido, Dockerfiles, nftables, Unbound, ACL do
-                             broker, laboratório e testes com contentores reais
-docs/                        modelo de ameaças, ADR, matriz ASVS L2, plano de fases
+src/perimetro/core/          verificação TXT, política de rede, plano assinado, cifra
+src/perimetro/db/            migrações, papéis e RLS
+src/perimetro/api/           API (OIDC, RBAC, domínios, scans, achados, exportação)
+src/perimetro/bff/           login OIDC com PKCE, sessões cifradas e proxy da API
+src/perimetro/orchestrator/  planeamento dos scans
+src/perimetro/worker/        execução dos passos do plano
+src/perimetro/egress/        controlador de nftables da zona de scan
+src/perimetro/scanners/      comandos e parsers do nmap, httpx e nuclei
+src/perimetro/processor/     validação e gravação dos resultados
+src/perimetro/intel/         feeds KEV e EPSS e cálculo da prioridade
+src/perimetro/reports/       exportação CSV e PDF
+web/                         painel React
+deploy/                      Compose, Dockerfiles, Caddy, nftables, laboratório e testes
+docs/                        modelo de ameaças, ADR, ASVS, fases, laboratório, IdP
 ```
 
 ## Desenvolvimento
@@ -51,33 +84,60 @@ docs/                        modelo de ameaças, ADR, matriz ASVS L2, plano de f
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e '.[dev]'
-pytest                      # testes
+pytest
 ruff check . && ruff format --check .
-mypy                        # tipagem estrita
+mypy
 bandit -c pyproject.toml -r src
-pip-audit
 
-# Testes de BD e do broker contra serviços reais (saltados sem estas variáveis):
+# Testes contra PostgreSQL real (sem esta variável, são saltados):
 export PERIMETRO_TEST_ADMIN_DSN="host=localhost user=postgres password=... dbname=postgres"
-# Zona de scan em contentores reais (root, Docker e nftables):
-sudo env "PATH=$PATH" bash deploy/tests/compromised_worker.sh
-sudo env "PATH=$PATH" bash deploy/tests/lab_scan.sh        # scan real ao laboratório
-sudo env "PATH=$PATH" bash deploy/tests/lab_api_e2e.sh     # stack completa pela API
+
+# Painel
+cd web && npm ci && npm run lint && npm run typecheck && npm test && npm run build
 ```
+
+Os testes com contentores reais precisam de root, Docker e nftables:
+
+```bash
+sudo env "PATH=$PATH" bash deploy/tests/compromised_worker.sh  # worker comprometido
+sudo env "PATH=$PATH" bash deploy/tests/lab_scan.sh            # scan real ao laboratório
+sudo env "PATH=$PATH" bash deploy/tests/lab_api_e2e.sh         # stack completa, login e ZAP
+```
+
+O laboratório está explicado em [docs/laboratorio.md](docs/laboratorio.md).
 
 ## Instalação (auto-alojada)
 
+É preciso um IdP OIDC com MFA e um cliente confidencial para o painel. A configuração de
+referência para Keycloak está em [docs/idp.md](docs/idp.md).
+
 ```bash
-sudo bash deploy/scripts/host_prereqs.sh                 # br_netfilter (obrigatório)
-sudo python3 deploy/scripts/init_secrets.py secrets      # segredos 0600/0640 por serviço
-sudo nft -f deploy/nftables/scan-egress.nft              # egress da zona de scan
+sudo bash deploy/scripts/host_prereqs.sh             # ativa o br_netfilter
+sudo python3 deploy/scripts/init_secrets.py secrets  # gera os segredos, um por serviço
+# Substituir secrets/oidc_client_secret.txt pelo segredo do cliente criado no IdP.
+sudo nft -f deploy/nftables/scan-egress.nft          # regras de saída da zona de scan
+
+export PERIMETRO_SITE=perimetro.exemplo.pt
+export PERIMETRO_PUBLIC_ORIGIN=https://perimetro.exemplo.pt
+export PERIMETRO_ACME_EMAIL=seguranca@exemplo.pt
 export PERIMETRO_OIDC_ISSUER=https://idp.exemplo.pt/realms/perimetro
 export PERIMETRO_OIDC_JWKS_URL=$PERIMETRO_OIDC_ISSUER/protocol/openid-connect/certs
+export PERIMETRO_OIDC_CLIENT_ID=perimetro-painel
 docker compose -f deploy/compose.yaml up -d --build
+
+# Criar a primeira organização e o seu administrador (sub do utilizador no IdP):
 docker compose -f deploy/compose.yaml run --rm --entrypoint python processor \
-  -I -m perimetro.db.cli create-org "Empresa" "$PERIMETRO_OIDC_ISSUER" "<sub do admin>"
+  -I -m perimetro.db.cli create-org "Empresa" "$PERIMETRO_OIDC_ISSUER" "<sub>"
 ```
+
+## Documentação
+
+- [Plano de fases](docs/fases.md)
+- [Modelo de ameaças](docs/threat-model.md)
+- [Decisões de arquitetura (ADR)](docs/adr/README.md)
+- [Matriz OWASP ASVS 5.0 nível 2](docs/asvs-l2.md)
 
 ## Licença
 
-AGPL-3.0-only. Ver [LICENSE](LICENSE) e [SECURITY.md](SECURITY.md).
+AGPL-3.0-only. Ver [LICENSE](LICENSE). Para reportar vulnerabilidades, ver
+[SECURITY.md](SECURITY.md).

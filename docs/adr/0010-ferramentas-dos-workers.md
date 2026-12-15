@@ -8,9 +8,9 @@ terceiros que corre perto de dados hostis (respostas de servidores na Internet),
 isso a origem de cada um tem de ser verificável e reprodutível.
 
 ## Decisão
-1. **Imagem própria dos workers** (`deploy/docker/worker.Dockerfile`), separada da
+1. Imagem própria dos workers (`deploy/docker/worker.Dockerfile`), separada da
    imagem da API: os workers recebem ferramentas de scan; a API e o orquestrador não.
-2. **Proveniência fixada:**
+2. Proveniência fixada:
    - httpx v1.13.1 e nuclei v3.11.1 copiados das imagens oficiais da ProjectDiscovery,
      fixadas por digest SHA-256 (o digest cobre o binário; uma tag reescrita não muda a
      build).
@@ -19,13 +19,13 @@ isso a origem de cada um tem de ser verificável e reprodutível.
      com `-disable-update-check`: não há atualizações de templates em produção.
    - nmap do arquivo Ubuntu noble (imagem base fixada por digest).
    - O httpx oficial é um binário musl dinâmico; instala-se o pacote `musl`.
-3. **naabu fora do MVP.** O `nmap -sT -sV --top-ports` já faz a descoberta de portas
+3. naabu fora do MVP. O `nmap -sT -sV --top-ports` já faz a descoberta de portas
    em modo connect, sem `NET_RAW`. Uma ferramenta a menos é menos superfície, menos uma
    dependência a atualizar e um passo a menos por alvo. O papel `ports` executa só o
    nmap; o planeador não emite naabu e um teste garante as duas coisas. O valor
    `Tool.NAABU` mantém-se no manifesto para que planos antigos falhem de forma explícita
    (nenhum papel o aceita) em vez de falharem na validação.
-4. **Execução:** binários num diretório fixo (`/opt/perimetro/bin`), `PATH` e `HOME`
+4. Execução: binários num diretório fixo (`/opt/perimetro/bin`), `PATH` e `HOME`
    apontados para um diretório temporário por comando, rootfs read-only, utilizador
    10001, sem capabilities, bits setuid/setgid removidos na build e versões verificadas
    na própria build.
