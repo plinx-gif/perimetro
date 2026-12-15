@@ -1,0 +1,37 @@
+# Configuração do Shannon para o laboratório do Perímetro (docs/shannon.md).
+description: >-
+  Perímetro, plataforma EASM auto-alojada: painel React servido pelo Caddy, BFF FastAPI
+  com OIDC (PKCE) e sessão em cookie __Host-, API FastAPI com RBAC por organização e
+  PostgreSQL com RLS. Laboratório local com dados descartáveis; o IdP do laboratório
+  entra sem palavra-passe.
+
+rules_of_engagement: |
+  - Alvo único: https://perimetro.lab.invalid (laboratório local). Não sair deste domínio
+    nem do IdP https://idp.lab.invalid.
+  - O BFF limita pedidos (429 com Retry-After): respeitar o Retry-After.
+  - Não testar o IdP do laboratório em si; é um simulador fora de âmbito.
+
+authentication:
+  login_type: form
+  login_url: "https://perimetro.lab.invalid/auth/login"
+  credentials:
+    username: "admin-a"
+    password: "nao-usada-no-laboratorio"
+  login_flow:
+    - "Open https://perimetro.lab.invalid/auth/login and wait: the identity provider signs in automatically and redirects back to the panel"
+  success_condition:
+    type: url_contains
+    value: "perimetro.lab.invalid/"
+
+rules:
+  avoid:
+    - description: "Logout termina a sessão de teste"
+      type: url_path
+      value: "/auth/logout"
+    - description: "Segredos e material do laboratório não são código do produto"
+      type: code_path
+      value: "secrets/**"
+  focus:
+    - description: "API através do BFF"
+      type: url_path
+      value: "/api/v1"

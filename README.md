@@ -154,6 +154,7 @@ docker compose -f deploy/compose.yaml run --rm --entrypoint python processor \
 - [Modelo de ameaças](docs/threat-model.md)
 - [Decisões de arquitetura (ADR)](docs/adr/README.md)
 - [Pentest externo: âmbito, regras e laboratório](docs/pentest.md)
+- [Shannon contra o laboratório, com modelo local](docs/shannon.md)
 - [Matriz OWASP ASVS 5.0 nível 2](docs/asvs-l2.md)
 
 ## Licença
