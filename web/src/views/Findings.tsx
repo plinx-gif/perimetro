@@ -25,7 +25,10 @@ export function Findings({ org, onUnauthorized }: Props) {
           Exportar CSV
         </a>
         <a className="botao" href={urls.pdf} download>
-          Relatório PDF
+          Relatório técnico (PDF)
+        </a>
+        <a className="botao" href={urls.executive} download>
+          Relatório executivo (PDF)
         </a>
         <button type="button" onClick={reload}>
           Recarregar

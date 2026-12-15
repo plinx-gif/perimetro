@@ -216,6 +216,7 @@ export const api = {
 export const exportUrls = (org: string) => ({
   csv: `/api/v1/orgs/${safeId(org)}/findings.csv`,
   pdf: `/api/v1/orgs/${safeId(org)}/report.pdf`,
+  executive: `/api/v1/orgs/${safeId(org)}/report-executivo.pdf`,
 });
 
 /** Só aceita o URL de logout se for da própria origem ou https (nunca javascript:). */

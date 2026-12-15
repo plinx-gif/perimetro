@@ -334,11 +334,13 @@ ALLOWED_IMPORTS = {
     "datetime",
     "decimal",
     "io",
+    "textwrap",
     "typing",
     "zlib",
     "perimetro.core.sanitize",
     "perimetro.db.session",
     "perimetro.reports.data",
+    "perimetro.reports.pdf",
 }
 
 

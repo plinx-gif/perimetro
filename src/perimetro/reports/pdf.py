@@ -57,7 +57,7 @@ _GAP = 2
 
 
 @dataclass(frozen=True, slots=True)
-class _Text:
+class Text:
     font: str
     size: float
     x: float
@@ -154,33 +154,33 @@ def _summary(export: Export) -> list[str]:
     return lines
 
 
-def _layout(export: Export) -> list[list[_Text]]:
+def _layout(export: Export) -> list[list[Text]]:
     left = MARGIN
     top = PAGE_HEIGHT - MARGIN
     bottom = MARGIN + 24
     header = _row_text([title for title, _ in COLUMNS])
     generated = export.generated_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
-    pages: list[list[_Text]] = []
-    page: list[_Text] = []
+    pages: list[list[Text]] = []
+    page: list[Text] = []
     y: float = top - 14
-    page.append(_Text("F2", 15, left, y, "Perímetro · Relatório de exposição externa"))
+    page.append(Text("F2", 15, left, y, "Perímetro · Relatório de exposição externa"))
     y -= 18
-    page.append(_Text("F1", 10, left, y, f"Organização: {fit(export.organization, 80)}"))
+    page.append(Text("F1", 10, left, y, f"Organização: {fit(export.organization, 80)}"))
     y -= 13
-    page.append(_Text("F1", 10, left, y, f"Gerado em {generated} · {len(export.rows)} achados"))
+    page.append(Text("F1", 10, left, y, f"Gerado em {generated} · {len(export.rows)} achados"))
     y -= 20
     for line in _summary(export):
-        page.append(_Text("F1", 9, left, y, line))
+        page.append(Text("F1", 9, left, y, line))
         y -= 12
     y -= 10
 
     def table_header(at: float) -> float:
-        page.append(_Text("F4", TABLE_SIZE, left, at, header, preformatted=True))
+        page.append(Text("F4", TABLE_SIZE, left, at, header, preformatted=True))
         return at - ROW_HEIGHT
 
     if not export.rows:
-        page.append(_Text("F1", 10, left, y, "Sem achados registados."))
+        page.append(Text("F1", 10, left, y, "Sem achados registados."))
     else:
         y = table_header(y)
     for row in export.rows:
@@ -188,14 +188,14 @@ def _layout(export: Export) -> list[list[_Text]]:
             pages.append(page)
             page = []
             y = table_header(top - 14)
-        page.append(_Text("F3", TABLE_SIZE, left, y, _row_text(_cells(row)), preformatted=True))
+        page.append(Text("F3", TABLE_SIZE, left, y, _row_text(_cells(row)), preformatted=True))
         y -= ROW_HEIGHT
     pages.append(page)
 
     total = len(pages)
     for number, items in enumerate(pages, start=1):
         items.append(
-            _Text(
+            Text(
                 "F1",
                 7,
                 left,
@@ -205,14 +205,14 @@ def _layout(export: Export) -> list[list[_Text]]:
             )
         )
         page_label = f"Página {number} de {total}"
-        items.append(_Text("F1", 7, PAGE_WIDTH - MARGIN - 60, MARGIN - 8, page_label))
+        items.append(Text("F1", 7, PAGE_WIDTH - MARGIN - 60, MARGIN - 8, page_label))
     return pages
 
 
 # --- Serialização -------------------------------------------------------------------
 
 
-def _content_stream(items: Iterable[_Text]) -> bytes:
+def _content_stream(items: Iterable[Text]) -> bytes:
     ops = []
     for t in items:
         text = pdf_string(t.text, 1024, collapse=not t.preformatted)
@@ -232,7 +232,7 @@ def _utf16_hex(text: str) -> bytes:
     return b"<FEFF" + text.encode("utf-16-be").hex().upper().encode("ascii") + b">"
 
 
-def write_pdf(pages: Sequence[Sequence[_Text]], title: str) -> bytes:
+def write_pdf(pages: Sequence[Sequence[Text]], title: str) -> bytes:
     objects: list[bytes] = []
 
     def add(body: bytes) -> int:

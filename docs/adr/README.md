@@ -24,3 +24,4 @@ substitui-se por outra que a declare obsoleta.
 | [0016](0016-agendamento-de-scans.md) | Agendamento de scans com as mesmas regras de um pedido manual | Aceite |
 | [0017](0017-tls-e-cabecalhos.md) | Verificações de TLS e cabeçalhos HTTP a partir do httpx | Aceite |
 | [0018](0018-alertas.md) | Alertas por email e webhook, com controlo de SSRF e segredo selado | Aceite |
+| [0019](0019-relatorio-executivo.md) | Relatório executivo em PDF: situação, 10 ações principais e evolução | Aceite |

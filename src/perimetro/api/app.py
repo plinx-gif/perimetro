@@ -49,6 +49,7 @@ from perimetro.notifier.guard import UnsafeDestinationError, validate_webhook_ur
 from perimetro.notifier.send import valid_email
 from perimetro.reports.csv_export import render_csv
 from perimetro.reports.data import MAX_EXPORT_ROWS, Export, load_export
+from perimetro.reports.executive import load_executive, render_executive
 from perimetro.reports.pdf import MAX_PDF_ROWS, render_pdf
 
 
@@ -726,6 +727,25 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
             export = load_export(conn, MAX_PDF_ROWS)
             audit(conn, request, org_id, actor, "export.pdf", f"{len(export.rows)} achados")
         return _download(render_pdf(export), "application/pdf", export, "pdf")
+
+    @app.get("/v1/orgs/{org_id}/report-executivo.pdf")
+    def export_executive(org_id: OrgId, actor: ActorDep, request: Request) -> Response:
+        with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
+            report = load_executive(conn)
+            audit(
+                conn,
+                request,
+                org_id,
+                actor,
+                "export.executivo",
+                f"{len(report.open_findings)} em aberto",
+            )
+        name = f"perimetro-executivo-{report.generated_at.strftime('%Y%m%d')}.pdf"
+        return Response(
+            content=render_executive(report),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
 
     return app
 

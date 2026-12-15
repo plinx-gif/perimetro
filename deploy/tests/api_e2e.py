@@ -18,6 +18,7 @@ import os
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -387,6 +388,17 @@ def main() -> int:
         and report.content.startswith(b"%PDF-1.7")
         and report.content.rstrip().endswith(b"%%EOF"),
         "relatório PDF gerado",
+    )
+    executive = c.get(f"/v1/orgs/{org}/report-executivo.pdf", headers=auth("admin-a"))
+    first_page = b""
+    if executive.status_code == 200 and b"stream\n" in executive.content:
+        start = executive.content.index(b"stream\n") + 7
+        first_page = zlib.decompressobj().decompress(executive.content[start:])
+    check(
+        executive.content.startswith(b"%PDF-1.7")
+        and b"Bloquear o acesso a /.git" in first_page
+        and b"alvo.example.com:" in first_page,
+        "relatório executivo com a ação para o /.git exposto",
     )
     other_csv = c.get(f"/v1/orgs/{other}/findings.csv", headers=auth("admin-b")).content
     check(b"alvo.example.com" not in other_csv, "CSV de outra organização sem achados alheios")

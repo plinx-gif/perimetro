@@ -626,7 +626,7 @@ def test_exports_enforce_membership(
     api: tuple[TestClient, Database, FakeTxt], export_world: dict[str, Any]
 ) -> None:
     client = api[0]
-    for path in ("findings.csv", "report.pdf"):
+    for path in ("findings.csv", "report.pdf", "report-executivo.pdf"):
         url = f"/v1/orgs/{export_world['b']}/{path}"
         assert client.get(url).status_code == 401
         assert client.get(url, headers=_auth("viewer_a")).status_code == 404
@@ -878,3 +878,22 @@ def test_webhooks_need_the_alert_key_and_lab_names_need_lab_mode(
         assert r.status_code == 201, r.text
         assert client.delete(f"{url}/{r.json()['id']}", headers=_auth("admin_a")).status_code == 204
     db.close()
+
+
+def test_executive_report_is_tenant_scoped_and_audited(
+    api: tuple[TestClient, Database, FakeTxt], export_world: dict[str, Any]
+) -> None:
+    client, db, _ = api
+    r = client.get(f"/v1/orgs/{export_world['a']}/report-executivo.pdf", headers=_auth("viewer_a"))
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/pdf"
+    assert r.headers["content-disposition"].startswith('attachment; filename="perimetro-executivo-')
+    text = zlib.decompressobj().decompress(r.content[r.content.index(b"stream\n") + 7 :])
+    assert b"Bloquear o acesso a /.git" in text
+    assert b"www.exporta-a.pt:443" in text
+    assert b"exporta-b" not in text
+    with db.tenant(export_world["a"]) as conn:
+        rows = conn.execute(
+            "SELECT target FROM perimetro.audit_log WHERE action = 'export.executivo'"
+        ).fetchall()
+    assert rows == [{"target": "1 em aberto"}]

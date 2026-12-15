@@ -28,6 +28,7 @@ describe("safeId", () => {
 
   it("protege os URL de exportação", () => {
     expect(exportUrls(ORG).csv).toBe(`/api/v1/orgs/${ORG}/findings.csv`);
+    expect(exportUrls(ORG).executive).toBe(`/api/v1/orgs/${ORG}/report-executivo.pdf`);
     expect(() => exportUrls("../../auth/logout")).toThrow(ApiError);
   });
 });
