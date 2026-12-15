@@ -26,7 +26,9 @@ tar -xjf "$work/gvisor.tar.bz2" -C "$work/x" --no-same-owner
 install -m 0755 "$work/x/runsc" "$PREFIX/runsc"
 install -d -m 0755 "$PREFIX/gvisor-bin"
 install -m 0755 "$work"/x/gvisor-bin/* "$PREFIX/gvisor-bin/"
-"$PREFIX/runsc" --version | head -1
+# Sem pipe para o head: com pipefail, o SIGPIPE do runsc fazia falhar o script (rc 141).
+version="$("$PREFIX/runsc" --version)"
+echo "${version%%$'\n'*}"
 
 # Junta o runtime à configuração existente do Docker, sem apagar outras opções.
 conf=/etc/docker/daemon.json
