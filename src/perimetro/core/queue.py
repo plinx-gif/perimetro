@@ -75,7 +75,12 @@ def decode[T: BaseModel](raw: bytes | str, model: type[T], limit: int = MAX_MESS
     data = raw.encode() if isinstance(raw, str) else raw
     if len(data) > limit:
         raise ValueError("mensagem demasiado grande")
-    parsed: Any = json.loads(data)
+    try:
+        parsed: Any = json.loads(data)
+    except RecursionError:
+        # JSON aninhado em profundidade ("[[[[..."): sem isto, a exceção não era
+        # ValueError e derrubava o ciclo do serviço (mensagem venenosa).
+        raise ValueError("mensagem aninhada demais") from None
     return model.model_validate(parsed)
 
 

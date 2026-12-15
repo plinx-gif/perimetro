@@ -180,7 +180,8 @@ def _tls(value: object) -> TlsInfo | None:
     if value.get("probe_status") is False:
         return None
     version = value.get("tls_version")
-    if version not in TLS_VERSIONS:
+    # isinstance antes do "in": uma lista ou um objeto no JSON dava TypeError.
+    if not isinstance(version, str) or version not in TLS_VERSIONS:
         raise ScanOutputError("versão TLS desconhecida")
     raw_after = value.get("not_after")
     try:
@@ -254,7 +255,7 @@ def parse_nuclei(data: bytes, expected_ip: str) -> list[NucleiMatch]:
         if not isinstance(info, dict):
             raise ScanOutputError("info em falta no nuclei")
         severity = info.get("severity")
-        if severity not in SEVERITIES:
+        if not isinstance(severity, str) or severity not in SEVERITIES:
             raise ScanOutputError("severidade inválida")
         classification = info.get("classification") or {}
         if not isinstance(classification, dict):

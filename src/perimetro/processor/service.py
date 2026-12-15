@@ -62,6 +62,15 @@ def handle_message(  # noqa: PLR0913 - argumentos só por nome
                 extra={"job_id": message.job_id, "erro": type(exc).__name__},
             )
             return "erro"
+        except Exception as exc:  # noqa: BLE001 - última barreira, ver ADR 0025
+            # Um erro inesperado com uma mensagem não pode parar o processador, que
+            # serve todas as organizações. A transação já foi desfeita; o scan acaba
+            # marcado como falhado pelo fail_stale_scans.
+            log.error(  # noqa: TRY400
+                "erro inesperado ao processar resultado",
+                extra={"job_id": message.job_id, "erro": type(exc).__name__},
+            )
+            return "erro"
         log.info(
             "resultado processado",
             extra={

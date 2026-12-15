@@ -96,7 +96,7 @@ def _json(response: httpx.Response) -> dict[str, Any]:
         raise OidcError("resposta do IdP demasiado grande")
     try:
         data = response.json()
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise OidcError("resposta do IdP não é JSON") from exc
     if not isinstance(data, dict):
         raise OidcError("resposta do IdP inválida")

@@ -159,8 +159,7 @@ def run_once(db: Database, broker: Broker, cfg: Config) -> uuid.UUID | None:
         broker.rpush(EGRESS_QUEUE, encode(EgressMessage(token=planned.token, action="revoke")))
         _fail(db, org, job, str(exc))
         return job
-    ack = json.loads(broker.get(f"{ACK_PREFIX}{job}") or b"{}")
-    refused = list(ack.get("refused_cooldown") or [])
+    refused = _refused_from_ack(broker.get(f"{ACK_PREFIX}{job}"))
     if refused:
         with db.tenant(org) as conn:
             _audit(conn, org, "scan.ips_em_pausa_24h", job, {"ips": refused[:50]})
@@ -169,6 +168,19 @@ def run_once(db: Database, broker: Broker, cfg: Config) -> uuid.UUID | None:
         extra={"job_id": str(job), "passos": [t.value for t in sent], "em_pausa": len(refused)},
     )
     return job
+
+
+def _refused_from_ack(raw: bytes | str | None) -> list[str]:
+    """IPs em pausa de 24 h, lidos da confirmação do egress. A confirmação vem do broker:
+    qualquer forma inesperada conta como "nenhum" (só alimenta a auditoria)."""
+    try:
+        ack = json.loads(raw or b"{}")
+    except (ValueError, RecursionError):
+        return []
+    refused = ack.get("refused_cooldown") if isinstance(ack, dict) else None
+    if not isinstance(refused, list):
+        return []
+    return [str(ip)[:45] for ip in refused if isinstance(ip, str)]
 
 
 def _lab_networks() -> tuple[IPNetwork, ...]:

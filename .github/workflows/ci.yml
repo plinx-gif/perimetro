@@ -68,10 +68,11 @@ jobs:
         run: bandit -q -c pyproject.toml -r src
       - name: pytest
         run: pytest -rs
-      - name: fuzzing da API (Schemathesis, mais exemplos por operação)
+      - name: fuzzing da API e dos parsers (Schemathesis e Hypothesis, mais exemplos)
         env:
           PERIMETRO_FUZZ_EXAMPLES: "150"
-        run: pytest -q tests/test_api_fuzz.py
+          PERIMETRO_FUZZ_PARSER_EXAMPLES: "1000"
+        run: pytest -q tests/test_api_fuzz.py tests/test_fuzz_parsers.py
       - name: exceções de segurança válidas e dentro da validade
         run: python tools/security_exceptions.py check
       - name: pip-audit (SCA)

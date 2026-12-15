@@ -307,6 +307,8 @@ def test_service_drops_garbage_and_processes_valid_messages(db: Database) -> Non
 
     assert handle_message(db, KEYRING, MASTER, b"{lixo") == "invalida"
     assert handle_message(db, KEYRING, MASTER, b'{"job_id": "x"}') == "invalida"
+    # ADR 0025: JSON aninhado em profundidade é descartado, não derruba o serviço.
+    assert handle_message(db, KEYRING, MASTER, b"[" * 50_000) == "invalida"
     scan = _scan(db, tools=(m.Tool.NMAP,))
     raw = _msg(scan, m.Tool.NMAP, NMAP).model_dump_json().encode()
     assert handle_message(db, KEYRING, MASTER, raw) == "ok"
@@ -332,3 +334,19 @@ def test_service_retries_when_db_is_down(db: Database) -> None:
     finally:
         service.process_result = original
     assert len(calls) == service.RETRIES
+
+
+def test_service_survives_unexpected_errors(db: Database) -> None:
+    from perimetro.processor import service
+
+    def broken(*_a: object, **_k: object) -> object:
+        raise TypeError("inesperado")
+
+    scan = _scan(db, tools=(m.Tool.NMAP,))
+    raw = _msg(scan, m.Tool.NMAP, NMAP).model_dump_json().encode()
+    original = service.process_result
+    service.process_result = broken  # type: ignore[assignment]
+    try:
+        assert service.handle_message(db, KEYRING, MASTER, raw) == "erro"
+    finally:
+        service.process_result = original

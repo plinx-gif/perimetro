@@ -30,3 +30,4 @@ substitui-se por outra que a declare obsoleta.
 | [0022](0022-identidade-visual-dos-relatorios.md) | Identidade visual dos relatórios: IBM Plex Sans e JetBrains Mono embutidas, sem HTML | Aceite |
 | [0023](0023-sbom-e-imagens-assinadas.md) | SBOM CycloneDX e imagens assinadas com chave própria, sem registo público | Aceite |
 | [0024](0024-fuzzing-da-api-e-autenticacao-primeiro.md) | Fuzzing da API com Schemathesis; 401 antes de qualquer validação do pedido | Aceite |
+| [0025](0025-fuzzing-dos-parsers-e-mensagens-venenosas.md) | Fuzzing dos parsers com Hypothesis; mensagens aninhadas ou com tipos inesperados deixam de derrubar serviços | Aceite |

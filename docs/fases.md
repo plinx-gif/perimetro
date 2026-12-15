@@ -39,7 +39,7 @@ fechar. Não substitui um pentest feito por terceiros (passo 3.6).
 | Passo | Conteúdo | Como se prova |
 | --- | --- | --- |
 | 3.1 | Fuzzing da API pela especificação OpenAPI (Schemathesis): pedidos gerados a partir do esquema, com e sem sessão, e com a sessão de outra organização | Feito (ADR 0024). Encontrou 422 a anónimos antes da autenticação e um contrato incompleto; ambos corrigidos, com teste de regressão |
-| 3.2 | Fuzzing dos parsers e leitores (XML do nmap, JSONL do httpx e do nuclei, leitor TrueType, CSV e PDF) com Hypothesis | Nenhuma exceção não tratada, com limites de tempo e de memória |
+| 3.2 | Fuzzing dos parsers e leitores (XML do nmap, JSONL do httpx e do nuclei, mensagens das filas, leitor TrueType, CSV e PDF) com Hypothesis | Feito (ADR 0025). Encontrou mensagens aninhadas e tipos inesperados que derrubavam serviços; corrigido, com testes de regressão |
 | 3.3 | Auditoria de configuração: testssl.sh ao Caddy, CIS Docker Benchmark (docker-bench-security) ao anfitrião e aos contentores, OpenSSF Scorecard e OSV-Scanner ao repositório | Relatórios no CI; cada achado corrigido ou justificado por escrito |
 | 3.4 | Ataques dirigidos no laboratório: sqlmap e ffuf à API pelo BFF, nuclei contra o painel, tokens de outro emissor, sessões trocadas entre organizações | Sem achados por rever |
 | 3.5 | Riscos residuais: limite de pedidos por IP e por sessão no BFF; gVisor (runsc) como runtime opcional dos workers | Testes de carga; teste de worker comprometido também com runsc |

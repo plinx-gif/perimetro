@@ -46,7 +46,7 @@ def parse_kev(raw: bytes, previous_count: int | None = None) -> KevCatalog:
         raise FeedValidationError("feed KEV acima do limite")
     try:
         catalog = KevCatalog.model_validate(json.loads(raw))
-    except (ValueError, ValidationError) as exc:
+    except (ValueError, ValidationError, RecursionError) as exc:
         raise FeedValidationError(f"feed KEV inválido: {exc}") from exc
     if catalog.count != len(catalog.vulnerabilities):
         raise FeedValidationError("contagem do KEV não coincide com as entradas")
