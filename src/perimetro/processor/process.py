@@ -23,9 +23,9 @@ import hashlib
 import json
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Protocol
 
 import psycopg
@@ -41,10 +41,12 @@ from perimetro.intel.scoring import (
     Exposure,
     FindingInput,
     NonCveRule,
+    Priority,
     prioritize,
 )
 from perimetro.scanners.jsonl_parsers import NucleiMatch, parse_httpx, parse_nuclei
 from perimetro.scanners.nmap_parser import parse_nmap_xml
+from perimetro.scanners.web_checks import WebIssue, evaluate
 
 log = logging.getLogger("perimetro.processor")
 
@@ -234,6 +236,48 @@ class _Writer:
             )
         )
         key = (self.org, target.hostname, target.ip, match.port, match.template_id, cve or "")
+        evidence = {
+            "template": match.template_id,
+            "nome": match.name,
+            "gravidade": match.severity,
+            "url": match.matched_at,
+            "tags": list(match.tags),
+            "extraido": list(match.extracted),
+        }
+        self._store(
+            service_id, key, cve, match.template_id, priority, intel, match.cvss_score, evidence
+        )
+
+    def web_issue(self, target: m.Target, asset: uuid.UUID, port: int, issue: WebIssue) -> None:
+        """Achado de TLS ou cabeçalhos HTTP, produzido pelo httpx."""
+        service_id = self.service(asset, port)
+        priority = prioritize(
+            FindingInput(
+                cve=None,
+                exposure=_exposure(port),
+                confidence=Confidence.VALIDATED,
+                non_cve_rule=issue.rule_class,
+            )
+        )
+        # "httpx" na chave: nunca colide com um template do nuclei com o mesmo nome.
+        key = (self.org, target.hostname, target.ip, port, issue.rule, "", "httpx")
+        evidence = {"verificacao": issue.rule, "nome": issue.name, "detalhe": issue.detail}
+        self._store(
+            service_id, key, None, issue.rule, priority, CveIntel(), None, evidence, "httpx"
+        )
+
+    def _store(  # noqa: PLR0913, PLR0917
+        self,
+        service_id: uuid.UUID,
+        key: tuple[object, ...],
+        cve: str | None,
+        rule: str,
+        priority: Priority,
+        intel: CveIntel,
+        cvss: float | None,
+        evidence: Mapping[str, object],
+        source_tool: str = "nuclei",
+    ) -> None:
         dedup = hashlib.sha256("|".join(map(str, key)).encode()).hexdigest()
         before = self.conn.execute(
             "SELECT status FROM perimetro.findings WHERE org_id = %s AND dedup_key = %s FOR UPDATE",
@@ -242,8 +286,9 @@ class _Writer:
         row = self.conn.execute(
             "INSERT INTO perimetro.findings (org_id, service_id, dedup_key, cve, rule, "
             "confidence, tier, score, rationale, epss, epss_date, cvss, cvss_version, "
-            "kev_version) VALUES (%s, %s, %s, %s, %s, 'validado', %s, %s, %s, %s, %s, %s, "
-            "%s, %s) ON CONFLICT (org_id, dedup_key) DO UPDATE SET last_seen = now(), "
+            "kev_version, source_tool) VALUES (%s, %s, %s, %s, %s, 'validado', %s, %s, %s, "
+            "%s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, dedup_key) DO UPDATE SET "
+            "last_seen = now(), "
             "tier = EXCLUDED.tier, score = EXCLUDED.score, rationale = EXCLUDED.rationale, "
             "epss = EXCLUDED.epss, epss_date = EXCLUDED.epss_date, "
             "status = CASE WHEN findings.status = 'corrigido' THEN 'reaberto' "
@@ -253,31 +298,21 @@ class _Writer:
                 service_id,
                 dedup,
                 cve,
-                match.template_id,
+                rule,
                 priority.tier,
                 priority.score,
                 json.dumps(list(priority.rationale)),
                 intel.epss,
                 intel.epss_date,
-                match.cvss_score,
-                "3.1" if match.cvss_score is not None else None,
+                cvss,
+                "3.1" if cvss is not None else None,
                 intel.kev_version,
+                source_tool,
             ),
         ).fetchone()
         finding_id = _returned_id(row)
         self._observe(finding_id, None if before is None else str(before["status"]))
-        evidence = json.dumps(
-            {
-                "template": match.template_id,
-                "nome": match.name,
-                "gravidade": match.severity,
-                "url": match.matched_at,
-                "tags": list(match.tags),
-                "extraido": list(match.extracted),
-            },
-            ensure_ascii=False,
-        ).encode()
-        self.findings.append((finding_id, evidence))
+        self.findings.append((finding_id, json.dumps(evidence, ensure_ascii=False).encode()))
 
     def _observe(self, finding_id: uuid.UUID, previous: str | None) -> None:
         """Regista que o achado foi visto neste scan e o que mudou em relação ao anterior."""
@@ -309,10 +344,13 @@ def _apply(writer: _Writer, tool: m.Tool, target: m.Target, raw: bytes) -> None:
                     cpes=svc.cpes,
                 )
     elif tool is m.Tool.HTTPX:
+        now = datetime.now(UTC)
         for obs in parse_httpx(raw, target.ip):
             writer.service(
                 asset, obs.port, service=obs.scheme, product=obs.webserver, authoritative=False
             )
+            for issue in evaluate(obs, target.hostname, now):
+                writer.web_issue(target, asset, obs.port, issue)
     elif tool is m.Tool.NUCLEI:
         for match in parse_nuclei(raw, target.ip):
             if match.severity != "info":  # informativos não são achados

@@ -6,6 +6,7 @@ sem falhas e a ferramenta de origem analisou mesmo aquele alvo.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterator
 
@@ -185,3 +186,40 @@ def test_changes_are_isolated_per_organization(db: Database) -> None:
     # O scan de A não mexe nos achados de B, mesmo com o mesmo alvo e as mesmas regras.
     assert _status(db, b) == {CVE: "aberto", GIT: "aberto"}
     assert _one(db, b.org, "SELECT count(*) FROM perimetro.finding_events") == 2
+
+
+def _httpx(headers: dict[str, str]) -> bytes:
+    return json.dumps(
+        {"host": IP, "port": "443", "scheme": "https", "status_code": 200, "header": headers}
+    ).encode()
+
+
+HTTPX = (m.Tool.HTTPX,)
+WEAK = _httpx({})
+STRONG = _httpx(
+    {
+        "strict_transport_security": "max-age=31536000",
+        "content_security_policy": "default-src 'self'",
+    }
+)
+
+
+def test_web_findings_come_from_httpx_and_only_httpx_fixes_them(db: Database) -> None:
+    first = _scan(db, tools=HTTPX)
+    assert _run(db, _msg(first, m.Tool.HTTPX, WEAK)) == "ok"
+    assert _status(db, first) == {"http-csp-em-falta": "aberto", "http-hsts-em-falta": "aberto"}
+    assert _one(
+        db, first.org, "SELECT array_agg(DISTINCT source_tool) FROM perimetro.findings"
+    ) == ["httpx"]
+    assert _one(db, first.org, "SELECT array_agg(DISTINCT tier) FROM perimetro.findings") == ["P4"]
+    # Um scan só com nuclei ao mesmo alvo não prova nada sobre cabeçalhos.
+    second = _next(db, first, NUC)
+    assert _run(db, _msg(second, m.Tool.NUCLEI, NOTHING)) == "ok"
+    assert set(_status(db, first).values()) == {"aberto"}
+    # O cliente corrige: o httpx volta a ver o alvo e os cabeçalhos estão lá.
+    third = _next(db, first, HTTPX)
+    assert _run(db, _msg(third, m.Tool.HTTPX, STRONG)) == "ok"
+    assert _events(db, third) == [
+        ("corrigido", "http-csp-em-falta"),
+        ("corrigido", "http-hsts-em-falta"),
+    ]

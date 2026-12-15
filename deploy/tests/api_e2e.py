@@ -162,8 +162,9 @@ def changes_test(c: httpx.Client, org: str, domain_id: str, first_scan: str, che
         print("alterações do 2.º scan:", second)
         check(
             [(x["kind"], x["rule"]) for x in second["changes"] if x["rule"] == "git-config"]
-            == [("corrigido", "git-config")],
-            "2.º scan: git-config corrigido pelo cliente aparece como corrigido",
+            == [("corrigido", "git-config")]
+            and second["corrigidos"] == 1,
+            "2.º scan: só o git-config, corrigido pelo cliente, aparece como corrigido",
         )
         findings = c.get(f"/v1/orgs/{org}/findings", headers=auth("admin-a")).json()
         check(
@@ -275,6 +276,18 @@ def main() -> int:
     check(
         any(f["rule"] == "git-config" and f["tier"] == "P1" for f in findings),
         "/.git/config exposto encontrado como P1",
+    )
+    web = {f["rule"]: f["tier"] for f in findings}
+    expected_web = {
+        "tls-certificado-autoassinado": "P3",
+        "tls-certificado-a-expirar": "P3",  # o certificado do lab vale 2 dias
+        "http-hsts-em-falta": "P4",
+        "http-csp-em-falta": "P4",
+    }
+    check(
+        all(web.get(rule) == tier for rule, tier in expected_web.items())
+        and "tls-nome-nao-coincide" not in web,
+        f"verificações de TLS e cabeçalhos pelo httpx real ({sorted(web)})",
     )
     check(
         c.get(f"/v1/orgs/{other}/findings", headers=auth("admin-b")).json() == [],

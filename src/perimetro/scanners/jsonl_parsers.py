@@ -18,7 +18,8 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -38,6 +39,20 @@ _TAG_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,31}$")
 _CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,7}$")
 
 
+TLS_VERSIONS = frozenset({"ssl30", "tls10", "tls11", "tls12", "tls13"})
+MAX_SAN = 100
+
+
+@dataclass(frozen=True, slots=True)
+class TlsInfo:
+    version: str  # um de TLS_VERSIONS (versão negociada, a melhor que o servidor aceita)
+    not_after: datetime
+    self_signed: bool
+    subject_cn: str
+    subject_an: tuple[str, ...]
+    issuer_cn: str
+
+
 @dataclass(frozen=True, slots=True)
 class HttpObservation:
     ip: str
@@ -47,6 +62,13 @@ class HttpObservation:
     title: str
     webserver: str
     technologies: tuple[str, ...]
+    tls: TlsInfo | None = None
+    # Cabeçalhos de resposta relevantes (nome em minúsculas -> valor limpo e truncado).
+    headers: dict[str, str] = field(default_factory=dict)
+
+
+# Só estes cabeçalhos são guardados; o resto da resposta não interessa e não se retém.
+KEPT_HEADERS = ("strict_transport_security", "content_security_policy")
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,9 +163,54 @@ def parse_httpx(data: bytes, expected_ip: str) -> list[HttpObservation]:
                 title=clean_text(row.get("title"), 256),
                 webserver=clean_text(row.get("webserver"), 256),
                 technologies=tuple(dict.fromkeys(clean_text(t, 64) for t in tech[:32] if t)),
+                tls=_tls(row.get("tls")) if scheme == "https" else None,
+                headers=_headers(row.get("header")),
             )
         )
     return out
+
+
+def _tls(value: object) -> TlsInfo | None:
+    """Dados TLS do httpx (-tls-grab). Ausentes: None. Presentes mas malformados:
+    rejeita o passo (fail closed)."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ScanOutputError("tls tem de ser um objeto")
+    if value.get("probe_status") is False:
+        return None
+    version = value.get("tls_version")
+    if version not in TLS_VERSIONS:
+        raise ScanOutputError("versão TLS desconhecida")
+    raw_after = value.get("not_after")
+    try:
+        not_after = datetime.fromisoformat(str(raw_after).replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ScanOutputError("validade do certificado inválida") from exc
+    if not_after.tzinfo is None:
+        not_after = not_after.replace(tzinfo=UTC)
+    san = value.get("subject_an") or []
+    if not isinstance(san, list):
+        raise ScanOutputError("subject_an tem de ser uma lista")
+    self_signed = value.get("self_signed", False)
+    if not isinstance(self_signed, bool):
+        raise ScanOutputError("self_signed tem de ser booleano")
+    return TlsInfo(
+        version=str(version),
+        not_after=not_after,
+        self_signed=self_signed,
+        subject_cn=clean_text(value.get("subject_cn"), 253),
+        subject_an=tuple(clean_text(n, 253).lower() for n in san[:MAX_SAN] if isinstance(n, str)),
+        issuer_cn=clean_text(value.get("issuer_cn"), 253),
+    )
+
+
+def _headers(value: object) -> dict[str, str]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ScanOutputError("header tem de ser um objeto")
+    return {k: clean_text(value[k], 512) for k in KEPT_HEADERS if isinstance(value.get(k), str)}
 
 
 def redact(value: object) -> str:

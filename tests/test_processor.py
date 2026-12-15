@@ -162,6 +162,10 @@ def test_full_scan_writes_services_findings_and_closes_job(db: Database) -> None
             "scheme": "https",
             "status_code": 200,
             "webserver": "nginx/1.18.0",
+            "header": {
+                "strict_transport_security": "max-age=31536000",
+                "content_security_policy": "default-src 'self'",
+            },
         }
     ).encode()
     assert _run(db, _msg(scan, m.Tool.HTTPX, httpx)) == "ok"

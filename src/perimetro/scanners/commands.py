@@ -127,6 +127,7 @@ def httpx_probe(manifest: Manifest, hostname: str, ip: str, port: int = 443) -> 
             "-silent",
             "-no-color",
             "-tls-grab",
+            "-irh",  # cabeçalhos de resposta no JSON (HSTS, CSP); o parser só guarda esses
             "-title",
             "-tech-detect",
             "-status-code",
