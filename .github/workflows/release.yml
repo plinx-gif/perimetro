@@ -89,5 +89,12 @@ jobs:
         run: |
           cp deploy/release/cosign.pub "$RUNNER_TEMP/sbom/cosign.pub"
           (cd "$RUNNER_TEMP/sbom" && sha256sum ./*.json imagens.txt cosign.pub > SHA256SUMS)
-          gh release create "$TAG" --verify-tag --title "Perímetro $TAG" \
-            --notes-file "docs/releases/$TAG.md" "$RUNNER_TEMP"/sbom/*
+          # A Release pode já existir, se a tag foi criada pela interface do GitHub
+          # (Releases > Draft a new release): nesse caso completa-a.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Perímetro $TAG" --notes-file "docs/releases/$TAG.md"
+            gh release upload "$TAG" --clobber "$RUNNER_TEMP"/sbom/*
+          else
+            gh release create "$TAG" --verify-tag --title "Perímetro $TAG" \
+              --notes-file "docs/releases/$TAG.md" "$RUNNER_TEMP"/sbom/*
+          fi
