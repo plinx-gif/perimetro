@@ -11,7 +11,7 @@ estrito, bandit, Semgrep, CodeQL, gitleaks, pip-audit) e revisão de código.
 | 1c | Orquestrador, broker de scan com ACL por papel, workers por função em contentores endurecidos, controlador de egress, resolver endurecido | Worker comprometido em contentores reais no CI (38 tentativas bloqueadas e visíveis nos contadores nftables), caos DNS, ponta a ponta | Feita |
 | 1d | Ferramentas nos workers (versões e digests fixos), laboratório Docker, processador, stack completa no Compose, exportação CSV e PDF sem rede, BFF com OIDC e PKCE, painel React, Caddy com TLS | ZAP passivo ao painel e ativo e autenticado à API sem avisos por rever; login, CSRF e IDOR testados ponta a ponta | Feita |
 | 2 | Diferenças entre scans, agendamento, alertas, TLS e cabeçalhos, relatórios executivos, retenção e backups | v1.0 com SBOM e imagens assinadas | Feita (v1.0.0) |
-| 3 | Validação adversarial com ferramentas abertas e fecho de riscos residuais | v1.1 sem achados por rever e pacote para pentest externo | Em curso (plano abaixo) |
+| 3 | Validação adversarial com ferramentas abertas e fecho de riscos residuais | v1.1 sem achados por rever e pacote para pentest externo | Feita (v1.1.0) |
 
 ## Fase 2, passo a passo
 
@@ -44,7 +44,7 @@ fechar. Não substitui um pentest feito por terceiros (passo 3.6).
 | 3.4 | Ataques dirigidos no laboratório: tokens forjados, troca de organização, sqlmap à API, ffuf e nuclei ao painel | Feito (ADR 0027). Nenhuma falha de segurança; dois ajustes ao Caddy (404 em caminhos ocultos e X-Permitted-Cross-Domain-Policies) |
 | 3.5 | Riscos residuais: limite de pedidos por IP e por sessão no BFF; gVisor (runsc) como runtime opcional dos workers | Feito. Limite de pedidos (ADR 0028), com 429 provado no E2E; gVisor opcional (ADR 0029), worker comprometido 43/43 também com runsc no CI |
 | 3.6 | Pacote para pentest externo: âmbito, regras de envolvimento, laboratório e contas de teste | Feito: `docs/pentest.md`, `deploy/lab/pentest.sh` (laboratório com login real no browser, contas admin, analyst, viewer, outra organização e sem MFA) e `db.cli add-member` |
-| 3.7 | Versão 1.1 com tudo o que saiu desta fase | Release assinada e verificada |
+| 3.7 | Versão 1.1 com tudo o que saiu desta fase | Revisão de fecho feita (modelo de ameaças, ASVS, README, notas em `docs/releases/v1.1.0.md`); Release assinada e verificada pelo workflow `release` |
 
 ## Rastreabilidade das 8 lacunas da revisão red team
 

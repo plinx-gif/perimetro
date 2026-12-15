@@ -2,7 +2,7 @@
 
 Critério de aceitação do Perímetro (especificação, "OWASP ASVS 5.0 nível 2"). Esta
 matriz está organizada por capítulo e área de controlo, com a evidência (teste, ficheiro
-ou ADR) que a comprova. Estado no fecho da fase 2 (15/12/2026).
+ou ADR) que a comprova. Estado no fecho da fase 3 (15/12/2026).
 
 Estados: Feito (implementado e testado), Parcial (parte implementada; falta o
 indicado), Fase X (ainda não existe o componente), N/A (não aplicável).
@@ -20,6 +20,7 @@ indicado), Fase X (ainda não existe o componente), N/A (não aplicável).
 | V2 | Limites anti-abuso (24 h por IP, pps, tetos de alvos e wildcard, 20 scans por dia por organização) | Feito | `egress/controller.py`, `orchestrator/planner.py`, `api/app.py`, `tests/test_scan_zone.py`, `tests/test_api.py`; limite de pedidos no BFF por IP, sessão e login (ADR 0028, `tests/test_ratelimit.py`, `tests/test_bff.py`, `bff_e2e.py`) | Proteção volumétrica (fora da aplicação) |
 | V3 Frontend web | CSP estrita com Trusted Types, HSTS, COOP/CORP, sem scripts inline; React sem sinks de XSS (ESLint e teste) | Feito | ADR 0014, `deploy/caddy/Caddyfile`, `web/eslint.config.js`, `web/src/security.test.ts`, `deploy/tests/bff_e2e.py`, `deploy/tests/zap_baseline.sh` | Verificação de violações de CSP num browser real |
 | V4 API e serviços web | Sem documentação pública da API, respostas sem detalhe interno | Feito | `openapi_url=None`, `test_openapi_docs_are_disabled` | |
+| V4 | Contrato da API respeitado com qualquer entrada e qualquer papel; autenticação antes da validação | Feito | ADR 0024, `tests/test_api_fuzz.py` (Schemathesis), sqlmap e tokens forjados no laboratório (ADR 0027) | |
 | V5 Ficheiros | Upload de ficheiros | N/A | Não há uploads | |
 | V6 Autenticação | Delegada num IdP OIDC com MFA obrigatória | Feito | ADR 0007, `api/auth.py`, `test_rejects_without_mfa`, configuração de referência em `docs/idp.md`, `bff_e2e.py` (sem MFA não entra) | |
 | V7 Sessões | Cookie `__Host-` HttpOnly, Secure, SameSite=Strict; 30 min inativa, 8 h no máximo; novo identificador em cada login; sessão guardada como hash e payload cifrado | Feito | ADR 0013, `bff/sessions.py`, `tests/test_bff.py` | |
@@ -33,7 +34,8 @@ indicado), Fase X (ainda não existe o componente), N/A (não aplicável).
 | V11 | Comparações em tempo constante | Feito | `verification.check_challenge` (`hmac.compare_digest`) | |
 | V12 Comunicações | TLS na fronteira com certificado ACME e HSTS de 2 anos (Caddy: TLS 1.2 e 1.3, só cifras AEAD) | Feito | ADR 0014, `deploy/caddy/Caddyfile`, `deploy/tests/bff_e2e.py` | O tráfego interno (BD, broker) não usa TLS: fica em redes Docker internas, sem saída |
 | V13 Configuração | Segredos fora do código, ficheiros 0600/0640, Docker secrets | Feito | `deploy/scripts/init_secrets.py`, gitleaks no CI | Gestor de segredos externo (depois do MVP) |
-| V13 | Contentores endurecidos (read-only, sem capabilities, sem root, sem socket Docker) | Feito | `tests/test_compose_policy.py`, `deploy/tests/compromised_worker.sh` | |
+| V13 | Contentores endurecidos (read-only, sem capabilities, sem root, sem socket Docker, limites de CPU e memória) | Feito | `tests/test_compose_policy.py`, `deploy/tests/compromised_worker.sh` (runc e gVisor), CIS Docker Benchmark (ADR 0026) | |
+| V12 Comunicações seguras | TLS 1.2+ com cifras fortes, HSTS e cadeia válida | Feito | ADR 0026, testssl.sh com nota A+ no CI (`deploy/tests/tls_audit.sh`) | |
 | V13 | Dependências fixadas por hash e imagens por digest | Feito | `requirements/*.lock`, Dockerfiles, Dependabot com cooldown | Proveniência SLSA (depois do MVP) |
 | V13 | SBOM CycloneDX das imagens e do painel; imagens assinadas pelo digest com SBOM atestado | Feito | ADR 0023, `deploy/release/`, `tests/test_check_sbom.py`, `deploy/tests/signing.sh` (CI) | Registo de transparência público quando o repositório for público |
 | V14 Proteção de dados | Cifra das provas em repouso; retenção de 90 dias; backups cifrados para chave pública; rotação da KEK | Feito | ADR 0008, ADR 0020, `tests/test_retention.py`, `deploy/tests/backup_restore.sh` | Prazo do registo de auditoria fica a cargo de cada instalação |

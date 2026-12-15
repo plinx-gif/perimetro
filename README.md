@@ -45,12 +45,20 @@ princípio de que alguma peça pode ser comprometida e limita o estrago:
   guarda-os cifrados e o painel usa apenas um cookie de sessão `__Host-` com
   `SameSite=Strict`.
 - O Caddy é o único serviço exposto. Aplica HSTS, uma CSP estrita com Trusted Types e
-  os restantes cabeçalhos de segurança, também nas páginas de erro.
+  os restantes cabeçalhos de segurança, também nas páginas de erro. O BFF limita o
+  ritmo de pedidos por IP, por sessão e no login.
+- Os workers podem correr no gVisor (opcional), que põe um kernel em espaço de
+  utilizador entre as ferramentas de scan e o kernel do anfitrião.
 - Cada versão sai com SBOM CycloneDX das imagens e do painel, e as imagens são
   assinadas com cosign. A verificação está em [docs/operacao.md](docs/operacao.md).
 - O CI corre testes unitários e de integração, análise estática (ruff, mypy, bandit,
   Semgrep, CodeQL), procura de segredos (gitleaks), auditoria de dependências, Trivy às
-  imagens e o ZAP (passivo ao painel e ativo e autenticado à API).
+  imagens e o ZAP (passivo ao painel e ativo e autenticado à API). Também ataca o
+  laboratório em cada push: fuzzing da API e dos parsers, tokens forjados, troca de
+  organização, sqlmap, ffuf, nuclei, testssl.sh, CIS Docker Benchmark e OpenSSF
+  Scorecard.
+- Para um pentest feito por terceiros há um laboratório pronto, com contas e regras:
+  [docs/pentest.md](docs/pentest.md).
 
 Nada disto torna o sistema imune a ataques. Os riscos que ficam por resolver estão
 descritos no [modelo de ameaças](docs/threat-model.md) e em cada ADR.

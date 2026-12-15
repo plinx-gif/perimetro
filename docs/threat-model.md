@@ -74,4 +74,5 @@ validação adversarial integrada, não o início dos testes.
 | 1c | Worker comprometido (tentar chegar à API, BD, Redis, metadados e IP fora do plano), caos DNS com TTL de 1 s, limite de 24 h por IP e revogação em nftables real, Hadolint e Trivy às imagens |
 | 1d | ZAP passivo ao painel e ativo e autenticado à API, login com PKCE, CSRF, IDOR e sessões ponta a ponta, injeção em PDF e CSV |
 | 2 | SSRF nos alertas (IP privados, rebinding, redirecionamentos, IPv6 com IPv4 embutido), reposição real de backups cifrados com backup adulterado recusado, rotação da KEK, egress por par (worker, alvo) com anti-spoofing e contentor intruso, gramática de operadores no PDF com fontes embutidas, SBOM verificado contra os lockfiles, assinatura com outra chave, imagem não assinada e SBOM alterado recusados |
-| 3 e seguintes | Testes de intrusão por terceiros, exercícios de compromisso de contas, isolamento por microVM |
+| 3 | Fuzzing da API pelo OpenAPI e dos parsers (Schemathesis, Hypothesis), testssl.sh, CIS Docker Benchmark, OpenSSF Scorecard, OSV-Scanner, tokens forjados, troca de organização, sqlmap, ffuf e nuclei contra o laboratório, limite de pedidos (429), worker comprometido também no gVisor |
+| Seguintes | Pentest por terceiros com o pacote de `docs/pentest.md`, exercícios de compromisso de contas |

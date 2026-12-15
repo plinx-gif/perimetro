@@ -118,7 +118,9 @@ def create_bff(services: BffServices) -> FastAPI:  # noqa: PLR0915 - registo das
             return await call_next(request)
         ip = _client_ip(request)
         checks = [("ip", limits.ip, ip)]
-        if path in ("/auth/login", "/auth/callback"):
+        # O Starlette já descodifica %xx e resolve "/./"; a barra final só dá um 307
+        # barato, mas também conta no balde apertado.
+        if path.rstrip("/") in ("/auth/login", "/auth/callback"):
             checks.append(("auth", limits.auth, ip))
         cookie = request.cookies.get(SESSION_COOKIE)
         if path.startswith("/api/") and cookie:

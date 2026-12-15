@@ -701,6 +701,12 @@ def test_callback_shares_the_auth_bucket(env: Env) -> None:
     # As outras rotas de /auth não entram no balde apertado.
     assert env.client.get("/auth/session", headers=SAME_ORIGIN).status_code == 200
 
+    # Variantes do caminho que chegam à mesma rota contam no mesmo balde.
+    env.clock.now += 100
+    for path in ("/auth/%6cogin", "/auth/./login", "/auth/login/", "/auth/callback/"):
+        env.client.get(path, follow_redirects=False)
+    assert env.client.get("/auth/login", follow_redirects=False).status_code == 429
+
 
 @pytest.mark.parametrize("env", [TIGHT], indirect=True)
 def test_session_limit_applies_to_api_per_session(env: Env) -> None:
