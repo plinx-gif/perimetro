@@ -28,3 +28,4 @@ substitui-se por outra que a declare obsoleta.
 | [0020](0020-retencao-rotacao-e-backups.md) | Retenção de 90 dias, rotação da KEK e backups cifrados para uma chave pública | Aceite |
 | [0021](0021-egress-por-worker.md) | Egress por par (worker, alvo), anti-spoofing e zona de scan só IPv4 | Aceite |
 | [0022](0022-identidade-visual-dos-relatorios.md) | Identidade visual dos relatórios: IBM Plex Sans e JetBrains Mono embutidas, sem HTML | Aceite |
+| [0023](0023-sbom-e-imagens-assinadas.md) | SBOM CycloneDX e imagens assinadas com chave própria, sem registo público | Aceite |

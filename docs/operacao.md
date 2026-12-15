@@ -54,3 +54,20 @@ que estava em uso no dia do backup (ver rotação abaixo).
 
 Automática, de hora a hora, no orquestrador: provas de achados não vistos há 90 dias e
 entregas de alertas terminadas há 90 dias. Nada a fazer.
+
+## Verificar uma versão
+
+Cada versão no GHCR está assinada pelo digest com a chave do projeto e leva o SBOM
+CycloneDX como atestado (ADR 0023). Antes de instalar ou atualizar:
+
+```sh
+# cosign 3.x; cosign.pub vem do repositório (deploy/release/cosign.pub) ou da Release.
+IMG=ghcr.io/plinx-gif/perimetro-app@sha256:...   # digest de imagens.txt da Release
+cosign verify --key cosign.pub --insecure-ignore-tlog=true "$IMG"
+cosign verify-attestation --key cosign.pub --insecure-ignore-tlog=true --type cyclonedx "$IMG" \
+  | jq -r '.payload' | base64 -d | jq '.predicate.components | length'
+```
+
+`--insecure-ignore-tlog` é esperado: as assinaturas não vão para o registo público do
+Sigstore enquanto o repositório for privado. Use sempre o digest, nunca só a tag. Os
+SBOM, os digests e o `SHA256SUMS` estão anexados a cada Release.

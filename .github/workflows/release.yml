@@ -1,0 +1,93 @@
+# Versão: imagens publicadas no GHCR, assinadas com a chave cosign do projeto, com o
+# SBOM CycloneDX de cada uma anexado como atestado, e uma Release com os SBOM, os
+# digests e as notas de versão (ADR 0023). Só corre com uma tag vX.Y.Z.
+#
+# Segredos necessários (Settings > Secrets and variables > Actions):
+#   COSIGN_PRIVATE_KEY  conteúdo de cosign-perimetro.key (cifrada)
+#   COSIGN_PASSWORD     palavra-passe dessa chave
+# A chave pública correspondente está em deploy/release/cosign.pub.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: imagens assinadas, SBOM e Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write # criar a Release
+      packages: write # publicar as imagens no GHCR (privadas, como o repositório)
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.x"
+      - name: a tag tem de coincidir com as versões do projeto
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          py=$(python -I -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
+          web=$(python -I -c 'import json; print(json.load(open("web/package.json"))["version"])')
+          [ "v$py" = "$TAG" ] && [ "v$web" = "$TAG" ] || { echo "tag $TAG, pyproject $py, painel $web"; exit 1; }
+          test -f "docs/releases/$TAG.md"
+      - name: construir as imagens de produção
+        run: docker compose -f deploy/compose.yaml build
+      - name: SBOM CycloneDX (Syft fixado, esquema validado)
+        run: |
+          bash deploy/release/sbom.sh "$RUNNER_TEMP/sbom"
+          python -I deploy/release/check_sbom.py "$RUNNER_TEMP/sbom"
+      - name: instalar cosign (versão e checksum fixos)
+        env:
+          COSIGN_VERSION: 3.1.6
+          COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+          echo "${COSIGN_SHA256}  $RUNNER_TEMP/cosign" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/cosign"
+      - name: publicar e assinar (chave do projeto, sem registo de transparência público)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+          TAG: ${{ github.ref_name }}
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          [ -n "$COSIGN_PRIVATE_KEY" ] && [ -n "$COSIGN_PASSWORD" ] || { echo "segredos cosign em falta"; exit 1; }
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          umask 077
+          printf '%s\n' "$COSIGN_PRIVATE_KEY" > "$RUNNER_TEMP/cosign.key"
+          prefix="ghcr.io/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')/perimetro"
+          COSIGN="$RUNNER_TEMP/cosign" bash deploy/release/sign.sh "$RUNNER_TEMP/cosign.key" \
+            "$prefix" "$TAG" "$RUNNER_TEMP/sbom" "$RUNNER_TEMP/sbom/imagens.txt"
+          rm -f "$RUNNER_TEMP/cosign.key"
+      - name: verificar com a chave pública do repositório
+        run: COSIGN="$RUNNER_TEMP/cosign" bash deploy/release/verify.sh deploy/release/cosign.pub "$RUNNER_TEMP/sbom/imagens.txt" "$RUNNER_TEMP/sbom"
+      - name: criar a Release (notas, SBOM e digests)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cp deploy/release/cosign.pub "$RUNNER_TEMP/sbom/cosign.pub"
+          (cd "$RUNNER_TEMP/sbom" && sha256sum ./*.json imagens.txt cosign.pub > SHA256SUMS)
+          gh release create "$TAG" --verify-tag --title "Perímetro $TAG" \
+            --notes-file "docs/releases/$TAG.md" "$RUNNER_TEMP"/sbom/*
