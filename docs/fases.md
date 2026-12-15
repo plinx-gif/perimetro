@@ -10,7 +10,7 @@ estrito, bandit, Semgrep, CodeQL, gitleaks, pip-audit) e revisão de código.
 | 1b | Modelo de dados canónico, migrações, PostgreSQL com FORCE RLS e dois papéis, API FastAPI com OIDC e RBAC, testes de isolamento com dois tenants | 259 testes; IDOR, RBAC, autenticação e pool concorrente contra PostgreSQL real no CI | Feita |
 | 1c | Orquestrador, broker de scan com ACL por papel, workers por função em contentores endurecidos, controlador de egress, resolver endurecido | Worker comprometido em contentores reais no CI (38 tentativas bloqueadas e visíveis nos contadores nftables), caos DNS, ponta a ponta | Feita |
 | 1d | Ferramentas nos workers (versões e digests fixos), laboratório Docker, processador, stack completa no Compose, exportação CSV e PDF sem rede, BFF com OIDC e PKCE, painel React, Caddy com TLS | ZAP passivo ao painel e ativo e autenticado à API sem avisos por rever; login, CSRF e IDOR testados ponta a ponta | Feita |
-| 2 | Diferenças entre scans, agendamento, alertas, TLS e cabeçalhos, relatórios executivos, retenção e backups | v1.0 com SBOM e imagens assinadas | Em curso (plano abaixo) |
+| 2 | Diferenças entre scans, agendamento, alertas, TLS e cabeçalhos, relatórios executivos, retenção e backups | v1.0 com SBOM e imagens assinadas | Feita (v1.0.0) |
 
 ## Fase 2, passo a passo
 

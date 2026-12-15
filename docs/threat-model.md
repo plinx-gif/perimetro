@@ -19,10 +19,12 @@ flowchart LR
     A --> DB[(PostgreSQL RLS)]
     O --> DB
     P[Processador] --> DB
-    G[Exportação CSV e PDF, sem rede, ADR 0012]
+    G[Exportação CSV e PDF, sem rede, ADR 0012 e 0022]
+    N[Notificador de alertas, rede própria]
+    N --> DB
   end
   subgraph SZ[Zona de scan: semi-confiável, presumida comprometível]
-    B[Broker de scan] --> W[Workers recon, web, rede]
+    B[Broker de scan] --> W[Workers de portas, web e vulnerabilidades]
   end
   E[Controlador de egress no anfitrião]
   U -- TB1 HTTPS + OIDC --> C
@@ -30,6 +32,7 @@ flowchart LR
   W -- TB3 resultados não confiáveis --> P
   W -- TB4 só pares worker/alvo do plano --> E --> T
   F -- TB5 validação de esquema e anomalias --> P
+  N -- TB6 webhooks e SMTP para destinos do cliente --> X[Recetores externos]
 ```
 
 | Fronteira | O que a atravessa | Controlo principal | Teste |
@@ -39,6 +42,8 @@ flowchart LR
 | TB3 Zona de scan para Processador | Resultados | Esquema, tamanho, alvos só do plano, sanitização | `tests/test_parsers_and_sanitize.py` |
 | TB4 Zona de scan para Internet | Tráfego de scan | nftables estático (forward e input), allowlist de pares (worker, alvo) por plano com expiração, anti-spoofing por IP fixo de worker, sem IPv6, resolver endurecido, revalidação no worker (ADR 0021) | `tests/test_scan_zone.py`, `deploy/tests/compromised_worker.sh` (CI) |
 | TB5 Feeds para Processador | Dados de threat intelligence | Esquema estrito, recusa de quedas anómalas | `tests/test_intel.py` |
+| TB6 Notificador para Internet | Alertas (webhook assinado com HMAC, email por STARTTLS) | Só HTTPS na 443 e nomes DNS; todos os IP resolvidos têm de ser públicos e a ligação fica presa ao IP validado; sem redirecionamentos nem proxy do ambiente; resposta limitada a 4 KB; segredo do webhook selado para a chave pública (a API não o consegue ler); rede Docker própria (ADR 0018) | `tests/test_alert_guard.py`, `tests/test_alert_service.py`, ponta a ponta com recetor no laboratório |
+| TB7 CI para quem instala | Imagens e SBOM da versão | Imagens assinadas pelo digest com a chave do projeto; SBOM CycloneDX validado e anexado como atestado assinado; verificação com a chave pública do repositório (ADR 0023) | `deploy/tests/signing.sh` (CI), `tests/test_check_sbom.py` |
 
 ## O que cada tecnologia garante e o que não garante
 
@@ -51,6 +56,8 @@ flowchart LR
 | nftables | Bloqueio no kernel no momento da ligação | Controlo do conteúdo do tráfego permitido | Allowlist por plano e por worker, resolver fixado (ADR 0006, ADR 0021) |
 | Ed25519 | Origem e integridade do plano | Autorização efetiva, frescura ou unicidade por si só | Revalidação no worker, validade curta, `nonce` (ADR 0002) |
 | OIDC + MFA | Autenticação forte delegada a um IdP testado | Autorização dentro da aplicação; MFA real quando o IdP declara `amr` sem a aplicar | RBAC na API e configuração do IdP auditada (ADR 0007) |
+| cosign (chave própria) | Que a imagem com aquele digest foi assinada por quem tem a chave do projeto, e que o SBOM atestado é o publicado | Que o código não tem vulnerabilidades; registo público de assinaturas (não há Rekor, por decisão) | Chave só nos segredos do GitHub, rotação documentada, keyless quando o repositório for público (ADR 0023) |
+| Fontes TrueType embutidas | Aspeto consistente do PDF em qualquer leitor | Que o leitor de PDF do cliente não tenha falhas no tratamento de fontes | Ficheiros oficiais com SHA-256 fixado, nunca fontes vindas de dados (ADR 0022) |
 | AES-256-GCM por tenant | Provas ilegíveis num dump ou backup sem a KEK; ciphertext preso à linha e ao tenant | Confidencialidade com a KEK e a BD comprometidas em conjunto; metadados em claro | KEK fora da BD, anfitrião endurecido (ADR 0008) |
 
 ## Testes de segurança por fase
@@ -65,4 +72,5 @@ validação adversarial integrada, não o início dos testes.
 | 1b | IDOR, RBAC, isolamento entre tenants com pool concorrente |
 | 1c | Worker comprometido (tentar chegar à API, BD, Redis, metadados e IP fora do plano), caos DNS com TTL de 1 s, limite de 24 h por IP e revogação em nftables real, Hadolint e Trivy às imagens |
 | 1d | ZAP passivo ao painel e ativo e autenticado à API, login com PKCE, CSRF, IDOR e sessões ponta a ponta, injeção em PDF e CSV |
-| 2 e seguintes | Testes de intrusão completos, recuperação de backups, exercícios de compromisso de contas |
+| 2 | SSRF nos alertas (IP privados, rebinding, redirecionamentos, IPv6 com IPv4 embutido), reposição real de backups cifrados com backup adulterado recusado, rotação da KEK, egress por par (worker, alvo) com anti-spoofing e contentor intruso, gramática de operadores no PDF com fontes embutidas, SBOM verificado contra os lockfiles, assinatura com outra chave, imagem não assinada e SBOM alterado recusados |
+| 3 e seguintes | Testes de intrusão por terceiros, exercícios de compromisso de contas, isolamento por microVM |

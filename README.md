@@ -9,8 +9,8 @@ A ordem não depende só da nota CVSS. Primeiro vem o que já está a ser explor
 (catálogo KEV da CISA), depois a probabilidade de exploração (EPSS da FIRST) e só no fim
 a gravidade. Cada achado traz uma explicação curta do porquê da prioridade.
 
-> Estado: a fase 1 (MVP técnico) está concluída. Ainda não há versão publicada. Use o
-> Perímetro apenas em domínios seus ou com autorização escrita do titular.
+> Estado: versão 1.0 (fases 1 e 2 concluídas). Use o Perímetro apenas em domínios seus
+> ou com autorização escrita do titular.
 
 ## Como funciona
 
@@ -22,10 +22,15 @@ a gravidade. Cada achado traz uma explicação curta do porquê da prioridade.
 3. O orquestrador gera um plano de execução assinado com Ed25519. Os workers só têm a
    chave pública e recusam qualquer plano alterado, expirado ou repetido.
 4. Os workers (nmap, httpx e nuclei) correm em contentores sem privilégios. A saída de
-   rede é controlada por nftables: cada worker só chega aos IP do plano aceite.
+   rede é controlada por nftables: cada worker só chega aos IP que o plano aceite
+   atribui às suas ferramentas, e só enquanto o plano for válido.
 5. O processador valida os resultados contra o plano, guarda-os na base de dados e
    calcula a prioridade.
-6. O utilizador vê os resultados no painel web e pode exportar CSV ou PDF.
+6. O utilizador vê os resultados no painel web, com o que mudou desde o scan anterior
+   (novo, reaberto, corrigido), e pode exportar CSV, o relatório técnico ou o relatório
+   executivo em PDF.
+7. Os scans podem ser agendados (diário, semanal ou mensal) e os problemas novos geram
+   alertas por email ou webhook assinado.
 
 ## Segurança
 
@@ -41,6 +46,8 @@ princípio de que alguma peça pode ser comprometida e limita o estrago:
   `SameSite=Strict`.
 - O Caddy é o único serviço exposto. Aplica HSTS, uma CSP estrita com Trusted Types e
   os restantes cabeçalhos de segurança, também nas páginas de erro.
+- Cada versão sai com SBOM CycloneDX das imagens e do painel, e as imagens são
+  assinadas com cosign. A verificação está em [docs/operacao.md](docs/operacao.md).
 - O CI corre testes unitários e de integração, análise estática (ruff, mypy, bandit,
   Semgrep, CodeQL), procura de segredos (gitleaks), auditoria de dependências, Trivy às
   imagens e o ZAP (passivo ao painel e ativo e autenticado à API).
