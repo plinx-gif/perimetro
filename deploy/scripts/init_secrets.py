@@ -30,6 +30,7 @@ SERVICE_GID = {
     "postgres_admin.txt": 70,  # postgres:alpine; o db-init entra no grupo 70 (group_add)
     "postgres_owner.txt": 10001,
     "postgres_app.txt": 10001,
+    "postgres_bff.txt": 10001,
     "signing-orq-1.pem": 10001,  # só montado no orquestrador
     "scan-broker.acl": 1000,  # redis:alpine
     "broker_worker-ports.txt": 10001,
@@ -72,7 +73,7 @@ def _share_with_service(path: Path) -> None:
 
 def main(target: Path) -> None:
     target.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for name in ("postgres_admin", "postgres_owner", "postgres_app"):
+    for name in ("postgres_admin", "postgres_owner", "postgres_app", "postgres_bff"):
         _write(target / f"{name}.txt", secrets.token_urlsafe(32).encode())
     _write(target / "kek.b64", base64.b64encode(secrets.token_bytes(32)))
     keyring = target / "keyring"

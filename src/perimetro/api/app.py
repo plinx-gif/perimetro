@@ -109,6 +109,17 @@ class FindingOut(StrictModel):
     status: str
 
 
+class MembershipOut(StrictModel):
+    id: uuid.UUID
+    name: str
+    role: str
+
+
+class MeOut(StrictModel):
+    email: str | None
+    organizations: list[MembershipOut]
+
+
 MAX_SCANS_PER_DAY = 20
 
 
@@ -281,6 +292,19 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/v1/me")
+    def me(actor: ActorDep, request: Request) -> MeOut:
+        # Sem organização corrente: a função devolve só as memberships do utilizador.
+        with _services(request).db.identity() as conn:
+            conn.execute("SELECT set_config('app.user_id', %s, true)", (str(actor.user_id),))
+            rows = conn.execute(
+                "SELECT org_id AS id, name, role FROM perimetro.my_organizations()"
+            ).fetchall()
+        return MeOut(
+            email=actor.principal.email,
+            organizations=[MembershipOut.model_validate(r) for r in rows],
+        )
 
     @app.get("/v1/orgs/{org_id}/domains")
     def list_domains(org_id: OrgId, actor: ActorDep, request: Request) -> list[DomainOut]:

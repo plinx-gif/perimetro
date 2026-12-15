@@ -14,6 +14,7 @@ dependencies = [
     "defusedxml>=0.7.1",
     "dnspython>=2.7",
     "fastapi>=0.115",
+    "httpx>=0.28",
     "idna>=3.10",
     "publicsuffixlist>=1.0",
     "psycopg[binary,pool]>=3.2",
@@ -26,7 +27,6 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "bandit>=1.8",
-    "httpx>=0.28",
     "mypy>=1.13",
     "pip-audit>=2.7",
     "pytest>=8.3",

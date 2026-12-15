@@ -87,6 +87,10 @@ class TokenVerifier:
         return claims
 
     def verify(self, token: str) -> Principal:
+        return self.verify_claims(token)[0]
+
+    def verify_claims(self, token: str) -> tuple[Principal, dict[str, Any]]:
+        """Como ``verify``, mas devolve também as claims (o BFF precisa do ``nonce``)."""
         if not token or len(token) > MAX_TOKEN_LENGTH:
             raise AuthError("token inválido")
         claims = self._decode(token)
@@ -102,12 +106,13 @@ class TokenVerifier:
         if self._require_mfa and not (amr & self._mfa_values):
             raise AuthError("autenticação multifator exigida")
         email = claims.get("email")
-        return Principal(
+        principal = Principal(
             issuer=self._issuer,
             subject=subject,
             email=email if isinstance(email, str) and len(email) <= 320 else None,
             amr=amr,
         )
+        return principal, claims
 
 
 def jwks_source(jwks_url: str) -> SigningKeySource:

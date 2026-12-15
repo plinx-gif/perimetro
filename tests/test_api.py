@@ -638,3 +638,19 @@ def test_exports_enforce_membership(
             content = zlib.decompressobj().decompress(content[content.index(b"stream\n") + 7 :])
         assert b"segredo.exporta-b.pt" in content
         assert b"www.exporta-a.pt" not in content
+
+
+def test_me_lists_only_own_memberships(
+    api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]
+) -> None:
+    client = api[0]
+    assert client.get("/v1/me").status_code == 401
+    mine = client.get("/v1/me", headers=_auth("viewer_a")).json()
+    roles = {(o["id"], o["role"]) for o in mine["organizations"]}
+    assert (str(world["a"]), "viewer") in roles
+    assert all(o["id"] != str(world["b"]) for o in mine["organizations"])
+    other = client.get("/v1/me", headers=_auth("admin_b")).json()
+    assert {o["id"] for o in other["organizations"]} >= {str(world["b"])}
+    assert all(o["id"] != str(world["a"]) for o in other["organizations"])
+    stranger = client.get("/v1/me", headers=_auth("ninguem")).json()
+    assert stranger["organizations"] == []

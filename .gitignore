@@ -14,3 +14,7 @@ build/
 
 # Segredos gerados por deploy/scripts/init_secrets.py
 /secrets/
+
+# Painel
+web/node_modules/
+web/dist/

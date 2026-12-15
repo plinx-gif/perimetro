@@ -22,12 +22,13 @@ indicado), **Fase X** (ainda não existe o componente), **N/A** (não aplicável
 | V4 API e serviços web | Sem documentação pública da API, respostas sem detalhe interno | Feito | `openapi_url=None`, `test_openapi_docs_are_disabled` | |
 | V5 Ficheiros | Upload de ficheiros | N/A | Não há uploads | |
 | V6 Autenticação | Delegada num IdP OIDC com MFA obrigatória | Feito | ADR 0007, `api/auth.py`, `test_rejects_without_mfa` | Configuração de referência do Keycloak (1d) |
-| V7 Sessões | Cookies HttpOnly, Secure, SameSite=Strict, 8 h com rotação | Fase 1d | | BFF do frontend |
+| V7 Sessões | Cookie `__Host-` HttpOnly, Secure, SameSite=Strict; 30 min inativa, 8 h no máximo; novo identificador em cada login; sessão guardada como hash e payload cifrado | Feito | ADR 0013, `bff/sessions.py`, `tests/test_bff.py` | Ponta a ponta com o Caddy (passo 6c) |
+| V3/V4 | CSRF: SameSite=Strict, `Sec-Fetch-Site`, `Origin` e cabeçalho próprio em métodos que alteram estado | Feito | `bff/app.py`, `test_unsafe_methods_require_csrf_defences` | |
 | V8 Autorização | Autorização por objeto, RBAC, 404 para não membros | Feito | `api/app.py::org_transaction`, `test_rbac`, `test_idor_other_org_is_404` | |
 | V8 | Isolamento entre tenants no motor (FORCE RLS, WITH CHECK, FK compostas) | Feito | ADR 0005, `tests/test_db_rls.py` (incluindo pool concorrente) | |
 | V9 Tokens autocontidos | JWT: algoritmos assimétricos fixos, alg ligado à chave, claims obrigatórias | Feito | `api/auth.py`, testes de `alg none`, confusão HMAC e kid desconhecido | |
 | V9 | Planos de execução assinados (Ed25519, key_id, validade, nonce) | Feito | ADR 0002, `tests/test_manifest.py` | |
-| V10 OAuth e OIDC | Code + PKCE, state, nonce no frontend | Fase 1d | ADR 0007 | Fluxo no BFF |
+| V10 OAuth e OIDC | Code + PKCE S256, state, nonce, cliente confidencial, ID token validado (iss, aud, azp, nonce, MFA), mix-up (issuer da descoberta), sem redirecionamentos | Feito | ADR 0013, `bff/oidc.py`, `tests/test_bff.py` | Configuração de referência do Keycloak (6c) |
 | V11 Criptografia | AES-256-GCM por tenant, AAD ligado à linha, KEK fora da BD | Feito | ADR 0008, `tests/test_crypto.py` | Rotação da KEK (fase 2) |
 | V11 | Comparações em tempo constante | Feito | `verification.check_challenge` (`hmac.compare_digest`) | |
 | V12 Comunicações | TLS 1.3 na fronteira (Caddy) | Fase 1d | | Caddy; o broker interno não usa TLS (rede interna) |

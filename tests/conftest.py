@@ -23,6 +23,7 @@ class DbEnv:
     admin_dsn: str
     owner_dsn: str
     app_dsn: str
+    bff_dsn: str
     dbname: str
 
 
@@ -34,18 +35,20 @@ def db_env() -> Iterator[DbEnv]:
             pytest.fail("PERIMETRO_REQUIRE_DB=1 mas PERIMETRO_TEST_ADMIN_DSN não está definido")
         pytest.skip("sem PostgreSQL de testes (PERIMETRO_TEST_ADMIN_DSN)")
 
-    from perimetro.db.bootstrap import APP_ROLE, OWNER_ROLE, bootstrap
+    from perimetro.db.bootstrap import APP_ROLE, BFF_ROLE, OWNER_ROLE, bootstrap
     from perimetro.db.migrate import migrate
 
     dbname = f"perimetro_test_{secrets.token_hex(4)}"
     owner_pw = secrets.token_urlsafe(24)
     app_pw = secrets.token_urlsafe(24)
-    bootstrap(admin_dsn, dbname, owner_pw, app_pw)
+    bff_pw = secrets.token_urlsafe(24)
+    bootstrap(admin_dsn, dbname, owner_pw, app_pw, bff_pw)
     mk = psycopg.conninfo.make_conninfo
     env = DbEnv(
         admin_dsn=admin_dsn,
         owner_dsn=mk(admin_dsn, dbname=dbname, user=OWNER_ROLE, password=owner_pw),
         app_dsn=mk(admin_dsn, dbname=dbname, user=APP_ROLE, password=app_pw),
+        bff_dsn=mk(admin_dsn, dbname=dbname, user=BFF_ROLE, password=bff_pw),
         dbname=dbname,
     )
     migrate(env.owner_dsn)

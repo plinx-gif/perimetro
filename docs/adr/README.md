@@ -18,3 +18,4 @@ substitui-se por outra que a declare obsoleta.
 | [0010](0010-ferramentas-dos-workers.md) | Ferramentas dos workers: proveniência fixada e naabu fora do MVP | Aceite |
 | [0011](0011-zona-core-no-compose.md) | Zona core no Compose (API, orquestrador, processador, PostgreSQL) | Aceite |
 | [0012](0012-exportacao-csv-e-pdf-sem-rede.md) | Exportação CSV e relatório PDF sem rede, com escritor de PDF próprio | Aceite |
+| [0013](0013-bff-e-sessoes.md) | BFF do painel: login OIDC com PKCE e sessões cifradas no servidor | Aceite |

@@ -46,6 +46,7 @@ def init() -> None:
         dbname,
         secret_file("PERIMETRO_DB_OWNER_PASSWORD_FILE"),
         secret_file("PERIMETRO_DB_PASSWORD_FILE"),
+        secret_file("PERIMETRO_DB_BFF_PASSWORD_FILE"),
     )
     os.environ.setdefault("PERIMETRO_DB_OWNER_USER", OWNER_ROLE)
     applied = migrate(db_dsn("PERIMETRO_DB_OWNER_USER", "PERIMETRO_DB_OWNER_PASSWORD_FILE"))

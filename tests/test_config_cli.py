@@ -44,6 +44,7 @@ def test_bootstrap_is_idempotent(db_env: DbEnv) -> None:
     # Usa as mesmas palavras-passe para não estragar as ligações dos outros testes.
     owner = psycopg.conninfo.conninfo_to_dict(db_env.owner_dsn)["password"]
     app = psycopg.conninfo.conninfo_to_dict(db_env.app_dsn)["password"]
-    bootstrap(db_env.admin_dsn, db_env.dbname, str(owner), str(app))
+    bff = psycopg.conninfo.conninfo_to_dict(db_env.bff_dsn)["password"]
+    bootstrap(db_env.admin_dsn, db_env.dbname, str(owner), str(app), str(bff))
     with psycopg.connect(db_env.app_dsn) as conn:
         assert conn.execute("SELECT current_user").fetchone() == ("perimetro_app",)

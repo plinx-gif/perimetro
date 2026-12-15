@@ -188,7 +188,8 @@ services:
       PERIMETRO_DB_ADMIN_USER: postgres
       PERIMETRO_DB_ADMIN_PASSWORD_FILE: /run/secrets/postgres_admin
       PERIMETRO_DB_OWNER_PASSWORD_FILE: /run/secrets/postgres_owner
-    secrets: [postgres_admin, postgres_owner, postgres_app]
+      PERIMETRO_DB_BFF_PASSWORD_FILE: /run/secrets/postgres_bff
+    secrets: [postgres_admin, postgres_owner, postgres_app, postgres_bff]
     depends_on:
       postgres: {condition: service_healthy}
     networks: [core]
@@ -277,6 +278,7 @@ secrets:
   postgres_admin: {file: ../secrets/postgres_admin.txt}
   postgres_owner: {file: ../secrets/postgres_owner.txt}
   postgres_app: {file: ../secrets/postgres_app.txt}
+  postgres_bff: {file: ../secrets/postgres_bff.txt}
   kek: {file: ../secrets/kek.b64}
   signing_key: {file: ../secrets/signing-orq-1.pem}
   broker_orchestrator: {file: ../secrets/broker_orchestrator.txt}
