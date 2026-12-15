@@ -3,7 +3,8 @@
 ## Reportar uma vulnerabilidade
 
 Não abra issues públicas para vulnerabilidades. Use o separador "Security > Report a
-vulnerability" deste repositório (GitHub Private Vulnerability Reporting).
+vulnerability" deste repositório (GitHub Private Vulnerability Reporting):
+<https://github.com/plinx-gif/perimetro/security/advisories/new>.
 
 Inclua: versão ou commit afetado, passos para reproduzir, impacto e, se possível, uma
 prova de conceito mínima.

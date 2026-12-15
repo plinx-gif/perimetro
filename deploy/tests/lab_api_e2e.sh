@@ -43,5 +43,20 @@ else
 fi
 # Varrimento passivo do ZAP pelo Caddy (falha com avisos não revistos).
 bash tests/zap_baseline.sh || rc=1
+# CIS Docker Benchmark (imagens e contentores), se o docker-bench-security estiver instalado.
+if [ -n "${DOCKER_BENCH:-}" ]; then
+  bash tests/docker_bench.sh || rc=1
+else
+  echo "aviso docker-bench-security não indicado (DOCKER_BENCH); CIS não corrido"
+  [ -z "${GITHUB_ACTIONS:-}" ] || rc=1
+fi
+# TLS do Caddy com testssl.sh (nota A+ e sem achados por rever), se estiver instalado.
+if [ -n "${TESTSSL:-}" ]; then
+  bash tests/tls_audit.sh || rc=1
+else
+  echo "aviso testssl.sh não indicado (TESTSSL); auditoria TLS não corrida"
+  # No CI (GITHUB_ACTIONS chega pelo sudo env) a auditoria é obrigatória.
+  [ -z "${GITHUB_ACTIONS:-}" ] || rc=1
+fi
 "${COMPOSE[@]}" logs --no-color db-init api bff caddy lab-idp orchestrator processor egress-controller | tail -60
 exit "$rc"

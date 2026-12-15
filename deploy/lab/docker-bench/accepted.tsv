@@ -1,0 +1,21 @@
+# Avisos do docker-bench-security (CIS Docker Benchmark, secções 4 e 5) aceites, com
+# justificação. Formato: verificação<TAB>contentor (ou *)<TAB>justificação.
+# Qualquer outro WARN faz falhar o docker_bench.sh. Os contentores do laboratório
+# (deploy-lab-*) ficam fora da análise: não são instalados em produção.
+4.5	*	As imagens são assinadas com cosign e verificadas pelo digest (ADR 0023); o Docker Content Trust (Notary v1) está descontinuado.
+5.3	*	SELinux não existe nos anfitriões Ubuntu suportados; o isolamento vem do AppArmor, seccomp, cap_drop e no-new-privileges.
+5.4	deploy-egress-controller-1	CAP_NET_ADMIN só no binário nft, por capability de ficheiro, para aplicar as regras de egress (ADR 0009). O processo Python corre sem capabilities.
+5.10	deploy-egress-controller-1	Precisa da rede do anfitrião para alterar o nftables do anfitrião (ADR 0009). Não recebe tráfego: só consome a fila do egress.
+5.26	deploy-egress-controller-1	no-new-privileges impediria a capability de ficheiro do nft. Compensado: imagem sem binários setuid/setgid e utilizador sem shell (egress.Dockerfile).
+5.15	*	Os serviços usam restart unless-stopped para voltarem depois de um reinício do anfitrião. Um serviço em ciclo de falhas é detetado pelos healthchecks e pelos logs.
+5.27	deploy-egress-controller-1	Consumidor de fila sem porta: o fail_stale_scans marca como falhados os scans que ficam parados.
+5.27	deploy-orchestrator-1	Consumidor de fila sem porta: ver acima.
+5.27	deploy-processor-1	Consumidor de fila sem porta: ver acima.
+5.27	deploy-notifier-1	Consumidor de fila sem porta: um alerta não enviado fica registado na auditoria.
+5.27	deploy-worker-ports-1	Worker sem porta, recriado a cada 50 tarefas; um passo parado expira pelo fail_stale_scans.
+5.27	deploy-worker-web-1	Worker sem porta: ver acima.
+5.27	deploy-worker-vuln-1	Worker sem porta: ver acima.
+5.27	deploy-resolver-1	Unbound sem ferramentas de diagnóstico na imagem; uma falha de DNS faz falhar a revalidação e o passo, sem scan às cegas.
+5.27	deploy-broker-scan-1	Redis com ACL por papel; sem cliente na imagem para um healthcheck sem credenciais.
+5.9	deploy-api-1	Só no laboratório: a API é publicada em 127.0.0.1:8000 para os testes ponta a ponta. Em produção não publica portas (test_compose_policy).
+5.9	deploy-caddy-1	Só no laboratório: o Caddy é publicado em 127.0.0.1:8443. Em produção publica 80 e 443.

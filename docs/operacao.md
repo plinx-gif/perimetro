@@ -71,3 +71,22 @@ cosign verify-attestation --key cosign.pub --insecure-ignore-tlog=true --type cy
 `--insecure-ignore-tlog` é esperado: as assinaturas não vão para o registo público do
 Sigstore enquanto o repositório for privado. Use sempre o digest, nunca só a tag. Os
 SBOM, os digests e o `SHA256SUMS` estão anexados a cada Release.
+
+## Anfitrião (CIS Docker, secções 1 a 3)
+
+O CI verifica as imagens e os contentores (secções 4 e 5 do CIS Docker Benchmark). A
+configuração do anfitrião depende de cada instalação. Antes de pôr o Perímetro em
+produção, correr o docker-bench-security completo no servidor:
+
+```
+git clone --depth 1 --branch v1.6.1 https://github.com/docker/docker-bench-security
+cd docker-bench-security && sudo ./docker-bench-security.sh -c host_configuration,docker_daemon_configuration,docker_daemon_files
+```
+
+Pontos que mais importam aqui: partição própria para `/var/lib/docker`, auditd nos
+ficheiros do Docker, `live-restore` e `userland-proxy: false` no daemon, e o socket do
+Docker só acessível a root (nenhum serviço do Perímetro o monta).
+
+Publicar também o registo CAA do domínio do painel (por exemplo
+`0 issue "letsencrypt.org"`), que o testssl.sh do CI não consegue verificar num
+domínio de laboratório.

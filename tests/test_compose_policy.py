@@ -311,3 +311,20 @@ def test_core_services_wait_for_schema() -> None:
     for name in ("api", "orchestrator", "processor", "notifier"):
         cond = SERVICES[name]["depends_on"]["db-init"]["condition"]
         assert cond == "service_completed_successfully", name
+
+
+@pytest.mark.parametrize("name", sorted(SERVICES))
+def test_every_service_has_cpu_limit_and_priority(name: str) -> None:
+    # CIS Docker 5.11/5.12 (docker-bench no CI): teto de CPU e prioridade explícita.
+    svc = SERVICES[name]
+    assert 0 < float(svc["cpus"]) <= 2.0
+    assert svc["cpu_shares"] not in (0, 1024), "1024 é o valor por omissão do Docker"
+    if name.startswith("worker-"):
+        assert svc["cpu_shares"] < SERVICES["api"]["cpu_shares"], "scanners abaixo da API"
+
+
+@pytest.mark.parametrize(("name", "port"), [("api", 8000), ("bff", 8080), ("caddy", 80)])
+def test_http_services_have_healthchecks(name: str, port: int) -> None:
+    test = SERVICES[name]["healthcheck"]["test"]
+    assert test[0] == "CMD", "sem shell no healthcheck"
+    assert f"127.0.0.1:{port}" in " ".join(test)

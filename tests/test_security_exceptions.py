@@ -42,3 +42,24 @@ def test_missing_fields_block(tmp_path: Path) -> None:
 
 def test_valid_exception(tmp_path: Path) -> None:
     assert se.load(_write(tmp_path, ROW % "2027-01-31"), today=TODAY)[0]["id"] == "CVE-2026-1234"
+
+
+def test_osv_config_uses_the_same_exceptions_and_deadline(tmp_path: Path) -> None:
+    import tomllib
+
+    body = (
+        "exceptions:\n"
+        '  - {id: GHSA-aaaa-bbbb-cccc, package: x, owner: a, reason: "diz \\"não\\"\\n'
+        '  alcançável", expires: 2027-01-31}\n'
+        "  - {id: semgrep.rule, owner: a, reason: r, expires: 2027-01-31}\n"
+    )
+    items = se.load(_write(tmp_path, body), today=TODAY)
+    config = tomllib.loads(se.osv_config(items))
+    assert config["IgnoredVulns"] == [
+        {
+            "id": "GHSA-aaaa-bbbb-cccc",
+            "ignoreUntil": date(2027, 1, 31),
+            "reason": 'diz "não" alcançável',
+        }
+    ]
+    assert tomllib.loads(se.osv_config([])) == {}

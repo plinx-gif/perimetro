@@ -1,0 +1,5 @@
+# Achados do testssl.sh aceites no laboratório. Formato: id<TAB>justificação.
+# Qualquer outro achado LOW ou acima (ou WARN/FATAL) faz falhar o tls_audit.sh.
+cert_revocation	Certificado da CA do laboratório, sem CRL nem OCSP. Em produção o Caddy obtém o certificado por ACME e a revogação é da CA pública.
+DNS_CAArecord	Domínio .invalid do laboratório, sem DNS público. Em produção o registo CAA é publicado pelo cliente (docs/operacao.md).
+engine_problem	Aviso do openssl que acompanha o testssl.sh (sem motor GOST). Não diz respeito ao servidor.

@@ -8,7 +8,8 @@ COPY requirements/runtime.lock /tmp/runtime.lock
 # proxy_ca (opcional): CA de um proxy TLS corporativo, só durante a instalação.
 RUN --mount=type=secret,id=proxy_ca,required=false \
     if [ -s /run/secrets/proxy_ca ]; then export PIP_CERT=/run/secrets/proxy_ca; fi; \
-    python -m pip install --require-hashes --no-deps -r /tmp/runtime.lock && rm /tmp/runtime.lock
+    python -m pip install --require-hashes --no-deps -r /tmp/runtime.lock \
+    && python -m pip uninstall -y -q pip && rm /tmp/runtime.lock
 # Código copiado diretamente para site-packages (sem backend de build nem rede), só
 # leitura para o utilizador do serviço.
 COPY src/perimetro /usr/local/lib/python3.13/site-packages/perimetro

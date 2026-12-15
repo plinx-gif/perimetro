@@ -77,6 +77,47 @@ jobs:
         run: python tools/security_exceptions.py check
       - name: pip-audit (SCA)
         run: pip-audit --require-hashes -r requirements/dev.lock $(python tools/security_exceptions.py pip-audit-args)
+      # Segunda fonte, independente do pip-audit (PyPA) e do npm audit (GitHub): a base
+      # OSV agrega PyPA, GHSA e os avisos dos próprios projetos. As exceções vêm do mesmo
+      # registo (.security-exceptions.yaml), com o mesmo prazo.
+      - name: instalar OSV-Scanner (versão e checksum fixos)
+        if: matrix.python == '3.13'
+        env:
+          OSV_VERSION: 2.7.1
+          OSV_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SHA256}  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+      - name: OSV-Scanner (lockfiles Python e do painel)
+        if: matrix.python == '3.13'
+        run: |
+          python tools/security_exceptions.py osv-config > "$RUNNER_TEMP/osv-scanner.toml"
+          "$RUNNER_TEMP/osv-scanner" scan source --config "$RUNNER_TEMP/osv-scanner.toml" \
+            -L requirements.txt:requirements/runtime.lock \
+            -L requirements.txt:requirements/dev.lock \
+            -L web/package-lock.json
+      # OpenSSF Scorecard em modo local (sem API do GitHub): workflows, pinning,
+      # permissões dos tokens, binários no repositório, SAST, política de segurança.
+      # Limiares em tools/scorecard_gate.py.
+      - name: instalar OpenSSF Scorecard (versão e checksum fixos)
+        if: matrix.python == '3.13'
+        env:
+          SC_VERSION: 5.7.0
+          SC_SHA256: 3b08ec0a8681806c3e744ec9210742a502c7d66f06f25523b70f7128738235d3
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/sc.tgz" \
+            "https://github.com/ossf/scorecard/releases/download/v${SC_VERSION}/scorecard_${SC_VERSION}_linux_amd64.tar.gz"
+          echo "${SC_SHA256}  $RUNNER_TEMP/sc.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/sc.tgz" -C "$RUNNER_TEMP" scorecard
+      - name: OpenSSF Scorecard (limiares)
+        if: matrix.python == '3.13'
+        run: |
+          # Só os ficheiros do commit (sem caches nem ficheiros gerados pelos testes).
+          mkdir "$RUNNER_TEMP/tree" && git archive HEAD | tar -x -C "$RUNNER_TEMP/tree"
+          "$RUNNER_TEMP/scorecard" --local "$RUNNER_TEMP/tree" --format json > "$RUNNER_TEMP/scorecard.json"
+          python tools/scorecard_gate.py < "$RUNNER_TEMP/scorecard.json"
       - name: sem caracteres bidi ou invisíveis no código (Trojan Source)
         run: |
           if grep -rnP --include='*.py' --include='*.ts' --include='*.tsx' '[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FEFF}]' src tests deploy web/src; then
@@ -236,6 +277,21 @@ jobs:
       - name: scan real ao laboratório (nmap, httpx e nuclei reais, egress por plano)
         timeout-minutes: 25
         run: sudo env "PATH=$PATH" bash deploy/tests/lab_scan.sh
+      - name: instalar testssl.sh (tag v3.2.5, commit verificado)
+        env:
+          TESTSSL_COMMIT: 4f17be931a9d60f3f987975aea8221f1a8eaf7aa
+        run: |
+          git clone -q --depth 1 --branch v3.2.5 https://github.com/testssl/testssl.sh "$RUNNER_TEMP/testssl"
+          test "$(git -C "$RUNNER_TEMP/testssl" rev-parse HEAD)" = "$TESTSSL_COMMIT"
+      - name: instalar docker-bench-security (tag v1.6.1, commit verificado)
+        env:
+          BENCH_COMMIT: ba0b402ea56aafbb9a56f09cc13ee629160c58b6
+        run: |
+          git clone -q --depth 1 --branch v1.6.1 https://github.com/docker/docker-bench-security "$RUNNER_TEMP/docker-bench"
+          test "$(git -C "$RUNNER_TEMP/docker-bench" rev-parse HEAD)" = "$BENCH_COMMIT"
       - name: ponta a ponta pela API e pelo painel (Caddy, BFF, IdP do laboratório)
         timeout-minutes: 40
-        run: sudo env "PATH=$PATH" bash deploy/tests/lab_api_e2e.sh
+        run: >-
+          sudo env "PATH=$PATH" "TESTSSL=$RUNNER_TEMP/testssl/testssl.sh"
+          "DOCKER_BENCH=$RUNNER_TEMP/docker-bench" "GITHUB_ACTIONS=$GITHUB_ACTIONS"
+          bash deploy/tests/lab_api_e2e.sh

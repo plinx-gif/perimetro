@@ -30,6 +30,8 @@ RUN --mount=type=secret,id=proxy_ca,required=false \
     if [ -s /run/secrets/proxy_ca ]; then export PIP_CERT=/run/secrets/proxy_ca; fi; \
     python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --require-hashes --no-deps -r /tmp/runtime.lock \
+    && /opt/venv/bin/pip uninstall -y -q pip \
+    && rm -f /usr/share/python-wheels/pip-*.whl \
     && rm /tmp/runtime.lock
 
 COPY --from=httpx /usr/local/bin/httpx /opt/perimetro/bin/httpx

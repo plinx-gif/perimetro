@@ -4,6 +4,7 @@
 Uso:
   python3 tools/security_exceptions.py check            # falha se houver exceções inválidas
   python3 tools/security_exceptions.py pip-audit-args   # imprime --ignore-vuln <id> ...
+  python3 tools/security_exceptions.py osv-config       # imprime a configuração do OSV-Scanner
 
 Regras: cada exceção tem id, owner, reason e expires; a validade máxima é 90 dias a
 partir de hoje; uma exceção expirada falha o CI (volta a bloquear).
@@ -53,11 +54,31 @@ def load(path: Path = FILE, today: date | None = None) -> list[dict[str, Any]]:
     return items
 
 
+def osv_config(items: list[dict[str, Any]]) -> str:
+    """Configuração TOML do OSV-Scanner com as mesmas exceções (e o mesmo prazo)."""
+    lines = ["# Gerado por tools/security_exceptions.py a partir de .security-exceptions.yaml"]
+    for item in items:
+        if not item.get("package"):
+            continue
+        reason = str(item["reason"]).replace("\\", "\\\\").replace('"', '\\"')
+        reason = " ".join(reason.split())
+        lines += [
+            "",
+            "[[IgnoredVulns]]",
+            f'id = "{item["id"]}"',
+            f"ignoreUntil = {item['expires'].isoformat()}",
+            f'reason = "{reason}"',
+        ]
+    return "\n".join(lines) + "\n"
+
+
 def main() -> None:
     command = sys.argv[1] if len(sys.argv) > 1 else "check"
     items = load()
     if command == "pip-audit-args":
         print(" ".join(f"--ignore-vuln {item['id']}" for item in items if item.get("package")))
+    elif command == "osv-config":
+        print(osv_config(items), end="")
     elif command != "check":
         raise SystemExit(f"comando desconhecido: {command}")
 
