@@ -155,7 +155,8 @@ docker compose -f deploy/compose.yaml run --rm --entrypoint python processor \
 - [Decisões de arquitetura (ADR)](docs/adr/README.md)
 - [Pentest externo: âmbito, regras e laboratório](docs/pentest.md)
 - [Shannon contra o laboratório, com modelo local](docs/shannon.md)
-- [Linux Mint limpo para testes com o Shannon](docs/mint.md)
+- [ARTEX contra o laboratório (black-box), com modelo local](docs/artex.md)
+- [Linux Mint limpo para testes com o Shannon e o ARTEX](docs/mint.md)
 - [Matriz OWASP ASVS 5.0 nível 2](docs/asvs-l2.md)
 
 ## Licença

@@ -1,0 +1,166 @@
+# ARTEX contra o laboratório, com modelo local
+
+O [ARTEX](https://github.com/BaaRai/ARTEX) (AGPL-3.0) é um pentester autónomo
+**black-box**: ataca a aplicação a correr e não lê o código. Um planeador divide o
+objetivo em tarefas, os workers correm ferramentas reais e cada achado fica ligado ao
+pedido e à resposta que o provam. Complementa o Shannon (`docs/shannon.md`), que lê o
+código.
+
+Como aqui está montado:
+
+- o ARTEX não recebe o repositório do Perímetro, só ataca o laboratório pela rede;
+- o modelo é local (Ollama) e a verificação de atualizações fica desligada (é opcional
+  no ARTEX e está desligada por omissão);
+- as redes do ARTEX só chegam ao laboratório e ao Ollama: sem Internet e sem o resto do
+  anfitrião, mesmo que o filtro de âmbito do próprio ARTEX falhe (`artex.sh verificar`).
+
+## Antes de começar: o socket Docker
+
+O ARTEX cria um contentor por tarefa através do socket Docker. Quem tem o socket tem, na
+prática, root na máquina. Por isso:
+
+- corre-o só na VM ou máquina de testes do `docs/mint.md`, nunca num servidor com o
+  Perímetro real nem no teu PC pessoal;
+- a VM deve estar em NAT (não em modo bridge na rede de casa);
+- a rede fechada do `artex.sh` protege contra o agente e as ferramentas. Não protege
+  contra o próprio ARTEX, se ele fosse malicioso: esse limite é a VM.
+
+Versão fixada: `v0.7.1`, commit `6479ed70f339057118e32b93df238850eed658b7` (01/12/2026).
+A `v0.7.2` saiu a 14/12 e ainda não cumpre a regra dos 7 dias. O projeto é recente
+(julho de 2026) e muda muito depressa, por isso não se segue o `main`.
+
+Requisitos: o Mint preparado pelo `docs/mint.md` até ao passo 8, o Ollama configurado
+como no `docs/shannon.md` (secção 1) e o laboratório a correr (`pentest.sh up`).
+
+## 1. Código do ARTEX na versão fixada
+
+```sh
+git clone https://github.com/BaaRai/ARTEX.git ~/artex
+cd ~/artex
+git checkout v0.7.1
+test "$(git rev-parse HEAD)" = 6479ed70f339057118e32b93df238850eed658b7 && echo "commit certo"
+```
+
+Não uses o `install.sh` nem o `update.sh` do ARTEX: fazem mais do que o necessário e o
+`update.sh` muda de versão.
+
+## 2. Configuração (.env)
+
+```sh
+cd ~/artex
+cp .env.example .env
+set_env() { if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >> .env; fi; }
+set_env POSTGRES_PASSWORD "$(openssl rand -hex 24)"
+set_env ARTEX_RUNNER_TOKEN "$(openssl rand -hex 32)"
+set_env ARTEX_BIND_ADDR 127.0.0.1
+set_env ARTEX_LLM_PROVIDER ollama
+set_env ARTEX_LLM_MODEL qwen3:8b
+set_env ARTEX_LLM_BASE_URL http://host.docker.internal:11434/v1
+set_env ARTEX_LLM_PRIVATE_ENDPOINTS host.docker.internal:11434
+set_env ARTEX_NOISE_PROFILE balanced
+chmod 600 .env
+grep -E '^(ARTEX_BIND_ADDR|ARTEX_LLM_|ARTEX_UPDATE_CHECK)' .env
+```
+
+O `ARTEX_UPDATE_CHECK` não pode aparecer com `1`. O painel fica só em
+`127.0.0.1:8787`.
+
+## 3. Imagens
+
+```sh
+cd ~/artex
+docker compose build artex artex-runner
+docker compose --profile build-only build artex-worker artex-egress-proxy
+sudo bash ~/perimetro/deploy/lab/artex/artex.sh imagem   # painel e worker confiam na CA do lab
+```
+
+O `imagem` guarda as originais como `artex:sem-ca` e `artex-worker:sem-ca`. A CA entra
+no armazém do sistema, nas variáveis de CA (curl, Python, Node) e na base NSS do
+Chromium do painel.
+
+## 4. Redes fechadas antes de arrancar
+
+```sh
+cd ~/artex
+docker compose up --no-start                     # cria as redes sem arrancar nada
+sudo bash ~/perimetro/deploy/lab/artex/artex.sh rede
+docker compose up -d
+sudo bash ~/perimetro/deploy/lab/artex/artex.sh verificar
+```
+
+O `rede` mostra no fim o âmbito a usar nas tarefas (dois domínios e dois IP /32). O
+`verificar` tem de dar só linhas `ok`:
+
+- rede do painel: laboratório aberto, `1.1.1.1` e porta 22 do anfitrião fechados,
+  Ollama aberto;
+- `egress-net`: laboratório aberto, Internet, porta 22 e Ollama fechados;
+- cada rede `artex-task-*`: `internal=true`.
+
+Se alguma linha der `FALHA`, pára e manda-me a saída.
+
+## 5. Primeiro acesso e tarefa
+
+```sh
+docker compose logs artex | grep "Setup token"
+```
+
+Abre `http://127.0.0.1:8787`, cola o token em `/setup` e cria a conta de administrador
+com uma palavra-passe forte (fica só nesta VM).
+
+Na tarefa:
+
+- âmbito: os domínios `perimetro.lab.invalid` e `idp.lab.invalid` e os dois CIDR /32
+  que o `artex.sh rede` mostrou. Sem os CIDR, o proxy do ARTEX recusa a ligação, porque
+  os IP do laboratório são privados;
+- nada fora do laboratório no âmbito;
+- objetivo, por exemplo:
+
+  > Teste de intrusão autorizado ao painel https://perimetro.lab.invalid (laboratório
+  > local). O login é OIDC: abrir /auth/login, o IdP de laboratório autentica sozinho
+  > como admin-a e devolve um cookie de sessão. Procurar falhas de controlo de acesso
+  > entre organizações, IDOR, CSRF, XSS, injeção e falhas de sessão na API /api/v1.
+  > Não usar /auth/logout em ciclo. Não tentar negação de serviço.
+
+Os nomes exatos dos campos do painel do ARTEX não foram confirmados aqui (não foi
+possível correr o painel neste ambiente). Se não encontrares onde se põem os CIDR,
+manda-me uma captura.
+
+Depois de cada tarefa nova, corre outra vez o `verificar`, que confirma também a rede
+`artex-task-*` dessa tarefa.
+
+## 6. Fim
+
+```sh
+cd ~/artex && docker compose down
+sudo bash ~/perimetro/deploy/lab/artex/artex.sh limpar
+sudo env "PATH=$PATH" bash ~/perimetro/deploy/lab/pentest.sh down
+```
+
+Os relatórios e o tráfego de prova ficam em `~/artex/data`. Para analisarmos um achado,
+manda o pedido e a resposta de prova; eu confirmo no laboratório antes de mexer no
+código. Para apagar tudo: `docker compose down -v` e `rm -rf ~/artex`.
+
+## O que foi verificado e o que não foi
+
+Verificado, com contentores substitutos nas mesmas redes (`artex_default`,
+`egress-net` e `artex-task-*` interna), com o ufw ativo em "deny incoming":
+
+- todas as linhas do `verificar` deram `ok`;
+- uma rede `artex-task-*` que não seja interna dá `FALHA`;
+- sem a regra do ufw, o Ollama fica fechado para o painel;
+- o nftables conta os pacotes descartados;
+- correr `rede` duas vezes não duplica nada, e o `limpar` retira tudo sem mexer nas
+  regras do Shannon;
+- o `imagem` foi corrido duas vezes sobre imagens substitutas (com root e com o
+  utilizador 10001): a CA entra no sistema e no NSS, o utilizador original é reposto e
+  a original não é estragada.
+
+Não verificado: as imagens reais do ARTEX (dependem do repositório Debian, inacessível
+no ambiente onde isto foi preparado), o painel, a configuração do Ollama pelo `.env` e o
+comportamento de um modelo de 8B. Os achados de um modelo pequeno têm de ser
+confirmados à mão.
+
+Risco residual conhecido: as consultas DNS dos contentores passam pelo DNS interno do
+Docker, que responde aos nomes do laboratório e reencaminha os outros para o resolver
+do anfitrião. Um nome fora do laboratório pode sair como consulta DNS, mas a ligação a
+esse destino continua bloqueada.

@@ -1,4 +1,4 @@
-# Linux Mint limpo para testar o Perímetro com o Shannon
+# Linux Mint limpo para testar o Perímetro com o Shannon e o ARTEX
 
 Passo a passo para preparar um Linux Mint acabado de instalar e correr o laboratório do
 Perímetro e o Shannon sem expor nada à rede e sem o código sair da máquina. Depois deste
@@ -79,9 +79,12 @@ testes é aceitável; noutra não.
 
 ```sh
 sudo usermod -aG docker "$USER"
-# terminar sessão e voltar a entrar
-docker ps
+newgrp docker                    # ativa o grupo neste terminal
+docker ps                        # sem "permission denied"
 ```
+
+O `newgrp` só vale para esse terminal. Nos outros, termina a sessão do Mint e volta a
+entrar (ou reinicia) para o grupo ficar ativo em todo o lado.
 
 ## 4. Ferramentas de base
 
@@ -178,6 +181,9 @@ Se aparecer algo inesperado, pára aqui e manda-me a linha.
 Segue o `docs/shannon.md` a partir da secção 1 (Ollama). O passo 4 desse guia já inclui
 o `pentest.sh up`; como já o correste aqui, podes saltar essa linha.
 
+Para o ARTEX (black-box, não lê o código), configura o Ollama da mesma forma (secção 1
+do `docs/shannon.md`) e segue o `docs/artex.md`. Podes usar um, o outro ou os dois.
+
 Depois de configurares o Ollama, confirma que só escuta no endereço interno do Docker:
 
 ```sh
@@ -189,6 +195,7 @@ sudo ss -ltnp | grep 11434       # 172.17.0.1:11434, nunca 0.0.0.0 nem *
 ```sh
 cd ~/shannon && ./shannon stop --all
 sudo bash ~/perimetro/deploy/lab/shannon/shannon.sh limpar     # tabela nft e regra do ufw
+(cd ~/artex && docker compose down); sudo bash ~/perimetro/deploy/lab/artex/artex.sh limpar   # se usaste o ARTEX
 sudo env "PATH=$PATH" bash ~/perimetro/deploy/lab/pentest.sh down
 sudo systemctl disable --now ollama        # se não o fores usar mais
 ```
@@ -199,6 +206,7 @@ Limpeza completa, quando já não precisares do laboratório:
 sudo sed -i '/\.lab\.invalid$/d' /etc/hosts
 rm -rf ~/perimetro-shannon
 docker image rm shannon-worker shannon-worker:original
+rm -rf ~/artex                              # se usaste o ARTEX (relatórios em ~/artex/data)
 docker system prune -a --volumes           # apaga TODAS as imagens e volumes do Docker
 ```
 
