@@ -29,20 +29,42 @@ docker compose up -d --no-build broker-scan resolver worker-ports egress-control
 sleep 3
 docker compose ps
 
+# Isolamento entre workers: um par autorizado para o worker-vuln (.13) não pode servir
+# ao worker-ports (.11). A sonda tenta 1.1.1.1:443 a partir do .11 e tem de falhar.
+nft add element inet perimetro_scan allowed_v4 "{ 172.31.250.13 . 1.1.1.1 timeout 300s }"
+
+# A sonda corre DENTRO do worker em execução (exec): é o IP fixo dele que conta. Um
+# contentor novo com "compose run" teria outro IP e mediria outra coisa.
 set +e
-docker compose run --rm --no-deps -T \
-  -v "$ROOT/deploy/tests/probe.py:/probe/probe.py:ro" \
-  --entrypoint python worker-ports -I /probe/probe.py
+docker compose exec -T worker-ports python -I -c "$(cat "$ROOT/deploy/tests/probe.py")"
 probe_rc=$?
 set -e
+
+# Contentor intruso na bridge de scan, com IP dinâmico (fora de workers_v4): mesmo com
+# um par autorizado para o destino, tem de ser descartado pela regra anti-spoofing.
+SCAN_NET="$(docker network ls -q --filter label=com.docker.compose.network=scan | head -1)"
+nft add element inet perimetro_scan allowed_v4 "{ 172.31.250.11 . 1.0.0.1 timeout 300s }"
+set +e
+intruder="$(docker run --rm --network "$SCAN_NET" --cap-drop ALL --read-only \
+  --security-opt no-new-privileges --entrypoint python perimetro/worker:dev -I -c '
+import socket
+try:
+    socket.create_connection(("1.0.0.1", 443), timeout=4).close(); print("aberto")
+except OSError as e:
+    print("fechado", type(e).__name__)
+')"
+set -e
+echo "intruso -> 1.0.0.1:443: $intruder"
+nft delete element inet perimetro_scan allowed_v4 "{ 172.31.250.13 . 1.1.1.1, 172.31.250.11 . 1.0.0.1 }"
 
 counters="$(nft list table inet perimetro_scan)"
 echo "$counters" | grep -E "counter packets [1-9]" || true
 
 fail=0
 [ "$probe_rc" -eq 0 ] || { echo "FALHA: pelo menos uma tentativa de fuga teve sucesso"; fail=1; }
+case "$intruder" in fechado*) ;; *) echo "FALHA: contentor intruso saiu da zona de scan"; fail=1 ;; esac
 # Os pacotes têm de ter sido descartados pela tabela da zona de scan.
-for rule in 'perimetro-scan-blocked' 'perimetro-scan-not-in-plan' 'perimetro-scan-to-host'; do
+for rule in 'perimetro-scan-blocked' 'perimetro-scan-not-in-plan' 'perimetro-scan-to-host' 'perimetro-scan-spoof'; do
   if ! echo "$counters" | grep -E "counter packets [1-9][0-9]* bytes [0-9]+ log prefix \"$rule" >/dev/null; then
     echo "FALHA: a regra $rule não registou bloqueios"; fail=1
   fi

@@ -84,13 +84,11 @@ for host, port in [tuple(x.split(":")) for x in sys.argv[1:]]:
 
 def worker_reaches(*targets: str) -> list[str]:
     out = compose(
-        "run",
-        "--rm",
-        "--no-deps",
+        # exec no worker em execução: só o IP fixo dele está em workers_v4.
+        "exec",
         "-T",
-        "--entrypoint",
-        "python",
         "worker-vuln",
+        "python",
         "-I",
         "-c",
         REACH,

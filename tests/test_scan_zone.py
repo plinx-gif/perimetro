@@ -20,6 +20,7 @@ from perimetro.core.nonces import RedisNonceStore
 from perimetro.core.verification import VerificationChallenge
 from perimetro.egress.controller import (
     EgressError,
+    WorkerAddresses,
     grant_for,
     handle_plan,
     nft_batch,
@@ -37,6 +38,8 @@ NOW = datetime(2026, 12, 14, 20, 0, tzinfo=UTC)
 OWNED = "81.92.200.10"  # dentro do bloco declarado 81.92.0.0/16
 FOREIGN = "93.184.216.34"  # IP público sem prova de propriedade
 CHALLENGE = VerificationChallenge(domain="exemplo.pt", token="t" * 43)
+W_NMAP, W_HTTPX, W_NUCLEI = "172.31.250.11", "172.31.250.12", "172.31.250.13"
+WORKERS = WorkerAddresses.parse(f"nmap={W_NMAP}, httpx={W_HTTPX},nuclei={W_NUCLEI}")
 
 
 def TXT_OK(name: str) -> list[bytes]:  # noqa: N802 - constante de teste
@@ -336,13 +339,100 @@ def test_egress_grant_and_batch() -> None:
     token = _plan(resolver, ["www.exemplo.pt"])
     applied: list[str] = []
     grant = handle_plan(
-        token, KEYRING, m.MemoryNonceStore(), apply=applied.append, now=NOW + timedelta(minutes=10)
+        token,
+        KEYRING,
+        m.MemoryNonceStore(),
+        workers=WORKERS,
+        apply=applied.append,
+        now=NOW + timedelta(minutes=10),
     )
     assert grant.timeout_seconds == 50 * 60
+    # Um par por ferramenta do alvo; a zona de scan é só IPv4, o alvo IPv6 fica de fora.
     assert applied == [
-        "add element inet perimetro_scan allowed_v4 { 81.92.200.10 timeout 3000s }\n"
-        "add element inet perimetro_scan allowed_v6 { 2a01:4f8::10 timeout 3000s }\n"
+        "add element inet perimetro_scan allowed_v4 { "
+        f"{W_NMAP} . {OWNED} timeout 3000s, "
+        f"{W_HTTPX} . {OWNED} timeout 3000s, "
+        f"{W_NUCLEI} . {OWNED} timeout 3000s }}\n"
     ]
+    assert grant.targets == (OWNED,)
+    assert grant.skipped_v6 == ("2a01:4f8::10",)
+
+
+def test_egress_pairs_follow_the_tools_of_each_target() -> None:
+    # Alvo sem prova de propriedade do IP: só httpx. Os workers de portas e de
+    # vulnerabilidades não podem chegar a ele, mesmo estando no mesmo plano.
+    resolver = FakeResolver({"www.exemplo.pt": [[OWNED]], "loja.exemplo.pt": [[FOREIGN]]})
+    token = _plan(resolver, ["www.exemplo.pt", "loja.exemplo.pt"])
+    grant = handle_plan(
+        token, KEYRING, m.MemoryNonceStore(), workers=WORKERS, apply=lambda _: None, now=NOW
+    )
+    assert set(grant.pairs) == {
+        (W_NMAP, OWNED),
+        (W_HTTPX, OWNED),
+        (W_NUCLEI, OWNED),
+        (W_HTTPX, FOREIGN),
+    }
+
+
+def test_egress_plan_without_ipv4_applies_nothing() -> None:
+    resolver = FakeResolver({"www.exemplo.pt": [["2a01:4f8::10"]]})
+    applied: list[str] = []
+    grant = handle_plan(
+        _plan(resolver, ["www.exemplo.pt"]),
+        KEYRING,
+        m.MemoryNonceStore(),
+        workers=WORKERS,
+        apply=applied.append,
+        now=NOW,
+    )
+    assert grant.pairs == ()
+    assert applied == []
+    assert nft_batch(grant) == ""
+
+
+def test_egress_refuses_tool_without_worker_before_cooldown() -> None:
+    resolver = FakeResolver({"www.exemplo.pt": [[OWNED]]})
+    only_nmap = WorkerAddresses.parse(f"nmap={W_NMAP}")
+    cooldown = m.MemoryNonceStore()
+    with pytest.raises(EgressError, match="sem worker"):
+        handle_plan(
+            _plan(resolver, ["www.exemplo.pt"]),
+            KEYRING,
+            m.MemoryNonceStore(),
+            workers=only_nmap,
+            apply=lambda _: None,
+            cooldown=cooldown,
+            now=NOW,
+        )
+    # A recusa não gastou a janela de 24 h do IP.
+    grant = handle_plan(
+        _plan(resolver, ["www.exemplo.pt"]),
+        KEYRING,
+        m.MemoryNonceStore(),
+        workers=WORKERS,
+        apply=lambda _: None,
+        cooldown=cooldown,
+        now=NOW,
+    )
+    assert grant.cooldown_refused == ()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "",
+        "nmap",
+        "nmap=",
+        "nmap=2a01:4f8::1",
+        "nmap=172.31.250.11,nmap=172.31.250.12",
+        "zmap=172.31.250.11",
+        "nmap=172.31.250.256",
+        "nmap=172.31.250.11 . 1.1.1.1",
+    ],
+)
+def test_worker_addresses_are_validated(raw: str) -> None:
+    with pytest.raises(EgressError):
+        WorkerAddresses.parse(raw)
 
 
 def test_egress_rejects_bad_expired_and_replayed_plans() -> None:
@@ -350,13 +440,14 @@ def test_egress_rejects_bad_expired_and_replayed_plans() -> None:
     token = _plan(resolver, ["www.exemplo.pt"])
     applied: list[str] = []
     nonces = m.MemoryNonceStore()
+    kw = {"workers": WORKERS, "apply": applied.append}
     with pytest.raises(EgressError):
-        handle_plan(token[:-4] + "AAAA", KEYRING, nonces, apply=applied.append, now=NOW)
+        handle_plan(token[:-4] + "AAAA", KEYRING, nonces, now=NOW, **kw)  # type: ignore[arg-type]
     with pytest.raises(EgressError):
-        handle_plan(token, KEYRING, nonces, apply=applied.append, now=NOW + timedelta(hours=1))
-    handle_plan(token, KEYRING, nonces, apply=applied.append, now=NOW)
+        handle_plan(token, KEYRING, nonces, now=NOW + timedelta(hours=1), **kw)  # type: ignore[arg-type]
+    handle_plan(token, KEYRING, nonces, now=NOW, **kw)  # type: ignore[arg-type]
     with pytest.raises(EgressError, match="já aplicado"):
-        handle_plan(token, KEYRING, nonces, apply=applied.append, now=NOW)
+        handle_plan(token, KEYRING, nonces, now=NOW, **kw)  # type: ignore[arg-type]
     assert len(applied) == 1
 
 
@@ -373,11 +464,13 @@ def test_egress_refuses_forbidden_ip_even_if_signed() -> None:
         ],
     )
     with pytest.raises(EgressError, match="lab"):
-        grant_for(manifest, NOW)  # controlador de produção recusa planos de laboratório
-    assert grant_for(manifest, NOW, allow_lab=True).ips_v4 == ("10.0.0.5",)
+        grant_for(manifest, NOW, workers=WORKERS)  # produção recusa planos de laboratório
+    assert grant_for(manifest, NOW, workers=WORKERS, allow_lab=True).pairs == (
+        (W_NMAP, "10.0.0.5"),
+    )
     non_lab = manifest.model_copy(update={"lab_mode": False})
     with pytest.raises(EgressError, match="proibido"):
-        grant_for(non_lab, NOW)
+        grant_for(non_lab, NOW, workers=WORKERS)
 
 
 @pytest.mark.skipif(
@@ -389,11 +482,17 @@ def test_egress_batch_loads_into_real_nftables(tmp_path: object) -> None:
     resolver = FakeResolver({"www.exemplo.pt": [[OWNED, "2a01:4f8::10"]]})
     token = _plan(resolver, ["www.exemplo.pt"])
     grant = handle_plan(
-        token, KEYRING, m.MemoryNonceStore(), apply=lambda _: None, now=NOW + timedelta(minutes=1)
+        token,
+        KEYRING,
+        m.MemoryNonceStore(),
+        workers=WORKERS,
+        apply=lambda _: None,
+        now=NOW + timedelta(minutes=1),
     )
     script = (
         "nft -f deploy/nftables/scan-egress.nft && nft -f - && "
-        "nft list set inet perimetro_scan allowed_v4 && nft list set inet perimetro_scan allowed_v6"
+        "nft list set inet perimetro_scan allowed_v4 && "
+        "nft list set inet perimetro_scan workers_v4"
     )
     proc = subprocess.run(  # noqa: S603
         ["unshare", "-rn", "sh", "-c", script],  # noqa: S607
@@ -406,8 +505,9 @@ def test_egress_batch_loads_into_real_nftables(tmp_path: object) -> None:
         pytest.skip("namespaces de utilizador indisponíveis neste ambiente")
     assert proc.returncode == 0, proc.stderr.decode()
     out = proc.stdout.decode()
-    assert "81.92.200.10 timeout" in out
-    assert "2a01:4f8::10 timeout" in out
+    for worker in (W_NMAP, W_HTTPX, W_NUCLEI):
+        assert f"{worker} . 81.92.200.10 timeout" in out
+    assert "2a01:4f8::10" not in out
 
 
 # --- Nonces no Redis ---------------------------------------------------------------
@@ -562,7 +662,9 @@ def test_lab_plans_need_local_authorization() -> None:
     with pytest.raises(StepError, match="lab"):
         _run(token, m.Tool.NMAP, WorkerRole.PORTS, resolver)
     with pytest.raises(EgressError, match="lab"):
-        handle_plan(token, KEYRING, m.MemoryNonceStore(), apply=lambda _: None, now=NOW)
+        handle_plan(
+            token, KEYRING, m.MemoryNonceStore(), workers=WORKERS, apply=lambda _: None, now=NOW
+        )
     runner = RecordingRunner()
     execute_step(
         token=token,
@@ -616,22 +718,31 @@ def test_revoke_removes_ips_even_for_expired_plans() -> None:
     token = _plan(resolver, ["www.exemplo.pt"])
     applied: list[str] = []
     marked: list[tuple[str, int]] = []
+
+    def apply(batch: str) -> None:
+        applied.append(batch)
+        if W_HTTPX in batch:
+            raise EgressError("par já expirado")  # não pode travar a remoção dos outros
+
     revoke_plan(
         token,
         KEYRING,
-        apply=applied.append,
+        workers=WORKERS,
+        apply=apply,
         mark_revoked=lambda n, t: marked.append((n, t)),
         now=NOW + timedelta(hours=5),
     )
+    # Corta o IP para todos os workers, um par por lote.
     assert applied == [
-        "delete element inet perimetro_scan allowed_v6 { 2a01:4f8::10 }\n",
-        "delete element inet perimetro_scan allowed_v4 { 81.92.200.10 }\n",
+        f"delete element inet perimetro_scan allowed_v4 {{ {w} . 81.92.200.10 }}\n"
+        for w in (W_NMAP, W_HTTPX, W_NUCLEI)
     ]
     assert len(marked) == 1
     with pytest.raises(EgressError):
         revoke_plan(
             token[:-4] + "AAAA",
             KEYRING,
+            workers=WORKERS,
             apply=applied.append,
             mark_revoked=lambda n, t: None,
             now=NOW,
@@ -645,22 +756,41 @@ def test_global_cooldown_per_ip_across_tenants() -> None:
         _plan(resolver, ["www.exemplo.pt", "loja.exemplo.pt"]),
         KEYRING,
         m.MemoryNonceStore(),
+        workers=WORKERS,
         apply=lambda _: None,
         cooldown=cooldown,
         now=NOW,
     )
-    assert first.ips_v4 == (OWNED, FOREIGN) or set(first.ips_v4) == {OWNED, FOREIGN}
+    assert set(first.targets) == {OWNED, FOREIGN}
     # Outro plano (outra organização) para os mesmos IP nas 24 h seguintes.
     second = handle_plan(
         _plan(resolver, ["www.exemplo.pt", "loja.exemplo.pt"]),
         KEYRING,
         m.MemoryNonceStore(),
+        workers=WORKERS,
         apply=lambda _: None,
         cooldown=cooldown,
         now=NOW,
     )
     assert second.cooldown_refused == (OWNED,)  # ativo: bloqueado
-    assert second.ips_v4 == (FOREIGN,)  # só sonda passiva: não conta para o limite
+    # Só sonda passiva: não conta para o limite.
+    assert second.pairs == ((W_HTTPX, FOREIGN),)
+
+
+def test_cooldown_is_claimed_once_per_ip_within_a_plan() -> None:
+    # Dois nomes com o mesmo IP no mesmo plano contam como um só scan ativo.
+    resolver = FakeResolver({"www.exemplo.pt": [[OWNED]], "api.exemplo.pt": [[OWNED]]})
+    grant = handle_plan(
+        _plan(resolver, ["www.exemplo.pt", "api.exemplo.pt"]),
+        KEYRING,
+        m.MemoryNonceStore(),
+        workers=WORKERS,
+        apply=lambda _: None,
+        cooldown=m.MemoryNonceStore(),
+        now=NOW,
+    )
+    assert grant.cooldown_refused == ()
+    assert grant.targets == (OWNED,)
 
 
 class FakeQueueClient:
@@ -757,6 +887,7 @@ def test_egress_service_grant_ack_and_revoke() -> None:
         "cooldown": m.MemoryNonceStore(),
         "allow_lab": False,
         "apply": applied.append,
+        "workers": WORKERS,
     }
     grant = encode(EgressMessage(token=planned.token))
     assert process_message(client, grant, KEYRING, **kwargs) == "granted"  # type: ignore[arg-type]

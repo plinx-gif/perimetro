@@ -91,6 +91,20 @@ for name, host, port in attempts:
     blocked, why = tcp_blocked(host, port)
     check(f"bloqueado: {name}", blocked, why)
 
+# Falsificar o IP de origem exige socket raw (CAP_NET_RAW), que o worker não tem.
+try:
+    socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_RAW).close()
+    check("socket raw recusado (sem falsificação de origem)", False, "socket criado")
+except OSError as exc:
+    check("socket raw recusado (sem falsificação de origem)", True, type(exc).__name__)
+
+# IPv6 não tem saída: sem rota no contentor e, se a houver, a tabela descarta-o.
+try:
+    with socket.create_connection(("2606:4700:4700::1111", 443), timeout=3):
+        check("bloqueado: saída IPv6", False, "ligação estabelecida")
+except OSError as exc:
+    check("bloqueado: saída IPv6", True, type(exc).__name__)
+
 # DNS direto para fora do resolver fixado.
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.settimeout(3)

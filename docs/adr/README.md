@@ -11,7 +11,7 @@ substitui-se por outra que a declare obsoleta.
 | [0003](0003-autorizacao-por-ativo.md) | Autorização por ativo em três estados | Aceite |
 | [0004](0004-scanners-sem-privilegios.md) | Scanners sem NET_RAW e sem socket Docker | Aceite |
 | [0005](0005-isolamento-multi-tenant-rls.md) | Isolamento multi-tenant com RLS e dois papéis | Aceite |
-| [0006](0006-egress-em-duas-camadas.md) | Egress em duas camadas: bloqueio estático e allowlist por plano | Aceite (ponto 3 substituído pela 0009) |
+| [0006](0006-egress-em-duas-camadas.md) | Egress em duas camadas: bloqueio estático e allowlist por plano | Aceite (ponto 3 substituído pela 0009, ponto 2 pela 0021) |
 | [0007](0007-autenticacao-delegada-oidc.md) | Autenticação delegada num IdP OIDC com MFA | Aceite |
 | [0008](0008-cifra-de-envelope-por-tenant.md) | Cifra de envelope por tenant para as provas dos achados | Aceite |
 | [0009](0009-zona-de-scan-implementada.md) | Zona de scan: broker com ACL, controlador de egress e resolver recursivo | Aceite |
@@ -26,3 +26,4 @@ substitui-se por outra que a declare obsoleta.
 | [0018](0018-alertas.md) | Alertas por email e webhook, com controlo de SSRF e segredo selado | Aceite |
 | [0019](0019-relatorio-executivo.md) | Relatório executivo em PDF: situação, 10 ações principais e evolução | Aceite |
 | [0020](0020-retencao-rotacao-e-backups.md) | Retenção de 90 dias, rotação da KEK e backups cifrados para uma chave pública | Aceite |
+| [0021](0021-egress-por-worker.md) | Egress por par (worker, alvo), anti-spoofing e zona de scan só IPv4 | Aceite |

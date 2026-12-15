@@ -4,8 +4,11 @@
 #
 # Camada base, estática: bloqueia todos os destinos não públicos em IPv4 e IPv6, seja
 # qual for o IP que o DNS devolver (DNS rebinding, redirects HTTP, metadados cloud).
-# Camada dinâmica: o controlador de egress (Fase 1c) acrescenta ao conjunto
-# @allowed_v4/@allowed_v6 os IP dos planos ativos, com expiração igual à do plano.
+# Camada dinâmica: o controlador de egress acrescenta ao conjunto @allowed_v4 pares
+# "IP do worker . IP do alvo" dos planos ativos, com expiração igual à do plano. Cada
+# worker só chega aos alvos das suas ferramentas (ADR 0021).
+# Anti-spoofing: só os IP fixos dos workers podem originar tráfego na bridge.
+# A zona de scan é só IPv4: IPv6 vindo da bridge é sempre recusado.
 # Tudo o resto é recusado e registado.
 #
 # Aplicar com: nft -f deploy/nftables/scan-egress.nft
@@ -29,9 +32,14 @@ table inet perimetro_scan {
         }
     }
 
-    # Preenchidos pelo controlador de egress; cada elemento expira sozinho.
-    set allowed_v4 { type ipv4_addr; flags timeout; }
-    set allowed_v6 { type ipv6_addr; flags timeout; }
+    # IP fixos dos workers no Compose (worker-ports, worker-web, worker-vuln).
+    set workers_v4 {
+        type ipv4_addr
+        elements = { 172.31.250.11, 172.31.250.12, 172.31.250.13 }
+    }
+
+    # Preenchido pelo controlador de egress; cada elemento expira sozinho.
+    set allowed_v4 { type ipv4_addr . ipv4_addr; flags timeout; }
 
     # Os contentores da zona de scan também não podem falar com o próprio anfitrião
     # (SSH, Docker, portas publicadas em 127.0.0.1 ou noutras interfaces).
@@ -47,6 +55,9 @@ table inet perimetro_scan {
         iifname != "br-perim-scan" accept
         ct state established,related accept
 
+        meta nfproto ipv6 counter log prefix "perimetro-scan-v6 " drop
+        ip saddr != @workers_v4 counter log prefix "perimetro-scan-spoof " drop
+
         # DNS só para o resolver fixado da zona de scan (172.31.250.53).
         ip daddr 172.31.250.53 udp dport 53 accept
         ip daddr 172.31.250.53 tcp dport 53 accept
@@ -54,10 +65,10 @@ table inet perimetro_scan {
         tcp dport 53 counter drop
 
         ip daddr @blocked_v4 counter log prefix "perimetro-scan-blocked " drop
+        # Inalcançável enquanto a regra IPv6 acima existir; fica como segunda barreira.
         ip6 daddr @blocked_v6 counter log prefix "perimetro-scan-blocked " drop
 
-        ip daddr @allowed_v4 accept
-        ip6 daddr @allowed_v6 accept
+        ip saddr . ip daddr @allowed_v4 accept
 
         counter log prefix "perimetro-scan-not-in-plan " drop
     }

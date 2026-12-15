@@ -43,7 +43,7 @@ CORE = ("postgres", "db-init", "api", "orchestrator", "processor", "notifier")
 
 def _networks(svc: dict[str, Any]) -> set[str]:
     nets = svc.get("networks", [])
-    return set(nets)
+    return set(nets)  # lista ou dicionário: em ambos os casos, os nomes
 
 
 @pytest.mark.parametrize("name", sorted(SERVICES))
@@ -104,6 +104,48 @@ def test_networks() -> None:
     assert nets["scan-broker"]["internal"] is True
     assert nets["scan"]["driver_opts"]["com.docker.network.bridge.name"] == "br-perim-scan"
     assert nets["scan"]["ipam"]["config"][0]["subnet"] == "172.31.250.0/24"
+
+
+def test_worker_ips_match_nftables_and_egress() -> None:
+    """IP fixo por worker, igual no Compose, no conjunto workers_v4 e no mapa do egress."""
+    import ipaddress
+    import re
+
+    from perimetro.egress.controller import WorkerAddresses
+    from perimetro.worker.execute import ROLE_TOOLS, WorkerRole
+
+    scan = SPEC["networks"]["scan"]["ipam"]["config"][0]
+    dynamic = ipaddress.ip_network(scan["ip_range"])
+    # A sonda e a regra "to-host" contam com o anfitrião em .1.
+    assert scan["gateway"] == "172.31.250.1"
+    fixed: dict[str, str] = {}
+    for name in WORKERS:
+        ip = SERVICES[name]["networks"]["scan"]["ipv4_address"]
+        assert ipaddress.ip_address(ip) in ipaddress.ip_network(scan["subnet"])
+        # Fora do intervalo dinâmico: nenhum outro contentor pode receber este IP.
+        assert ipaddress.ip_address(ip) not in dynamic
+        fixed[name] = ip
+    assert len(set(fixed.values())) == len(WORKERS)
+
+    egress = SERVICES["egress-controller"]["environment"]["PERIMETRO_WORKER_IPS"]
+    workers = WorkerAddresses.parse(egress)
+    expected = {
+        tool: fixed[name]
+        for name in WORKERS
+        for tool in ROLE_TOOLS[WorkerRole(SERVICES[name]["environment"]["PERIMETRO_ROLE"])]
+    }
+    assert dict(workers.by_tool) == expected
+
+    nft = (COMPOSE.parent / "nftables" / "scan-egress.nft").read_text()
+    found = re.search(r"set workers_v4 \{[^}]*elements = \{([^}]*)\}", nft)
+    assert found is not None
+    assert {e.strip() for e in found.group(1).split(",")} == set(fixed.values())
+    # Origem fora dos workers é descartada antes de qualquer accept para fora.
+    spoof = nft.index("ip saddr != @workers_v4")
+    assert spoof < nft.index("ip saddr . ip daddr @allowed_v4 accept")
+    assert spoof < nft.index("ip daddr 172.31.250.53 udp dport 53 accept")
+    assert "meta nfproto ipv6" in nft
+    assert "allowed_v6" not in nft
 
 
 def test_nftables_matches_compose() -> None:

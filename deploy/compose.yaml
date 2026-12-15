@@ -101,7 +101,11 @@ services:
     volumes:
       - ../secrets/keyring:/etc/perimetro/keyring:ro
     dns: [172.31.250.53]
-    networks: [scan, scan-broker]
+    # IP fixo por worker: o nftables só deixa sair o par (IP do worker, alvo) que o
+    # plano dessa ferramenta autoriza. Qualquer outro IP de origem é descartado.
+    networks:
+      scan: {ipv4_address: 172.31.250.11}
+      scan-broker: {}
     mem_limit: 512m
 
   worker-web:
@@ -112,6 +116,9 @@ services:
       PERIMETRO_BROKER_URL: redis://worker-web@broker-scan:6379/0
       PERIMETRO_BROKER_PASSWORD_FILE: /run/secrets/broker_worker-web
     secrets: [broker_worker-web]
+    networks:
+      scan: {ipv4_address: 172.31.250.12}
+      scan-broker: {}
 
   worker-vuln:
     <<: *worker
@@ -121,6 +128,9 @@ services:
       PERIMETRO_BROKER_URL: redis://worker-vuln@broker-scan:6379/0
       PERIMETRO_BROKER_PASSWORD_FILE: /run/secrets/broker_worker-vuln
     secrets: [broker_worker-vuln]
+    networks:
+      scan: {ipv4_address: 172.31.250.13}
+      scan-broker: {}
     # O nuclei carrega ~1500 templates em memória: com 512 MB é morto por OOM (rc 137,
     # medido no laboratório). 2 GB dá margem; o limite continua a conter abusos.
     mem_limit: 2g
@@ -144,6 +154,8 @@ services:
       PERIMETRO_BROKER_URL: redis://egress@172.31.252.10:6379/0
       PERIMETRO_BROKER_PASSWORD_FILE: /run/secrets/broker_egress
       PERIMETRO_KEYRING_DIR: /etc/perimetro/keyring
+      # Tem de coincidir com os IP fixos dos workers e com o conjunto workers_v4.
+      PERIMETRO_WORKER_IPS: nmap=172.31.250.11,httpx=172.31.250.12,nuclei=172.31.250.13
     secrets: [broker_egress]
     volumes:
       - ../secrets/keyring:/etc/perimetro/keyring:ro
@@ -339,7 +351,10 @@ networks:
     driver_opts:
       com.docker.network.bridge.name: br-perim-scan
     ipam:
-      config: [{subnet: 172.31.250.0/24}]
+      # Os endereços dinâmicos saem de .128/25; os fixos (.11-.13, .53) ficam fora
+      # desse intervalo e nenhum outro contentor os pode ocupar.
+      # Gateway explícito: sem ele, o Docker escolhe o 1.º IP do ip_range (.129).
+      config: [{subnet: 172.31.250.0/24, ip_range: 172.31.250.128/25, gateway: 172.31.250.1}]
   dns-upstream: {}
   core:
     internal: true

@@ -110,8 +110,12 @@ def main() -> int:
     allowed = nft_set("allowed_v4")
     print(allowed)
     ok = True
-    if IP not in allowed or "expires" not in allowed:
-        print("FALHA: IP do plano não está na allowlist com expiração")
+    # O plano só tem nmap: o par tem de ser (worker-ports, alvo) e de mais nenhum worker.
+    if f"172.31.250.11 . {IP}" not in allowed or "expires" not in allowed:
+        print("FALHA: o par (worker-ports, alvo) não está na allowlist com expiração")
+        ok = False
+    if any(f"{w} . {IP}" in allowed for w in ("172.31.250.12", "172.31.250.13")):
+        print("FALHA: o egress abriu para um worker que o plano não usa")
         ok = False
     if "81.92.200.66" in allowed:
         print("FALHA: plano forjado abriu o egress")

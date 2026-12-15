@@ -1,6 +1,6 @@
 # ADR 0006: Egress em duas camadas
 
-- Estado: Aceite (14/12/2026)
+- Estado: Aceite (14/12/2026); ponto 2 alterado pela ADR 0021
 
 ## Contexto
 Validar o destino na aplicação não chega: redirects HTTP, DNS rebinding, IPv6 e

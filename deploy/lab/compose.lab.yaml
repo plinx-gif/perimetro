@@ -7,7 +7,8 @@
 # - o resolver acrescenta a zona local example.com (RFC 2606) para o alvo do lab;
 # - o alvo do lab vive na bridge da zona de scan, num IP fixo. A tabela nftables de
 #   produção continua a bloqueá-lo; deploy/lab/lab-nft.sh acrescenta uma exceção que
-#   ainda exige o IP no conjunto dinâmico do plano (allowed_v4).
+#   ainda exige o par (IP do worker, IP do alvo) no conjunto dinâmico do plano
+#   (allowed_v4). O IP .100 fica fora de workers_v4: o alvo não inicia ligações.
 
 services:
   resolver:

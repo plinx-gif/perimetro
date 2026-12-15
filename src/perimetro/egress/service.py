@@ -16,7 +16,13 @@ from perimetro.core.logs import setup_logging
 from perimetro.core.manifest import Keyring, NonceStore
 from perimetro.core.nonces import RedisNonceStore, revoke
 from perimetro.core.queue import ACK_PREFIX, EGRESS_QUEUE, EgressMessage, decode
-from perimetro.egress.controller import EgressError, apply_batch, handle_plan, revoke_plan
+from perimetro.egress.controller import (
+    EgressError,
+    WorkerAddresses,
+    apply_batch,
+    handle_plan,
+    revoke_plan,
+)
 from perimetro.worker.service import connect
 
 log = logging.getLogger("perimetro.egress")
@@ -32,12 +38,19 @@ def main() -> None:  # pragma: no cover - processo de longa duração, testado n
     # Prefixo próprio: os workers não conseguem pré-ocupar o limite por IP.
     cooldown = RedisNonceStore(client, prefix="perimetro:cooldown:")
     allow_lab = os.environ.get("PERIMETRO_ALLOW_LAB") == "1"
+    workers = WorkerAddresses.parse(os.environ["PERIMETRO_WORKER_IPS"])
     log.info("controlador de egress pronto", extra={"lab": allow_lab})
     while True:
         item = client.blpop([EGRESS_QUEUE], timeout=30)
         if item is not None:
             process_message(
-                client, item[1], keyring, nonces=nonces, cooldown=cooldown, allow_lab=allow_lab
+                client,
+                item[1],
+                keyring,
+                nonces=nonces,
+                cooldown=cooldown,
+                allow_lab=allow_lab,
+                workers=workers,
             )
 
 
@@ -49,6 +62,7 @@ def process_message(  # noqa: PLR0913 - argumentos só por nome
     nonces: NonceStore,
     cooldown: NonceStore,
     allow_lab: bool,
+    workers: WorkerAddresses,
     apply: Callable[[str], None] = apply_batch,
 ) -> str:
     """Trata uma mensagem da fila do egress. Devolve "granted", "revoked" ou "refused"."""
@@ -56,12 +70,22 @@ def process_message(  # noqa: PLR0913 - argumentos só por nome
         msg = decode(raw, EgressMessage)
         if msg.action == "revoke":
             manifest = revoke_plan(
-                msg.token, keyring, apply=apply, mark_revoked=lambda n, ttl: revoke(client, n, ttl)
+                msg.token,
+                keyring,
+                workers=workers,
+                apply=apply,
+                mark_revoked=lambda n, ttl: revoke(client, n, ttl),
             )
             log.warning("plano revogado", extra={"job_id": manifest.job_id})
             return "revoked"
         grant = handle_plan(
-            msg.token, keyring, nonces, apply=apply, cooldown=cooldown, allow_lab=allow_lab
+            msg.token,
+            keyring,
+            nonces,
+            workers=workers,
+            apply=apply,
+            cooldown=cooldown,
+            allow_lab=allow_lab,
         )
     except (EgressError, ValidationError, ValueError) as exc:
         log.warning("pedido recusado pelo egress", extra={"erro": type(exc).__name__})
@@ -72,7 +96,9 @@ def process_message(  # noqa: PLR0913 - argumentos só por nome
         "egress aberto",
         extra={
             "job_id": grant.job_id,
-            "ips": len(grant.ips_v4) + len(grant.ips_v6),
+            "pares": len(grant.pairs),
+            "alvos": len(grant.targets),
+            "ipv6_sem_rota": len(grant.skipped_v6),
             "recusados_24h": len(grant.cooldown_refused),
         },
     )

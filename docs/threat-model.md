@@ -28,7 +28,7 @@ flowchart LR
   U -- TB1 HTTPS + OIDC --> C
   O -- TB2 plano assinado Ed25519 --> B
   W -- TB3 resultados não confiáveis --> P
-  W -- TB4 só IP do plano --> E --> T
+  W -- TB4 só pares worker/alvo do plano --> E --> T
   F -- TB5 validação de esquema e anomalias --> P
 ```
 
@@ -37,7 +37,7 @@ flowchart LR
 | TB1 Utilizador para API | Pedidos HTTP | Caddy (TLS, cabeçalhos, limites de corpo e tempo), BFF (sessão `__Host-`, CSRF), OIDC com MFA, RBAC por organização, RLS forçada, CSP. Sem limite de pedidos por IP (risco residual, ADR 0014) | `tests/test_api.py`, `tests/test_db_rls.py`, `tests/test_bff.py`, `deploy/tests/bff_e2e.py`, ZAP |
 | TB2 Orquestrador para zona de scan | Planos de execução | Ed25519 com `key_id`, validade de 2 h, `nonce`, tetos nos parâmetros | `tests/test_manifest.py` |
 | TB3 Zona de scan para Processador | Resultados | Esquema, tamanho, alvos só do plano, sanitização | `tests/test_parsers_and_sanitize.py` |
-| TB4 Zona de scan para Internet | Tráfego de scan | nftables estático (forward e input) e allowlist por plano com expiração, resolver endurecido, revalidação no worker | `tests/test_scan_zone.py`, `deploy/tests/compromised_worker.sh` (CI) |
+| TB4 Zona de scan para Internet | Tráfego de scan | nftables estático (forward e input), allowlist de pares (worker, alvo) por plano com expiração, anti-spoofing por IP fixo de worker, sem IPv6, resolver endurecido, revalidação no worker (ADR 0021) | `tests/test_scan_zone.py`, `deploy/tests/compromised_worker.sh` (CI) |
 | TB5 Feeds para Processador | Dados de threat intelligence | Esquema estrito, recusa de quedas anómalas | `tests/test_intel.py` |
 
 ## O que cada tecnologia garante e o que não garante
@@ -48,7 +48,7 @@ flowchart LR
 | PostgreSQL + RLS | Filtro por tenant no motor, mesmo com erro na aplicação | Proteção contra superutilizador, `BYPASSRLS` ou políticas erradas | Dois papéis, `FORCE RLS`, `WITH CHECK`, testes com dois tenants (ADR 0005) |
 | React + TypeScript | Escape de texto em JSX; erros de tipo em desenvolvimento | Segurança em runtime (os tipos desaparecem), XSS por `dangerouslySetInnerHTML`, `href` com `javascript:` ou manipulação direta do DOM | CSP estrita, lint `react/no-danger`, URLs validados com `safe_url` no backend e regra equivalente no frontend |
 | Docker | Separação de processos, sistema de ficheiros e rede | Isolamento de kernel: os contentores partilham o kernel do anfitrião | Endurecimento da ADR 0004, nada de socket Docker, microVMs na Fase 3 |
-| nftables | Bloqueio no kernel no momento da ligação | Controlo do conteúdo do tráfego permitido | Allowlist por plano e resolver fixado (ADR 0006) |
+| nftables | Bloqueio no kernel no momento da ligação | Controlo do conteúdo do tráfego permitido | Allowlist por plano e por worker, resolver fixado (ADR 0006, ADR 0021) |
 | Ed25519 | Origem e integridade do plano | Autorização efetiva, frescura ou unicidade por si só | Revalidação no worker, validade curta, `nonce` (ADR 0002) |
 | OIDC + MFA | Autenticação forte delegada a um IdP testado | Autorização dentro da aplicação; MFA real quando o IdP declara `amr` sem a aplicar | RBAC na API e configuração do IdP auditada (ADR 0007) |
 | AES-256-GCM por tenant | Provas ilegíveis num dump ou backup sem a KEK; ciphertext preso à linha e ao tenant | Confidencialidade com a KEK e a BD comprometidas em conjunto; metadados em claro | KEK fora da BD, anfitrião endurecido (ADR 0008) |

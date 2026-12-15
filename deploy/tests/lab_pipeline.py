@@ -59,13 +59,11 @@ def worker_reaches_lab() -> bool:
     out = subprocess.run(
         [
             *COMPOSE,
-            "run",
-            "--rm",
-            "--no-deps",
+            # exec no worker em execução: só o IP fixo dele está em workers_v4.
+            "exec",
             "-T",
-            "--entrypoint",
-            "python",
             "worker-web",
+            "python",
             "-I",
             "-c",
             REACH,
