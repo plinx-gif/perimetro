@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import os
+import uuid
 from pathlib import Path
 
 import psycopg
@@ -37,6 +40,38 @@ def test_empty_secret_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 def test_cli_usage() -> None:
     assert cli.main([]) == 2
     assert cli.main(["create-org", "só-um"]) == 2
+    assert cli.main(["add-member", "org", "iss", "sub"]) == 2
+
+
+def test_cli_creates_org_and_adds_members(
+    db_env: DbEnv,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    kek = tmp_path / "kek"
+    kek.write_text(base64.b64encode(os.urandom(32)).decode())
+    kek.chmod(0o600)
+    monkeypatch.setenv("PERIMETRO_KEK_FILE", str(kek))
+    monkeypatch.setattr(cli, "db_dsn", lambda *a: db_env.app_dsn)
+    issuer = "https://idp.cli.invalid"
+    admin, viewer = f"admin-{uuid.uuid4()}", f"viewer-{uuid.uuid4()}"
+    assert cli.main(["create-org", "Org da CLI", issuer, admin]) == 0
+    org = capsys.readouterr().out.strip().splitlines()[-1]
+    assert cli.main(["add-member", org, issuer, viewer, "viewer"]) == 0
+    with psycopg.connect(db_env.owner_dsn) as conn:
+        roles = conn.execute(
+            "SELECT u.oidc_subject, m.role FROM perimetro.memberships m "
+            "JOIN perimetro.users u ON u.id = m.user_id WHERE m.org_id = %s",
+            (org,),
+        ).fetchall()
+    assert sorted(roles) == sorted([(admin, "admin"), (viewer, "viewer")])
+    with pytest.raises(ValueError, match="papel"):
+        cli.main(["add-member", org, issuer, "outro", "superadmin"])
+    with pytest.raises(ValueError):
+        cli.main(["add-member", "não-é-uuid", issuer, "outro", "viewer"])
+    with pytest.raises(psycopg.errors.UniqueViolation):  # membro repetido
+        cli.main(["add-member", org, issuer, viewer, "admin"])
 
 
 def test_bootstrap_is_idempotent(db_env: DbEnv) -> None:

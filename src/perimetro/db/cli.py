@@ -2,6 +2,7 @@
 
   python -m perimetro.db.cli init          # papéis, base de dados e migrações
   python -m perimetro.db.cli create-org NOME ISSUER SUBJECT   # organização + 1.º admin
+  python -m perimetro.db.cli add-member ORG_ID ISSUER SUBJECT PAPEL  # admin|analyst|viewer
   python -m perimetro.db.cli rotate-kek    # re-embrulha as DEK com a KEK nova (ADR 0020)
 
 ``init`` usa o superutilizador só para criar papéis e a BD; as migrações correm como
@@ -14,13 +15,14 @@ from __future__ import annotations
 import os
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import psycopg
 
 from perimetro.core.config import db_dsn, secret_file
 from perimetro.core.crypto import load_master_key
-from perimetro.db.admin import create_organization
+from perimetro.db.admin import add_member, create_organization
 from perimetro.db.bootstrap import OWNER_ROLE, bootstrap
 from perimetro.db.keys import rotate_kek
 from perimetro.db.migrate import migrate
@@ -68,6 +70,19 @@ def create_org(name: str, issuer: str, subject: str) -> None:
         db.close()
 
 
+def add_org_member(org: str, issuer: str, subject: str, role: str) -> None:
+    org_id = uuid.UUID(org)  # ValueError antes de tocar na BD
+    if role not in {"admin", "analyst", "viewer"}:
+        raise ValueError("papel inválido (admin, analyst ou viewer)")
+    db = Database(db_dsn(), max_size=1)
+    db.open()
+    try:
+        add_member(db, org_id, db.resolve_user(issuer, subject, None), role)
+        print(f"{subject} adicionado a {org_id} como {role}")
+    finally:
+        db.close()
+
+
 def rotate() -> None:
     """KEK antiga em PERIMETRO_KEK_FILE/ID, nova em PERIMETRO_NEW_KEK_FILE/ID. Corre
     como perimetro_owner. Pode ser repetida: só toca no que ainda está na antiga."""
@@ -86,6 +101,9 @@ def main(argv: list[str]) -> int:
         return 0
     if argv[:1] == ["create-org"] and len(argv) == 4:
         create_org(*argv[1:])
+        return 0
+    if argv[:1] == ["add-member"] and len(argv) == 5:
+        add_org_member(*argv[1:])
         return 0
     if argv == ["rotate-kek"]:
         rotate()

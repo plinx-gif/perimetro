@@ -135,6 +135,9 @@ docker compose -f deploy/compose.yaml up -d --build
 # Criar a primeira organização e o seu administrador (sub do utilizador no IdP):
 docker compose -f deploy/compose.yaml run --rm --entrypoint python processor \
   -I -m perimetro.db.cli create-org "Empresa" "$PERIMETRO_OIDC_ISSUER" "<sub>"
+# Acrescentar membros (admin, analyst ou viewer) com o id que o comando anterior imprime:
+docker compose -f deploy/compose.yaml run --rm --entrypoint python processor \
+  -I -m perimetro.db.cli add-member "<org_id>" "$PERIMETRO_OIDC_ISSUER" "<sub>" viewer
 ```
 
 ## Documentação
@@ -142,6 +145,7 @@ docker compose -f deploy/compose.yaml run --rm --entrypoint python processor \
 - [Plano de fases](docs/fases.md)
 - [Modelo de ameaças](docs/threat-model.md)
 - [Decisões de arquitetura (ADR)](docs/adr/README.md)
+- [Pentest externo: âmbito, regras e laboratório](docs/pentest.md)
 - [Matriz OWASP ASVS 5.0 nível 2](docs/asvs-l2.md)
 
 ## Licença

@@ -43,7 +43,7 @@ fechar. Não substitui um pentest feito por terceiros (passo 3.6).
 | 3.3 | Auditoria de configuração: testssl.sh ao Caddy, CIS Docker Benchmark (docker-bench-security) aos contentores, OpenSSF Scorecard e OSV-Scanner ao repositório | Feito (ADR 0026). TLS com nota A+; pip retirado das imagens, limites de CPU e healthchecks acrescentados; exceções justificadas por escrito |
 | 3.4 | Ataques dirigidos no laboratório: tokens forjados, troca de organização, sqlmap à API, ffuf e nuclei ao painel | Feito (ADR 0027). Nenhuma falha de segurança; dois ajustes ao Caddy (404 em caminhos ocultos e X-Permitted-Cross-Domain-Policies) |
 | 3.5 | Riscos residuais: limite de pedidos por IP e por sessão no BFF; gVisor (runsc) como runtime opcional dos workers | Feito. Limite de pedidos (ADR 0028), com 429 provado no E2E; gVisor opcional (ADR 0029), worker comprometido 43/43 também com runsc no CI |
-| 3.6 | Pacote para pentest externo: âmbito, regras de envolvimento, laboratório e contas de teste | Documento entregue |
+| 3.6 | Pacote para pentest externo: âmbito, regras de envolvimento, laboratório e contas de teste | Feito: `docs/pentest.md`, `deploy/lab/pentest.sh` (laboratório com login real no browser, contas admin, analyst, viewer, outra organização e sem MFA) e `db.cli add-member` |
 | 3.7 | Versão 1.1 com tudo o que saiu desta fase | Release assinada e verificada |
 
 ## Rastreabilidade das 8 lacunas da revisão red team
