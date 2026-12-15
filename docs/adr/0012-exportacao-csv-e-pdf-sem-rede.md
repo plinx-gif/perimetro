@@ -1,6 +1,6 @@
 # ADR 0012: Exportação CSV e relatório PDF sem rede
 
-- Estado: Aceite (14/12/2026).
+- Estado: Aceite (14/12/2026). As fontes base foram trocadas por fontes embutidas na ADR 0022.
 - Substitui: a proposta da especificação de gerar o PDF com WeasyPrint num contentor
   sem rede e com `url_fetcher` bloqueado.
 

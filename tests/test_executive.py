@@ -27,7 +27,14 @@ from perimetro.reports.executive import (
     verdict,
 )
 
-from .test_reports import FORBIDDEN_NAMES, INJECTIONS, _streams, _tokens, _without_streams
+from .test_reports import (
+    FORBIDDEN_NAMES,
+    INJECTIONS,
+    _streams,
+    _tokens,
+    _without_streams,
+    assert_only_known_operators,
+)
 
 AT = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
 
@@ -199,11 +206,7 @@ def test_data_cannot_inject_operators(payload: str) -> None:
     scan = ScanSummary(AT, payload, 1, 0, 0)
     pdf = render_executive(report(evil, scans=(scan,), organization=payload))
     for stream in _streams(pdf):
-        ops, strings = _tokens(stream)
-        assert len(ops) % 5 == 0
-        for k in range(0, len(ops), 5):
-            assert ops[k : k + 5] == [b"BT", b"Tf", b"Td", b"Tj", b"ET"]
-        assert len(strings) == len(ops) // 5
+        assert_only_known_operators(stream)
     assert b"JavaScript" not in pdf and b"pwned" not in pdf
 
 
@@ -251,7 +254,7 @@ def test_readable_by_poppler(tmp_path: Path) -> None:
     assert b"Error" not in result.stderr
     text = result.stdout.decode("utf-8")
     assert "Organização: Organização Ótima" in text
-    assert "As 10 ações principais" in text
+    assert "02. AS 10 AÇÕES PRINCIPAIS" in text
 
 
 # --- Com a BD real ------------------------------------------------------------------

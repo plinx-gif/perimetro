@@ -1,15 +1,15 @@
 """Relatório executivo em PDF: o estado atual, a evolução e as 10 ações principais.
 
-Para quem decide e não lê tabelas de 500 linhas. Usa o mesmo escritor de PDF só de
-texto do relatório técnico (ADR 0012): sem rede, sem ficheiros, sem conteúdo ativo, e
-cada valor do tenant passa pela mesma limpeza e pelo mesmo escape.
+Para quem decide e não lê tabelas de 500 linhas. Usa o mesmo escritor de PDF e a
+mesma identidade visual do relatório técnico (ADR 0012 e 0022): sem rede, sem
+ficheiros, sem conteúdo ativo, e cada valor do tenant passa pela mesma limpeza e pelo
+mesmo escape.
 
 Os dados vêm da transação RLS da organização, como no relatório técnico.
 """
 
 from __future__ import annotations
 
-import textwrap
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -18,7 +18,18 @@ from typing import Any
 
 from perimetro.core.sanitize import clean_text
 from perimetro.db.session import Conn
-from perimetro.reports.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, Text, fit, write_pdf
+from perimetro.reports.pdf import (
+    A4_PORTRAIT,
+    CONFIDENTIAL_NOTE,
+    Canvas,
+    Item,
+    Rect,
+    Rule,
+    Text,
+    fit,
+    wrap,
+    write_pdf,
+)
 
 TOP_ACTIONS = 10
 SCANS_SHOWN = 8
@@ -214,120 +225,121 @@ def verdict(counts: dict[str, int]) -> str:
 
 # --- Composição ---------------------------------------------------------------------
 
-_BODY = 9.5
-_LINE = 13.0
-_WRAP = 150  # caracteres por linha de texto corrido (Helvetica 9,5 pt, A4 horizontal)
-
-
-class _Pages:
-    def __init__(self) -> None:
-        self.pages: list[list[Text]] = [[]]
-        self.y: float = PAGE_HEIGHT - MARGIN - 14
-
-    def space(self, needed: float) -> None:
-        if self.y - needed < MARGIN + 24:
-            self.pages.append([])
-            self.y = PAGE_HEIGHT - MARGIN - 14
-
-    def line(self, text: str, font: str = "F1", size: float = _BODY, indent: float = 0) -> None:
-        self.space(_LINE)
-        self.pages[-1].append(Text(font, size, MARGIN + indent, self.y, text))
-        self.y -= _LINE if size <= 10 else size + 5
-
-    def pre(self, text: str, bold: bool = False) -> None:
-        self.space(_LINE)
-        self.pages[-1].append(
-            Text("F4" if bold else "F3", 8.5, MARGIN, self.y, text, preformatted=True)
-        )
-        self.y -= 11.5
-
-    def wrapped(self, text: str, indent: float = 0, font: str = "F1") -> None:
-        for part in textwrap.wrap(clean_text(text, 2000), _WRAP) or [""]:
-            self.line(part, font=font, indent=indent)
-
-    def gap(self, size: float = 8) -> None:
-        self.y -= size
-
 
 def _scan_row(cells: Sequence[str]) -> str:
-    widths = (17, 40, 8, 10, 11)
+    widths = (17, 34, 6, 10, 10)
     return "  ".join(fit(c, w).ljust(w) for c, w in zip(cells, widths, strict=True)).rstrip()
 
 
-def _layout(report: Executive) -> list[list[Text]]:
-    out = _Pages()
+def _action(page: Canvas, number: int, act: Action) -> None:
+    """Uma ação: barra lateral com a cor da prioridade, frase, onde e etiquetas."""
+    indent = 12
+    title = wrap(f"{number}. [{act.tier}] {act.text}", "F2", 10, page.inner - indent)
+    shown = ", ".join(act.hosts[:HOSTS_PER_ACTION])
+    more = len(act.hosts) - HOSTS_PER_ACTION
+    where = wrap(
+        f"Onde: {shown}{f' e mais {more}' if more > 0 else ''}",
+        "F3",
+        8,
+        page.inner - indent,
+    )
+    tags = [f"{len(act.hosts)} ativo(s)", f"pontuação {act.score:.1f}"]
+    if act.kev:
+        tags.insert(0, "exploração confirmada (KEV)")
+    height = 14.5 * len(title) + 12 * len(where) + 14
+    page.space(height + 10)
+    top = page.y
+    for line in title:
+        page.text(line, font="F2", size=10, color="tinta", indent=indent, leading=14.5)
+    for line in where:
+        page.text(line, font="F3", size=8, color="meta", indent=indent, leading=12)
+    page.text("  ·  ".join(tags), size=7.5, color="P1" if act.kev else "suave", indent=indent)
+    page.add(Rect(page.margin, page.y + 2, 2.5, top - page.y - 2, act.tier))
+    page.gap(8)
+
+
+def _layout(report: Executive) -> list[list[Item]]:
+    page = Canvas(A4_PORTRAIT, "RELATÓRIO EXECUTIVO", margin=46)
     counts = {t: 0 for t in TIERS}
     for f in report.open_findings:
         counts[f.tier] = counts.get(f.tier, 0) + 1
     kev = sum(1 for f in report.open_findings if f.kev)
     hosts = len({f.hostname for f in report.open_findings})
+    total = sum(counts.values())
     generated = report.generated_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
-    out.line("Perímetro · Relatório executivo", font="F2", size=16)
-    out.line(f"Organização: {fit(report.organization, 80)}")
-    out.line(f"Gerado em {generated}")
-    out.gap()
+    page.title(
+        "Relatório executivo",
+        f"Organização: {fit(report.organization, 60)}  |  Gerado em {generated}",
+    )
+    page.kpis(
+        [
+            ("Em aberto", str(total), "tinta"),
+            ("Prioridade P1", str(counts["P1"]), "P1" if counts["P1"] else "tinta"),
+            ("Exploração confirmada", str(kev), "P1" if kev else "tinta"),
+            ("Corrigidos em 30 dias", str(report.fixed_30d), "tinta"),
+        ]
+    )
 
-    out.line("Situação atual", font="F2", size=12)
-    out.wrapped(verdict(counts), font="F2")
-    total = sum(counts.values())
-    out.line(
+    page.section(1, "Situação atual")
+    page.paragraph(verdict(counts), font="F2", size=10.5, color="tinta")
+    page.gap(2)
+    page.paragraph(
         f"Problemas em aberto: {total} (P1: {counts['P1']} · P2: {counts['P2']} · "
         f"P3: {counts['P3']} · P4: {counts['P4']})"
     )
-    out.line(f"Com exploração confirmada (lista KEV da CISA): {kev}")
-    out.line(f"Ativos com problemas em aberto: {hosts} de {report.assets} analisados")
-    out.line(f"Problemas corrigidos nos últimos 30 dias: {report.fixed_30d}")
+    page.paragraph(f"Com exploração confirmada (lista KEV da CISA): {kev}")
+    page.paragraph(f"Ativos com problemas em aberto: {hosts} de {report.assets} analisados")
+    page.paragraph(f"Problemas corrigidos nos últimos 30 dias: {report.fixed_30d}")
     if report.truncated:
-        out.line(
-            f"Nota: contam-se só os primeiros {len(report.open_findings)} problemas em aberto."
+        page.paragraph(
+            f"Nota: contam-se só os primeiros {len(report.open_findings)} problemas em aberto.",
+            color="P2",
         )
-    out.gap()
 
-    out.line(f"As {TOP_ACTIONS} ações principais", font="F2", size=12)
+    page.section(2, f"As {TOP_ACTIONS} ações principais")
     actions = top_actions(report.open_findings)
     if not actions:
-        out.line("Nada a fazer neste momento.")
+        page.paragraph("Nada a fazer neste momento.")
     for number, act in enumerate(actions, start=1):
-        out.space(_LINE * 2)
-        out.wrapped(f"{number}. [{act.tier}] {act.text}", font="F2" if act.kev else "F1")
-        shown = ", ".join(act.hosts[:HOSTS_PER_ACTION])
-        more = len(act.hosts) - HOSTS_PER_ACTION
-        extra = f" e mais {more}" if more > 0 else ""
-        out.wrapped(f"Onde: {shown}{extra}", indent=14)
-    out.gap()
+        _action(page, number, act)
 
-    out.line("Evolução nos últimos scans", font="F2", size=12)
+    page.section(3, "Evolução nos últimos scans")
     if not report.scans:
-        out.line("Ainda não há scans terminados.")
+        page.paragraph("Ainda não há scans terminados.")
     else:
-        out.pre(_scan_row(["Terminado", "Domínio", "Novos", "Reabertos", "Corrigidos"]), True)
+        header = _scan_row(["Terminado", "Domínio", "Novos", "Reabertos", "Corrigidos"])
+        page.space(14)
+        page.add(Rect(page.margin - 4, page.y - 13, page.inner + 8, 13, "fundo"))
+        page.add(Text("F3", 8, page.margin, page.y - 9.5, header, True, "titulo"))
+        page.y -= 13
         for s in report.scans:
             when = s.finished_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M")
-            out.pre(_scan_row([when, s.domain, str(s.new), str(s.reopened), str(s.fixed)]))
-    out.gap()
-    out.wrapped(
-        "Prioridades: P1 tratar já; P2 nas próximas semanas; P3 e P4 melhorias planeadas. "
-        "A prioridade segue a lista KEV, depois a probabilidade de exploração (EPSS), "
-        "depois a gravidade (CVSS). O detalhe técnico está no relatório técnico e no painel."
-    )
-
-    total_pages = len(out.pages)
-    for number, items in enumerate(out.pages, start=1):
-        items.append(
-            Text(
-                "F1",
-                7,
-                MARGIN,
-                MARGIN - 8,
-                "Confidencial: descreve a exposição de sistemas a ataques. "
-                "Partilhe só com quem precisa.",
+            row = _scan_row([when, s.domain, str(s.new), str(s.reopened), str(s.fixed)])
+            page.space(12)
+            page.add(Text("F3", 8, page.margin, page.y - 8, row, True, "tinta"))
+            page.y -= 12
+            page.add(
+                Rule(
+                    page.margin - 4,
+                    page.y + 1,
+                    page.width - page.margin + 4,
+                    page.y + 1,
+                    0.3,
+                    "linha-clara",
+                )
             )
-        )
-        label = f"Página {number} de {total_pages}"
-        items.append(Text("F1", 7, PAGE_WIDTH - MARGIN - 60, MARGIN - 8, label))
-    return out.pages
+
+    page.section(4, "Como ler este relatório")
+    page.paragraph(
+        "P1: tratar já. P2: nas próximas semanas. P3 e P4: melhorias planeadas. "
+        "A prioridade segue a lista KEV, depois a probabilidade de exploração (EPSS), "
+        "depois a gravidade (CVSS). O detalhe técnico está no relatório técnico e no painel.",
+        size=8.5,
+        color="meta",
+    )
+    return page.finish(CONFIDENTIAL_NOTE)
 
 
 def render_executive(report: Executive) -> bytes:
-    return write_pdf(_layout(report), "Perímetro: relatório executivo")
+    return write_pdf(_layout(report), "Perímetro: relatório executivo", A4_PORTRAIT)

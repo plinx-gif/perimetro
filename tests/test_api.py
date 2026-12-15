@@ -9,7 +9,6 @@ import json
 import secrets
 import time
 import uuid
-import zlib
 from collections.abc import Iterator
 from typing import Any
 
@@ -26,6 +25,7 @@ from perimetro.db.admin import add_member, create_organization
 from perimetro.db.session import Database
 
 from .conftest import DbEnv
+from .test_reports import _streams
 
 ISSUER = "https://idp.example.pt/realms/perimetro"
 AUDIENCE = "perimetro-api"
@@ -615,11 +615,15 @@ def test_pdf_report_is_tenant_scoped(
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/pdf"
     assert r.content.startswith(b"%PDF-1.7")
-    start = r.content.index(b"stream\n") + 7
-    text = zlib.decompressobj().decompress(r.content[start:])
+    text = _pdf_text(r.content)
     assert b"www.exporta-a.pt" in text
     assert b"Exportadora \\(A\\), Lda." in text
     assert b"exporta-b" not in text
+
+
+def _pdf_text(pdf: bytes) -> bytes:
+    """Conteúdo de todas as páginas (sem os streams das fontes)."""
+    return b"".join(_streams(pdf))
 
 
 def test_exports_enforce_membership(
@@ -635,7 +639,7 @@ def test_exports_enforce_membership(
         assert own.status_code == 200
         content = own.content
         if path.endswith(".pdf"):
-            content = zlib.decompressobj().decompress(content[content.index(b"stream\n") + 7 :])
+            content = _pdf_text(content)
         assert b"segredo.exporta-b.pt" in content
         assert b"www.exporta-a.pt" not in content
 
@@ -888,7 +892,7 @@ def test_executive_report_is_tenant_scoped_and_audited(
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/pdf"
     assert r.headers["content-disposition"].startswith('attachment; filename="perimetro-executivo-')
-    text = zlib.decompressobj().decompress(r.content[r.content.index(b"stream\n") + 7 :])
+    text = _pdf_text(r.content)
     assert b"Bloquear o acesso a /.git" in text
     assert b"www.exporta-a.pt:443" in text
     assert b"exporta-b" not in text

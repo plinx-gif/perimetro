@@ -24,6 +24,7 @@ uma revisão completa e a versão 1.0.
 | 2.3 | TLS e cabeçalhos HTTP como achados (certificado a expirar ou expirado, versões antigas de TLS, HSTS e CSP em falta), a partir da saída do httpx | Testes dos parsers; achados reais no laboratório |
 | 2.4 | Alertas por email (SMTP) e webhook assinado (HMAC). O serviço de alertas fica numa rede própria, valida o destino contra redes internas, não segue redirecionamentos e fixa o IP resolvido | Testes de SSRF (IP privados, rebinding, redirecionamentos); ponta a ponta com um recetor no laboratório |
 | 2.5 | Relatório executivo em PDF: resumo por prioridade, evolução entre scans e as 10 ações principais | Testes do PDF (sem rede, injeção) |
+| 2.5b | Identidade visual dos relatórios e do painel: IBM Plex Sans e JetBrains Mono (OFL, hash fixado), cores por prioridade, sem HTML no gerador (ADR 0022) | Testes de injeção com a gramática de operadores; fontes embutidas iguais às fixadas; pdffonts no CI |
 | 2.6 | Retenção (90 dias para provas e resultados brutos), rotação da KEK e backups cifrados com teste de reposição | Testes de BD; reposição real no CI |
 | 2.7 | Egress por worker (`ip saddr . ip daddr`) e revisão do endurecimento | Teste de worker comprometido alargado |
 | 2.8 | Versão 1.0: SBOM (CycloneDX) das imagens e do painel, imagens assinadas e notas de versão | Verificação da assinatura e do SBOM no CI |
@@ -38,5 +39,5 @@ uma revisão completa e a versão 1.0.
 | SSRF por redirect para rede interna | nftables com bloqueio estático e allowlist por plano; httpx sem redirects | `deploy/tests/compromised_worker.sh` (CI, contentores reais) |
 | interactsh público | `-no-interactsh` fixo no comando | `test_commands.py::test_nuclei_hardened_flags` |
 | Redis partilhado com a zona de scan | Plano Ed25519 só com chave pública nos workers; broker de scan separado com ACL por papel (ADR 0009) | `test_manifest.py`, `test_broker_acl.py`, sonda no CI |
-| SSRF no gerador de PDF | Escritor de PDF próprio, só texto, sem HTML nem URLs (ADR 0012) | `tests/test_reports.py` (sem rede, só imports permitidos) |
+| SSRF no gerador de PDF | Escritor de PDF próprio, sem HTML nem URLs, fontes fixadas por hash (ADR 0012, 0022) | `tests/test_reports.py` (sem rede, só imports permitidos) |
 | Base de dados como lista de alvos | Cifra de envelope por tenant das provas (ADR 0008); metadados em claro documentados como risco residual | `tests/test_crypto.py::test_evidence_is_not_stored_in_clear` |

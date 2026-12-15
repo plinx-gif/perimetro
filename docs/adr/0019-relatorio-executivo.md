@@ -28,5 +28,5 @@ urgente, e o que pedir à equipa ou ao fornecedor.
 ## Riscos residuais
 - O agrupamento por CVE ou regra não sabe que duas CVE se corrigem com a mesma
   atualização: podem aparecer como duas ações.
-- O texto corrido é quebrado por número de caracteres e não pela largura real da
-  Helvetica. Com nomes muito largos, uma linha pode ficar perto da margem.
+- Resolvido na ADR 0022: o texto corrido passou a ser quebrado pela largura real da
+  fonte embutida.

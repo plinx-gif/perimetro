@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import builtins
 import csv
+import hashlib
 import io
 import os
 import re
@@ -20,9 +21,10 @@ from typing import Any
 
 import pytest
 
+from perimetro.reports import ttf
 from perimetro.reports.csv_export import HEADER, render_csv
 from perimetro.reports.data import Export, FindingRow
-from perimetro.reports.pdf import COLUMNS, fit, pdf_string, render_pdf, to_winansi
+from perimetro.reports.pdf import COLUMNS, FONTS, fit, pdf_string, render_pdf, to_winansi
 
 AT = datetime(2026, 12, 14, 23, 50, tzinfo=UTC)
 SRC = Path(__file__).resolve().parents[1] / "src" / "perimetro" / "reports"
@@ -140,10 +142,25 @@ def test_fit_truncates_to_exact_width() -> None:
 
 
 def _streams(pdf: bytes) -> list[bytes]:
+    """Conteúdo das páginas (os streams das fontes têm /Length1 e ficam de fora)."""
     out = []
     for match in re.finditer(rb"/Length (\d+) /Filter /FlateDecode >>\nstream\n", pdf):
         start = match.end()
         out.append(zlib.decompress(pdf[start : start + int(match.group(1))]))
+    return out
+
+
+_page_streams = _streams
+
+
+def _font_streams(pdf: bytes) -> list[bytes]:
+    out = []
+    pattern = rb"/Length (\d+) /Filter /FlateDecode /Length1 (\d+) >>\nstream\n"
+    for match in re.finditer(pattern, pdf):
+        start = match.end()
+        data = zlib.decompress(pdf[start : start + int(match.group(1))])
+        assert len(data) == int(match.group(2))
+        out.append(data)
     return out
 
 
@@ -182,6 +199,29 @@ def _tokens(stream: bytes) -> tuple[list[bytes], list[bytes]]:
     return ops, strings
 
 
+# Os únicos grupos de operadores que o escritor emite: texto, retângulo e linha.
+_GROUPS = (
+    [b"BT", b"Tf", b"rg", b"Td", b"Tj", b"ET"],
+    [b"rg", b"re", b"f"],
+    [b"RG", b"w", b"m", b"l", b"S"],
+)
+
+
+def assert_only_known_operators(stream: bytes) -> None:
+    ops, strings = _tokens(stream)
+    i = texts = 0
+    while i < len(ops):
+        for group in _GROUPS:
+            if ops[i : i + len(group)] == group:
+                i += len(group)
+                texts += group[0] == b"BT"
+                break
+        else:
+            raise AssertionError(ops[i : i + 6])
+    # Cada string pertence a um Tj: nenhum dado fora de uma string de texto.
+    assert texts == len(strings)
+
+
 INJECTIONS = [
     ") Tj ET BT /F1 99 Tf 0 0 Td (pwned",
     "\\) Tj ET (",
@@ -197,13 +237,8 @@ INJECTIONS = [
 def test_pdf_data_cannot_inject_operators(payload: str) -> None:
     evil = row(hostname=payload, product=payload, version=payload, rule=payload, cve=None)
     pdf = render_pdf(export(evil, org=payload))
-    for stream in _streams(pdf):
-        ops, strings = _tokens(stream)
-        # Cada texto é exatamente "BT Tf Td Tj ET": nenhum operador a mais.
-        assert len(ops) % 5 == 0
-        for k in range(0, len(ops), 5):
-            assert ops[k : k + 5] == [b"BT", b"Tf", b"Td", b"Tj", b"ET"]
-        assert len(strings) == len(ops) // 5
+    for stream in _page_streams(pdf):
+        assert_only_known_operators(stream)
     # Fora dos streams comprimidos não há nenhum dado: o payload não aparece em claro.
     assert b"JavaScript" not in pdf and b"pwned" not in pdf
 
@@ -222,7 +257,9 @@ FORBIDDEN_NAMES = [
     b"/Annots",
     b"/XObject",
     b"/RichMedia",
-    b"/FontFile",
+    b"/FontFile3",
+    b"/Type1",
+    b"/Type3",
 ]
 
 
@@ -244,8 +281,14 @@ def test_pdf_structure_xref_and_no_active_content() -> None:
     skeleton = _without_streams(pdf)
     for name in FORBIDDEN_NAMES:
         assert name not in skeleton, name
-    assert skeleton.count(b"/Type /Font") == 4
-    assert b"/BaseFont /Helvetica " in skeleton and b"/Subtype /Type1" in skeleton
+    # Só as três fontes fixadas, TrueType, embutidas byte a byte como no ficheiro original.
+    assert skeleton.count(b"/Type /Font ") == 3
+    assert skeleton.count(b"/Subtype /TrueType") == 3
+    assert skeleton.count(b"/FontFile2 ") == 3
+    # Não simbólicas (32); a monoespaçada tem também FixedPitch (1).
+    assert skeleton.count(b"/Flags 32 ") == 2 and skeleton.count(b"/Flags 33 ") == 1
+    embedded = {hashlib.sha256(f).hexdigest() for f in _font_streams(pdf)}
+    assert embedded == {digest for _, digest in ttf.PINNED.values()}
 
 
 def test_pdf_paginates_and_counts_pages() -> None:
@@ -263,6 +306,8 @@ def test_pdf_columns_fit_the_page() -> None:
     long = "a" * 400
     pdf = render_pdf(export(row(hostname=long, product=long, version=long, ip="2001:db8::1")))
     width = sum(w for _, w in COLUMNS) + 2 * (len(COLUMNS) - 1)
+    mono = FONTS["F3"]
+    assert mono.fixed_pitch and set(mono.widths) == {600}  # a truncação conta com isto
     assert width * 7.5 * 0.6 <= 842 - 2 * 36
     texts = [t for s in _streams(pdf) for t in _tokens(s)[1]]
     assert all(len(t) <= width for t in texts if t.startswith(b"P1 "))
@@ -328,6 +373,9 @@ def test_rendering_uses_no_network_and_no_files(monkeypatch: pytest.MonkeyPatch)
 ALLOWED_IMPORTS = {
     "__future__",
     "collections",
+    "hashlib",
+    "importlib",
+    "struct",
     "collections.abc",
     "csv",
     "dataclasses",
@@ -339,6 +387,7 @@ ALLOWED_IMPORTS = {
     "zlib",
     "perimetro.core.sanitize",
     "perimetro.db.session",
+    "perimetro.reports",
     "perimetro.reports.data",
     "perimetro.reports.pdf",
 }
@@ -375,4 +424,4 @@ def test_long_organization_name_is_truncated() -> None:
     pdf = render_pdf(export(row(), org="W" * 200))
     texts = [t for s in _streams(pdf) for t in _tokens(s)[1]]
     line = next(t for t in texts if t.startswith(b"Organiza"))
-    assert line == "Organização: ".encode("cp1252") + b"W" * 79 + b"\x85"
+    assert line.startswith("Organização: ".encode("cp1252") + b"W" * 79 + b"\x85 |")

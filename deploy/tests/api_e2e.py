@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -388,10 +389,14 @@ def main() -> int:
         "relatório PDF gerado",
     )
     executive = c.get(f"/v1/orgs/{org}/report-executivo.pdf", headers=auth("admin-a"))
+    # Conteúdo das páginas; os streams das fontes embutidas têm /Length1 e ficam de fora.
     first_page = b""
-    if executive.status_code == 200 and b"stream\n" in executive.content:
-        start = executive.content.index(b"stream\n") + 7
-        first_page = zlib.decompressobj().decompress(executive.content[start:])
+    if executive.status_code == 200:
+        for match in re.finditer(
+            rb"/Length (\d+) /Filter /FlateDecode >>\nstream\n", executive.content
+        ):
+            data = executive.content[match.end() : match.end() + int(match.group(1))]
+            first_page += zlib.decompress(data)
     check(
         executive.content.startswith(b"%PDF-1.7")
         and b"Bloquear o acesso a /.git" in first_page

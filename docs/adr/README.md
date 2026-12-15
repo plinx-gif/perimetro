@@ -17,7 +17,7 @@ substitui-se por outra que a declare obsoleta.
 | [0009](0009-zona-de-scan-implementada.md) | Zona de scan: broker com ACL, controlador de egress e resolver recursivo | Aceite |
 | [0010](0010-ferramentas-dos-workers.md) | Ferramentas dos workers: proveniência fixada e naabu fora do MVP | Aceite |
 | [0011](0011-zona-core-no-compose.md) | Zona core no Compose (API, orquestrador, processador, PostgreSQL) | Aceite |
-| [0012](0012-exportacao-csv-e-pdf-sem-rede.md) | Exportação CSV e relatório PDF sem rede, com escritor de PDF próprio | Aceite |
+| [0012](0012-exportacao-csv-e-pdf-sem-rede.md) | Exportação CSV e relatório PDF sem rede, com escritor de PDF próprio | Aceite (fontes alteradas pela 0022) |
 | [0013](0013-bff-e-sessoes.md) | BFF do painel: login OIDC com PKCE e sessões cifradas no servidor | Aceite |
 | [0014](0014-caddy-e-painel.md) | Caddy à frente do painel e do BFF (TLS, CSP, cadeia de IP) | Aceite |
 | [0015](0015-diferencas-entre-scans.md) | Diferenças entre scans: novo, corrigido e reaberto, só com prova de cobertura | Aceite |
@@ -27,3 +27,4 @@ substitui-se por outra que a declare obsoleta.
 | [0019](0019-relatorio-executivo.md) | Relatório executivo em PDF: situação, 10 ações principais e evolução | Aceite |
 | [0020](0020-retencao-rotacao-e-backups.md) | Retenção de 90 dias, rotação da KEK e backups cifrados para uma chave pública | Aceite |
 | [0021](0021-egress-por-worker.md) | Egress por par (worker, alvo), anti-spoofing e zona de scan só IPv4 | Aceite |
+| [0022](0022-identidade-visual-dos-relatorios.md) | Identidade visual dos relatórios: IBM Plex Sans e JetBrains Mono embutidas, sem HTML | Aceite |

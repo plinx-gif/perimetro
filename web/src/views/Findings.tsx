@@ -53,8 +53,8 @@ export function Findings({ org, onUnauthorized }: Props) {
           {data?.map((f) => (
             <tr key={f.id} className={`prio-${f.tier.toLowerCase()}`}>
               <td>{f.tier}</td>
-              <td>{f.score.toFixed(1)}</td>
-              <td>{f.cve ?? f.rule ?? "—"}</td>
+              <td className="mono">{f.score.toFixed(1)}</td>
+              <td className="mono">{f.cve ?? f.rule ?? "—"}</td>
               <td>{f.confidence}</td>
               <td>{f.status.replace("_", " ")}</td>
             </tr>
