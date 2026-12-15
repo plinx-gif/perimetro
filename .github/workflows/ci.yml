@@ -74,8 +74,47 @@ jobs:
         run: pip-audit --require-hashes -r requirements/dev.lock $(python tools/security_exceptions.py pip-audit-args)
       - name: sem caracteres bidi ou invisíveis no código (Trojan Source)
         run: |
-          if grep -rnP --include='*.py' '[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FEFF}]' src tests; then
+          if grep -rnP --include='*.py' --include='*.ts' --include='*.tsx' '[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FEFF}]' src tests deploy web/src; then
             echo "caracteres bidi/invisíveis encontrados" && exit 1
+          fi
+
+  web:
+    name: painel (ESLint, TypeScript, Vitest, npm audit, build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.x"
+      - name: instalar (lockfile com integridade, sem scripts de instalação)
+        run: npm ci --ignore-scripts --no-audit
+      - name: assinaturas e proveniência dos pacotes do registo
+        run: npm audit signatures
+      - name: npm audit (dependências de produção e de build)
+        run: npm audit --audit-level=moderate
+      - name: ESLint (sem sinks de XSS)
+        run: npm run lint
+      - name: TypeScript estrito
+        run: npm run typecheck
+      - name: Vitest
+        run: npm test
+      - name: build de produção sem scripts inline nem source maps
+        run: |
+          npm run build
+          if grep -rl --include='*.html' '<script>' dist; then
+            echo "script inline no build" && exit 1
+          fi
+          if find dist -name '*.map' | grep -q .; then
+            echo "source maps no build" && exit 1
           fi
 
   semgrep:
@@ -88,7 +127,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: semgrep scan --config p/python --config p/owasp-top-ten --config p/secrets --error --metrics=off
+      - run: semgrep scan --config p/python --config p/typescript --config p/react --config p/owasp-top-ten --config p/secrets --error --metrics=off
 
   secrets:
     name: segredos (gitleaks)

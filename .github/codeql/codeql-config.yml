@@ -4,5 +4,8 @@
 name: perimetro
 paths:
   - src
+  - web/src
 paths-ignore:
   - tests
+  - "**/*.test.ts"
+  - "**/*.test.tsx"

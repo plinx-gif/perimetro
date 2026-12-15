@@ -1,0 +1,29 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.45;
+}
+body { margin: 0; }
+.centro { max-width: 32rem; margin: 15vh auto; text-align: center; padding: 1rem; }
+.painel header {
+  display: flex; gap: 1rem; align-items: center;
+  padding: 0.75rem 1.25rem; border-bottom: 1px solid #8884;
+}
+.painel main { padding: 1rem 1.25rem; max-width: 72rem; }
+.espaco { flex: 1; }
+.discreto { opacity: 0.7; }
+.erro { color: #c62828; }
+nav { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+nav .ativo { font-weight: 700; text-decoration: underline; }
+.linha { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin: 0.75rem 0; }
+.coluna { display: flex; flex-direction: column; gap: 0.5rem; max-width: 36rem; margin: 0.75rem 0; }
+table { border-collapse: collapse; width: 100%; margin-top: 0.75rem; }
+th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid #8883; vertical-align: top; }
+code { word-break: break-all; }
+.botao, button {
+  display: inline-block; padding: 0.4rem 0.9rem; border: 1px solid #8888;
+  border-radius: 0.35rem; background: transparent; color: inherit; font: inherit;
+  text-decoration: none; cursor: pointer;
+}
+.prio-p1 td:first-child { color: #c62828; font-weight: 700; }
+.prio-p2 td:first-child { color: #ef6c00; font-weight: 700; }

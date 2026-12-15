@@ -1,0 +1,160 @@
+// Cliente da API através do BFF. O browser nunca tem tokens: só o cookie de sessão
+// (HttpOnly), que o browser junta sozinho aos pedidos da mesma origem.
+
+export type Role = "viewer" | "analyst" | "admin";
+
+export interface Organization {
+  id: string;
+  name: string;
+  role: Role;
+}
+
+export interface Me {
+  email: string | null;
+  organizations: Organization[];
+}
+
+export interface Domain {
+  id: string;
+  name: string;
+  status: string;
+  txt_record_name: string;
+  txt_record_value: string;
+}
+
+export interface VerifyResult {
+  id: string;
+  status: string;
+  result: string;
+}
+
+export interface ScanStep {
+  tool: string;
+  status: string;
+  reason: string;
+}
+
+export interface Scan {
+  id: string;
+  domain_id: string;
+  status: string;
+  reason: string;
+  hostnames: string[];
+  steps: ScanStep[];
+}
+
+export interface Finding {
+  id: string;
+  cve: string | null;
+  rule: string | null;
+  tier: string;
+  score: number;
+  confidence: string;
+  status: string;
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Os IDs vêm da API, mas entram em caminhos: validados para nunca mudarem a rota. */
+export function safeId(id: string): string {
+  if (!UUID.test(id)) {
+    throw new ApiError(0, "identificador inválido");
+  }
+  return id;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "X-Perimetro-Csrf": "1",
+  };
+  const init: RequestInit = {
+    method,
+    headers,
+    credentials: "same-origin",
+    redirect: "error",
+    cache: "no-store",
+  };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, init);
+  if (!response.ok) {
+    let detail = `erro ${String(response.status)}`;
+    try {
+      const data: unknown = await response.json();
+      if (typeof data === "object" && data !== null && "detail" in data) {
+        const value = data.detail;
+        if (typeof value === "string") {
+          detail = value;
+        }
+      }
+    } catch {
+      // Corpo não JSON: fica a mensagem genérica.
+    }
+    throw new ApiError(response.status, detail);
+  }
+  return (await response.json()) as T;
+}
+
+export const api = {
+  session: () => request<{ autenticado: boolean }>("GET", "/auth/session"),
+  logout: () => request<{ logout_url: string }>("POST", "/auth/logout"),
+  me: () => request<Me>("GET", "/api/v1/me"),
+  domains: (org: string) => request<Domain[]>("GET", `/api/v1/orgs/${safeId(org)}/domains`),
+  addDomain: (org: string, name: string) =>
+    request<Domain>("POST", `/api/v1/orgs/${safeId(org)}/domains`, { name }),
+  verifyDomain: (org: string, domain: string) =>
+    request<VerifyResult>(
+      "POST",
+      `/api/v1/orgs/${safeId(org)}/domains/${safeId(domain)}/verify`,
+    ),
+  scans: (org: string) => request<Scan[]>("GET", `/api/v1/orgs/${safeId(org)}/scans`),
+  scan: (org: string, scan: string) =>
+    request<Scan>("GET", `/api/v1/orgs/${safeId(org)}/scans/${safeId(scan)}`),
+  createScan: (org: string, domainId: string, hostnames: string[]) =>
+    request<Scan>("POST", `/api/v1/orgs/${safeId(org)}/scans`, {
+      domain_id: safeId(domainId),
+      hostnames,
+    }),
+  findings: (org: string) =>
+    request<Finding[]>("GET", `/api/v1/orgs/${safeId(org)}/findings?limit=500`),
+};
+
+export const exportUrls = (org: string) => ({
+  csv: `/api/v1/orgs/${safeId(org)}/findings.csv`,
+  pdf: `/api/v1/orgs/${safeId(org)}/report.pdf`,
+});
+
+/** Só aceita o URL de logout se for da própria origem ou https (nunca javascript:). */
+export function safeLogoutUrl(raw: string, origin: string): string {
+  try {
+    const url = new URL(raw, origin);
+    if (url.origin === origin || url.protocol === "https:") {
+      return url.href;
+    }
+  } catch {
+    // URL inválido: volta ao início.
+  }
+  return "/";
+}
+
+/** Nomes separados por vírgulas, espaços ou linhas; sem vazios nem repetidos. */
+export function parseHostnames(text: string): string[] {
+  const names = text
+    .split(/[\s,;]+/)
+    .map((n) => n.trim().toLowerCase())
+    .filter((n) => n.length > 0);
+  return [...new Set(names)].slice(0, 256);
+}

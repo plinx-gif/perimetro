@@ -36,6 +36,7 @@ src/perimetro/orchestrator/  fila de scans, planeamento (DNS, FCrDNS, wildcard),
 src/perimetro/processor/     resultados validados contra o plano, gravados com prioridade
 src/perimetro/reports/       exportação CSV e relatório PDF, sem rede (ADR 0012)
 src/perimetro/bff/           login OIDC (código + PKCE), sessões cifradas e proxy da API
+web/                         painel React + TypeScript estrito (sem tokens no browser)
 src/perimetro/worker/        execução dos passos com revalidação DNS e revogação
 src/perimetro/egress/        controlador nftables (allowlist por plano, 24 h por IP)
 src/perimetro/scanners/      comandos, runner isolado, parsers nmap/httpx/nuclei
