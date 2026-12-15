@@ -112,7 +112,7 @@ def create_bff(services: BffServices) -> FastAPI:  # noqa: PLR0915 - registo das
     def csrf_problem(request: Request) -> str | None:
         site = request.headers.get("sec-fetch-site")
         if site is not None and site not in ("same-origin", "none"):
-            return f"sec-fetch-site {site}"
+            return "sec-fetch-site"
         if request.method in _UNSAFE_METHODS:
             if request.headers.get("origin") != settings.public_origin:
                 return "origin"
