@@ -171,6 +171,13 @@ def nuclei_scan(manifest: Manifest, hostname: str, ip: str, port: int = 443) -> 
             NUCLEI_EXCLUDED_PROTOCOLS,
             "-no-interactsh",
             "-disable-update-check",
+            # Um alvo por execução: o "max-host-error" (30 erros) só servia para deixar de
+            # testar o alvo a meio, sem aviso, e devolver menos achados (falso negativo
+            # silencioso, observado no laboratório). O tempo total continua limitado pelo
+            # timeout do passo e o ritmo pelo rate-limit.
+            "-no-mhe",
+            "-retries",
+            "2",
             "-rate-limit",
             str(manifest.parameters.rate_pps),
             "-jsonl",

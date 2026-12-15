@@ -85,3 +85,6 @@ def test_nuclei_connects_to_revalidated_ip_without_dns():
     assert argv[argv.index("-H") + 1] == "Host: www.exemplo.pt"
     assert argv[argv.index("-sni") + 1] == "www.exemplo.pt"
     assert "-omit-raw" in argv
+    # Sem salto silencioso do alvo após erros (falso negativo observado no laboratório).
+    assert "-no-mhe" in argv
+    assert argv[argv.index("-retries") + 1] == "2"
