@@ -531,6 +531,55 @@ def test_daily_scan_limit(api: tuple[TestClient, Database, FakeTxt], world: dict
     assert r.status_code == 429
 
 
+def test_daily_scan_limit_holds_under_concurrency(
+    api: tuple[TestClient, Database, FakeTxt],
+) -> None:
+    """Pedidos em paralelo para domínios diferentes não passam o limite diário.
+
+    Sem serialização, cada pedido contava 19 scans e inseria o seu (contar-e-inserir
+    em READ COMMITTED): com N domínios verificados, N pedidos simultâneos davam 19 + N.
+    """
+    import threading
+
+    from perimetro.api.app import MAX_SCANS_PER_DAY
+
+    client, db, _ = api
+    admin = db.resolve_user(ISSUER, "admin_a", None)
+    org = create_organization(db, MASTER, "Empresa Corrida", admin)
+    domains = [_verified_domain(api, org, f"corrida-{i}.pt") for i in range(8)]
+    with db.tenant(org) as conn:
+        for _ in range(MAX_SCANS_PER_DAY - 1):
+            conn.execute(
+                "INSERT INTO perimetro.scan_jobs (org_id, domain_id, requested_by, status) "
+                "VALUES (%s, %s, %s, 'done')",
+                (org, domains[0], admin),
+            )
+    barrier = threading.Barrier(len(domains))
+    codes: list[int] = []
+
+    def fire(domain: str, name: str) -> None:
+        worker = TestClient(client.app)  # sem lifespan: partilha os serviços já iniciados
+        barrier.wait()
+        r = worker.post(
+            f"/v1/orgs/{org}/scans",
+            json={"domain_id": domain, "hostnames": [f"www.{name}"]},
+            headers=_auth("admin_a"),
+        )
+        codes.append(r.status_code)
+
+    threads = [
+        threading.Thread(target=fire, args=(d, f"corrida-{i}.pt")) for i, d in enumerate(domains)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(codes) == [202] + [429] * (len(domains) - 1), codes
+    with db.tenant(org) as conn:
+        total = conn.execute("SELECT count(*) AS n FROM perimetro.scan_jobs").fetchone()
+    assert total is not None and int(total["n"]) == MAX_SCANS_PER_DAY
+
+
 def test_static_jwks_file(tmp_path: Any) -> None:
     from perimetro.api.auth import StaticJwks
 

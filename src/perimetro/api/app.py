@@ -41,7 +41,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from perimetro.api.auth import AuthError, Principal, TokenVerifier
 from perimetro.core.domain import is_within_scope, normalize_hostname
 from perimetro.core.errors import InvalidDomainError
-from perimetro.core.limits import MAX_SCANS_PER_DAY
+from perimetro.core.limits import MAX_SCANS_PER_DAY, SCAN_QUOTA_LOCK, scan_quota_key
 from perimetro.core.sealed import seal
 from perimetro.core.verification import (
     TxtLookup,
@@ -566,6 +566,9 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
                 if domain["status"] != "verified":
                     raise HTTPException(status.HTTP_409_CONFLICT, "domínio não verificado")
                 hostnames = _scan_hostnames(body.hostnames, str(domain["name"]))
+                # Serializa os pedidos da organização (API e agendador): sem isto, pedidos
+                # simultâneos para domínios diferentes contavam abaixo do limite e passavam-no.
+                conn.execute(SCAN_QUOTA_LOCK, (scan_quota_key(org_id),))
                 recent = conn.execute(
                     "SELECT count(*) AS n FROM perimetro.scan_jobs "
                     "WHERE created_at > now() - interval '24 hours'"

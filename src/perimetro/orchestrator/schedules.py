@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 
 import psycopg
 
-from perimetro.core.limits import MAX_SCANS_PER_DAY
+from perimetro.core.limits import MAX_SCANS_PER_DAY, SCAN_QUOTA_LOCK, scan_quota_key
 from perimetro.db.session import Conn, Database
 
 log = logging.getLogger("perimetro.orchestrator.schedules")
@@ -63,6 +63,7 @@ def _decide(conn: Conn, org: uuid.UUID, row: dict[str, object]) -> str | None:
     ).fetchone()
     if member is None or member["role"] not in ("analyst", "admin"):
         return "quem agendou já não pode pedir scans"
+    conn.execute(SCAN_QUOTA_LOCK, (scan_quota_key(org),))  # o mesmo da API
     recent = conn.execute(
         "SELECT count(*) AS n FROM perimetro.scan_jobs "
         "WHERE created_at > now() - interval '24 hours'"

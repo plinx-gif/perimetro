@@ -57,6 +57,111 @@ def login(client: httpx.Client, user: str) -> httpx.Response:
     return client.get(callback)
 
 
+SESSION = "__Host-perimetro_sessao"
+LOGIN = "__Host-perimetro_login"
+
+
+def authorize_only(client: httpx.Client, user: str) -> str:
+    """Faz /auth/login e o authorize no IdP, mas devolve o URL do callback sem o abrir."""
+    client.cookies.set("lab_user", user, domain=IDP)
+    start = client.get(f"{SITE}/auth/login")
+    return client.get(start.headers.get("location", "")).headers.get("location", "")
+
+
+def session_hardening() -> None:
+    """Gestão de sessão e OAuth (OWASP WSTG-SESS-03 e -06, RFC 9700).
+
+    Derivado das técnicas de hunt-session e hunt-oauth: o que um atacante tenta para
+    se colar à sessão de outra pessoa ou reutilizar o código de autorização dela.
+    """
+    planted = "sessao-plantada-pelo-atacante-0000000000000"
+    # 1. Fixação: um id de sessão posto pelo atacante nunca passa a valer.
+    with httpx.Client(follow_redirects=False, timeout=30) as client:
+        client.cookies.set(SESSION, planted, domain="perimetro.lab.invalid")
+        login(client, "admin-a")
+        issued = client.cookies.get(SESSION, domain="perimetro.lab.invalid")
+        check(bool(issued) and issued != planted, "fixação: o login emite um id novo")
+    with httpx.Client(follow_redirects=False, timeout=30) as attacker:
+        attacker.cookies.set(SESSION, planted, domain="perimetro.lab.invalid")
+        check(
+            attacker.get(f"{SITE}/api/v1/me", headers=SAME).status_code == 401,
+            "fixação: o id plantado não autentica depois do login da vítima",
+        )
+
+    # 2. Logout: o valor antigo do cookie, reenviado noutro cliente, já não serve.
+    with httpx.Client(follow_redirects=False, timeout=30) as client:
+        login(client, "admin-a")
+        stolen = client.cookies.get(SESSION, domain="perimetro.lab.invalid") or ""
+        client.post(f"{SITE}/auth/logout", headers=UNSAFE)
+    with httpx.Client(follow_redirects=False, timeout=30) as replay:
+        replay.cookies.set(SESSION, stolen, domain="perimetro.lab.invalid")
+        check(
+            bool(stolen) and replay.get(f"{SITE}/api/v1/me", headers=SAME).status_code == 401,
+            "logout: o cookie roubado antes do logout deixa de funcionar",
+        )
+
+    # 3. Injeção do código: o callback (code + state) da vítima, aberto num browser sem o
+    #    cookie de login dela, não cria sessão. O cookie liga state, nonce e PKCE.
+    with httpx.Client(follow_redirects=False, timeout=30) as victim:
+        leaked = authorize_only(victim, "admin-a")
+    with httpx.Client(follow_redirects=False, timeout=30) as attacker:
+        injected = attacker.get(leaked) if leaked else None
+        check(
+            injected is not None
+            and injected.headers.get("location") == "/?erro=login"
+            and not set_cookies(injected, SESSION),
+            "OAuth: callback da vítima noutro browser não dá sessão",
+        )
+
+    # 4. Reutilização: o mesmo callback aberto duas vezes só dá uma sessão, mesmo com o
+    #    cookie de login reposto (o state passa; é o código de uso único que trava).
+    with httpx.Client(follow_redirects=False, timeout=30) as client:
+        callback = authorize_only(client, "admin-a")
+        pending = client.cookies.get(LOGIN, domain="perimetro.lab.invalid") or ""
+        first = client.get(callback)
+        client.cookies.set(LOGIN, pending, domain="perimetro.lab.invalid")
+        again = client.get(callback)
+        check(
+            bool(set_cookies(first, SESSION))
+            and again.headers.get("location") == "/?erro=login"
+            and not set_cookies(again, SESSION),
+            "OAuth: o código de autorização só serve uma vez",
+        )
+
+
+def origin_and_host() -> None:
+    """CORS, cabeçalhos de host e redirecionamentos (hunt-cors, hunt-host-header,
+    hunt-open-redirect): nada do que o atacante põe no pedido aparece na resposta."""
+    evil = "https://evil.example"
+    with httpx.Client(follow_redirects=False, timeout=30) as client:
+        login(client, "admin-a")
+        for method in ("GET", "OPTIONS"):
+            r = client.request(
+                method,
+                f"{SITE}/api/v1/me",
+                headers={
+                    **SAME,
+                    "Origin": evil,
+                    "Access-Control-Request-Method": "GET",
+                    "Access-Control-Request-Headers": "x-perimetro-csrf",
+                },
+            )
+            leaked = {k for k in r.headers if k.lower().startswith("access-control-")}
+            check(not leaked, f"CORS: {method} com Origin alheia sem Access-Control-* {leaked}")
+        start = client.get(
+            f"{SITE}/auth/login?next={evil}&return_to={evil}&redirect_uri={evil}",
+            headers={"X-Forwarded-Host": "evil.example", "X-Forwarded-Proto": "http"},
+        )
+        location = start.headers.get("location", "")
+        query = dict(p.split("=", 1) for p in urlsplit(location).query.split("&") if "=" in p)
+        check(
+            location.startswith(f"https://{IDP}/")
+            and "evil" not in location
+            and query.get("redirect_uri", "").startswith("https%3A%2F%2Fperimetro.lab.invalid"),
+            "login ignora next, return_to, redirect_uri e X-Forwarded-Host do cliente",
+        )
+
+
 def main() -> int:
     my_ip = socket.gethostbyname(socket.gethostname())
     print(f"IP_CLIENTE={my_ip}", flush=True)
@@ -199,6 +304,8 @@ def main() -> int:
             "IDOR pelo BFF devolve 404",
         )
 
+    session_hardening()
+    origin_and_host()
     rate_limit()
     print("RESULTADO:", "FALHA" if failures else "OK", flush=True)
     return 1 if failures else 0

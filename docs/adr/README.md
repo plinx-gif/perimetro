@@ -35,3 +35,4 @@ substitui-se por outra que a declare obsoleta.
 | [0027](0027-ataques-dirigidos-no-laboratorio.md) | Tokens forjados, troca de organização, sqlmap, ffuf e nuclei contra o laboratório em cada push | Aceite |
 | [0028](0028-limite-de-pedidos-no-bff.md) | Limite de pedidos no BFF por IP, por sessão e no login, com 429 e Retry-After | Aceite |
 | [0029](0029-gvisor-opcional-nos-workers.md) | gVisor (runsc) opcional para os workers, com o teste de worker comprometido no CI | Aceite |
+| [0030](0030-revisao-com-tecnicas-de-bug-bounty.md) | Revisão com as técnicas do Claude-BugHunter; corrida no limite diário de scans corrigida | Aceite |

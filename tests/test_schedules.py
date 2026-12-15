@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
+import psycopg
 import pytest
 
 from perimetro.core.crypto import MasterKey
@@ -130,6 +131,29 @@ def test_two_orchestrators_never_create_the_same_scan(db: Database) -> None:
     created = [job for r in results for job in r]
     assert len(created) == len(set(created))
     assert all(w.jobs() == 1 for w in worlds)
+
+
+def test_scheduler_waits_for_the_scan_quota_lock(db: Database, db_env: DbEnv) -> None:
+    """O agendador toma o mesmo bloqueio que a API antes de contar os scans do dia.
+
+    Sem ele, um scan agendado e um manual ao mesmo tempo contavam ambos abaixo do
+    limite e passavam-no. Aqui o bloqueio fica preso noutra ligação (como uma API a
+    meio de um pedido): o agendador tem de esperar e só cria o scan depois.
+    """
+    from perimetro.core.limits import SCAN_QUOTA_LOCK, scan_quota_key
+
+    w = World(db)
+    w.schedule()
+    done = threading.Event()
+    with psycopg.connect(db_env.app_dsn) as holder:
+        holder.execute(SCAN_QUOTA_LOCK, (scan_quota_key(w.org),))
+        thread = threading.Thread(target=lambda: (enqueue_due(db), done.set()))
+        thread.start()
+        assert not done.wait(1.5), "o agendador não esperou pelo bloqueio da quota"
+        assert w.jobs() == 0
+        holder.rollback()  # liberta o bloqueio, como no fim da transação da API
+    thread.join(10)
+    assert done.is_set() and w.jobs() == 1
 
 
 @pytest.mark.parametrize("case", ["nao_verificado", "sem_papel", "viewer", "ativo", "limite"])
