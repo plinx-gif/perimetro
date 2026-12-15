@@ -762,3 +762,119 @@ def test_schedule_api_roles_scope_and_idor(
     assert client.delete(url, headers=_auth("viewer_a")).status_code == 403
     assert client.delete(url, headers=_auth("analyst_a")).status_code == 204
     assert client.get(url, headers=_auth("viewer_a")).status_code == 404
+
+
+def test_alert_channels_admin_only_secret_once_and_tenant_scoped(
+    db_env: DbEnv, world: dict[str, Any]
+) -> None:
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+    from perimetro.core.sealed import open_sealed
+
+    key = X25519PrivateKey.generate()
+    db = Database(db_env.app_dsn, max_size=2)
+    db.open()
+    app = create_app(
+        Services(
+            db=db, verifier=verifier(), txt_lookup=FakeTxt(), alert_public_key=key.public_key()
+        )
+    )
+    a, b = world["a"], world["b"]
+    url = f"/v1/orgs/{a}/alerts"
+    hook = {
+        "kind": "webhook",
+        "target": "https://hooks.exemplo.pt/servicos/T0K3N",
+        "min_tier": "P3",
+    }
+    with TestClient(app) as client:
+        for who in ("analyst_a", "viewer_a"):
+            assert client.post(url, json=hook, headers=_auth(who)).status_code == 403
+        assert client.get(url, headers=_auth("viewer_a")).status_code == 403
+        assert client.post(url, json=hook, headers=_auth("admin_b")).status_code == 404
+        for bad in (
+            {**hook, "target": "http://hooks.exemplo.pt/x"},
+            {**hook, "target": "https://169.254.169.254/latest"},
+            {**hook, "target": "https://hooks.exemplo.pt:8443/x"},
+            {**hook, "target": "https://db.internal/x"},
+            {**hook, "target": "https://recetor.lab.invalid/x"},  # só em modo lab
+            {**hook, "min_tier": "P0"},
+            {**hook, "kind": "sms"},
+            {**hook, "secret": "escolhido-por-mim"},
+            {"kind": "email", "target": "a@b.pt\r\nBcc: x@y.pt"},
+            {"kind": "email", "target": "a@localhost"},
+        ):
+            r = client.post(url, json=bad, headers=_auth("admin_a"))
+            assert r.status_code == 422, (bad, r.text)
+        r = client.post(url, json=hook, headers=_auth("admin_a"))
+        assert r.status_code == 201, r.text
+        created = r.json()
+        secret = created["segredo"]
+        assert len(secret) >= 40
+        cid = uuid.UUID(created["id"])
+        with db.tenant(a) as conn:
+            row = conn.execute(
+                "SELECT secret_sealed FROM perimetro.alert_channels WHERE id = %s", (cid,)
+            ).fetchone()
+            assert row is not None
+            assert secret.encode() not in bytes(row["secret_sealed"])
+            assert open_sealed(key, cid.bytes, bytes(row["secret_sealed"])) == secret.encode()
+            audit_targets = [
+                str(x["target"])
+                for x in conn.execute(
+                    "SELECT target FROM perimetro.audit_log WHERE action = 'alert.create'"
+                ).fetchall()
+            ]
+        assert audit_targets == ["webhook hooks.exemplo.pt"]  # o token do caminho não fica
+        email = client.post(
+            url, json={"kind": "email", "target": "seg@exemplo.pt"}, headers=_auth("admin_a")
+        ).json()
+        assert email["segredo"] is None and email["min_tier"] == "P2"
+        listed = client.get(url, headers=_auth("admin_a")).json()
+        assert [x["id"] for x in listed] == [created["id"], email["id"]]
+        assert all("segredo" not in x and "secret_sealed" not in x for x in listed)
+        assert listed[0]["last_status"] is None
+        assert client.get(f"/v1/orgs/{b}/alerts", headers=_auth("admin_b")).json() == []
+        # Limite de 5 por organização.
+        for i in range(3):
+            body = {"kind": "email", "target": f"c{i}@exemplo.pt"}
+            assert client.post(url, json=body, headers=_auth("admin_a")).status_code == 201
+        assert client.post(url, json=hook, headers=_auth("admin_a")).status_code == 409
+        # Apagar: só admin da própria organização.
+        one = f"{url}/{created['id']}"
+        assert client.delete(one, headers=_auth("analyst_a")).status_code == 403
+        assert client.delete(one, headers=_auth("admin_b")).status_code == 404
+        other = f"/v1/orgs/{b}/alerts/{created['id']}"
+        assert client.delete(other, headers=_auth("admin_b")).status_code == 404
+        assert client.delete(one, headers=_auth("admin_a")).status_code == 204
+        assert client.delete(one, headers=_auth("admin_a")).status_code == 404
+        for x in client.get(url, headers=_auth("admin_a")).json():
+            client.delete(f"{url}/{x['id']}", headers=_auth("admin_a"))
+    db.close()
+
+
+def test_webhooks_need_the_alert_key_and_lab_names_need_lab_mode(
+    db_env: DbEnv, world: dict[str, Any]
+) -> None:
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+    db = Database(db_env.app_dsn, max_size=2)
+    db.open()
+    url = f"/v1/orgs/{world['a']}/alerts"
+    hook = {"kind": "webhook", "target": "https://recetor.lab.invalid/x"}
+    no_key = create_app(Services(db=db, verifier=verifier(), txt_lookup=FakeTxt(), lab=True))
+    with TestClient(no_key) as client:
+        assert client.post(url, json=hook, headers=_auth("admin_a")).status_code == 503
+    lab = create_app(
+        Services(
+            db=db,
+            verifier=verifier(),
+            txt_lookup=FakeTxt(),
+            alert_public_key=X25519PrivateKey.generate().public_key(),
+            lab=True,
+        )
+    )
+    with TestClient(lab) as client:
+        r = client.post(url, json=hook, headers=_auth("admin_a"))
+        assert r.status_code == 201, r.text
+        assert client.delete(f"{url}/{r.json()['id']}", headers=_auth("admin_a")).status_code == 204
+    db.close()

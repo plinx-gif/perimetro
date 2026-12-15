@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime
 import ipaddress
 import logging
+import secrets
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -25,6 +26,7 @@ from enum import IntEnum
 from typing import Annotated, Any, Literal
 
 import psycopg
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, status
 from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -34,6 +36,7 @@ from perimetro.api.auth import AuthError, Principal, TokenVerifier
 from perimetro.core.domain import is_within_scope, normalize_hostname
 from perimetro.core.errors import InvalidDomainError
 from perimetro.core.limits import MAX_SCANS_PER_DAY
+from perimetro.core.sealed import seal
 from perimetro.core.verification import (
     TxtLookup,
     VerificationChallenge,
@@ -42,6 +45,8 @@ from perimetro.core.verification import (
     new_challenge,
 )
 from perimetro.db.session import Conn, Database
+from perimetro.notifier.guard import UnsafeDestinationError, validate_webhook_url
+from perimetro.notifier.send import valid_email
 from perimetro.reports.csv_export import render_csv
 from perimetro.reports.data import MAX_EXPORT_ROWS, Export, load_export
 from perimetro.reports.pdf import MAX_PDF_ROWS, render_pdf
@@ -68,6 +73,10 @@ class Services:
     db: Database
     verifier: TokenVerifier
     txt_lookup: TxtLookup
+    # Chave pública do serviço de alertas: sela os segredos dos webhooks. Sem ela, a API
+    # recusa criar webhooks (503). A API nunca tem a chave privada.
+    alert_public_key: X25519PublicKey | None = None
+    lab: bool = False  # aceita destinos de alerta do laboratório (.invalid)
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +195,30 @@ _SCHEDULE_UPSERT = (
     "created_by = EXCLUDED.created_by "
     "RETURNING id, domain_id, frequency, hostnames, enabled, next_run, last_run, last_result"
 )
+
+
+MAX_ALERT_CHANNELS = 5
+
+
+class AlertChannelIn(StrictModel):
+    kind: Literal["email", "webhook"]
+    target: str = Field(min_length=3, max_length=512)
+    min_tier: Literal["P1", "P2", "P3", "P4"] = "P2"
+
+
+class AlertChannelOut(StrictModel):
+    id: uuid.UUID
+    kind: str
+    target: str
+    min_tier: str
+    enabled: bool
+    last_status: str | None = None
+    last_error: str | None = None
+
+
+class AlertChannelCreated(AlertChannelOut):
+    # Só na resposta de criação de um webhook: o segredo HMAC, mostrado uma única vez.
+    segredo: str | None = None
 
 
 class ScanStepOut(StrictModel):
@@ -466,6 +499,79 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
         if row is None:
             raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "erro interno")
         return ScanOut.model_validate(row)
+
+    @app.get("/v1/orgs/{org_id}/alerts")
+    def list_alerts(org_id: OrgId, actor: ActorDep, request: Request) -> list[AlertChannelOut]:
+        with org_transaction(_services(request), actor, org_id, Role.ADMIN) as conn:
+            rows = conn.execute(
+                "SELECT c.id, c.kind, c.target, c.min_tier, c.enabled, "
+                "d.status AS last_status, d.last_error FROM perimetro.alert_channels c "
+                "LEFT JOIN LATERAL (SELECT status, last_error FROM perimetro.alert_deliveries "
+                "WHERE channel_id = c.id ORDER BY created_at DESC LIMIT 1) d ON true "
+                "ORDER BY c.created_at"
+            ).fetchall()
+        return [AlertChannelOut.model_validate(r) for r in rows]
+
+    @app.post("/v1/orgs/{org_id}/alerts", status_code=status.HTTP_201_CREATED)
+    def create_alert(
+        org_id: OrgId, body: AlertChannelIn, actor: ActorDep, request: Request
+    ) -> AlertChannelCreated:
+        services = _services(request)
+        target = body.target.strip()
+        where = target
+        if body.kind == "email":
+            if not valid_email(target):
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "email inválido")
+        else:
+            try:
+                where = validate_webhook_url(target, lab=services.lab).hostname
+            except UnsafeDestinationError as exc:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+            if services.alert_public_key is None:
+                raise HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE, "webhooks indisponíveis nesta instalação"
+                )
+        channel_id = uuid.uuid4()
+        secret = secrets.token_urlsafe(32) if body.kind == "webhook" else None
+        sealed = (
+            seal(services.alert_public_key, channel_id.bytes, secret.encode())
+            if secret is not None and services.alert_public_key is not None
+            else None
+        )
+        with org_transaction(services, actor, org_id, Role.ADMIN) as conn:
+            # Serializa as criações da organização: o limite vale mesmo com pedidos paralelos.
+            conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"alertas:{org_id}",)
+            )
+            count = conn.execute("SELECT count(*) AS n FROM perimetro.alert_channels").fetchone()
+            if count is not None and int(str(count["n"])) >= MAX_ALERT_CHANNELS:
+                raise HTTPException(status.HTTP_409_CONFLICT, "limite de canais de alerta")
+            row = conn.execute(
+                "INSERT INTO perimetro.alert_channels "
+                "(id, org_id, kind, target, secret_sealed, min_tier, created_by) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s) "
+                "RETURNING id, kind, target, min_tier, enabled",
+                (channel_id, org_id, body.kind, target, sealed, body.min_tier, actor.user_id),
+            ).fetchone()
+            # Só o nome do servidor: o caminho de muitos webhooks (Slack, Teams) é um token.
+            audit(conn, request, org_id, actor, "alert.create", f"{body.kind} {where}"[:200])
+        if row is None:
+            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "erro interno")
+        return AlertChannelCreated.model_validate({**row, "segredo": secret})
+
+    @app.delete("/v1/orgs/{org_id}/alerts/{channel_id}", status_code=204)
+    def delete_alert(
+        org_id: OrgId, channel_id: uuid.UUID, actor: ActorDep, request: Request
+    ) -> Response:
+        with org_transaction(_services(request), actor, org_id, Role.ADMIN) as conn:
+            gone = conn.execute(
+                "DELETE FROM perimetro.alert_channels WHERE id = %s RETURNING kind, target",
+                (channel_id,),
+            ).fetchone()
+            if gone is None:
+                raise _NOT_FOUND
+            audit(conn, request, org_id, actor, "alert.delete", str(channel_id))
+        return Response(status_code=204)
 
     @app.get("/v1/orgs/{org_id}/schedules")
     def list_schedules(org_id: OrgId, actor: ActorDep, request: Request) -> list[ScheduleOut]:

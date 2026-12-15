@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, api, safeLogoutUrl, type Me, type Organization } from "./api";
+import { Alerts } from "./views/Alerts";
 import { Domains } from "./views/Domains";
 import { Findings } from "./views/Findings";
 import { Scans } from "./views/Scans";
 
-type Tab = "dominios" | "scans" | "achados";
+type Tab = "dominios" | "scans" | "achados" | "alertas";
 
-const TABS: { id: Tab; label: string }[] = [
+const TABS: { id: Tab; label: string; adminOnly?: boolean }[] = [
   { id: "dominios", label: "Domínios" },
   { id: "scans", label: "Scans" },
   { id: "achados", label: "Achados" },
+  { id: "alertas", label: "Alertas", adminOnly: true },
 ];
 
 type State =
@@ -126,7 +128,7 @@ export function App() {
       ) : (
         <main>
           <nav aria-label="Secções">
-            {TABS.map((t) => (
+            {TABS.filter((t) => !t.adminOnly || org.role === "admin").map((t) => (
               <button
                 key={t.id}
                 type="button"
@@ -145,6 +147,9 @@ export function App() {
           )}
           {tab === "scans" && <Scans org={org} onUnauthorized={onUnauthorized} />}
           {tab === "achados" && <Findings org={org} onUnauthorized={onUnauthorized} />}
+          {tab === "alertas" && org.role === "admin" && (
+            <Alerts org={org} onUnauthorized={onUnauthorized} />
+          )}
         </main>
       )}
     </div>

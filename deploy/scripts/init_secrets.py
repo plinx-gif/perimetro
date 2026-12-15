@@ -18,6 +18,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 ROLES = ("orchestrator", "processor", "egress", "worker-ports", "worker-web", "worker-vuln")
 KEY_ID = "orq-1"
@@ -34,6 +35,9 @@ SERVICE_GID = {
     "bff_key.b64": 10001,  # só montado no BFF
     "oidc_client_secret.txt": 10001,  # BFF (e o IdP do laboratório)
     "signing-orq-1.pem": 10001,  # só montado no orquestrador
+    "alert-key.pem": 10001,  # chave privada dos alertas: só no serviço de alertas
+    "alert-pub.pem": 10001,  # chave pública dos alertas: só na API
+    "smtp_password.txt": 10001,  # serviço de alertas; vazio = SMTP sem autenticação
     "scan-broker.acl": 1000,  # redis:alpine
     "broker_worker-ports.txt": 10001,
     "broker_worker-web.txt": 10001,
@@ -99,6 +103,28 @@ def main(target: Path) -> None:
                 serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
             )
         )
+    # Alertas (ADR 0018): a API sela os segredos dos webhooks com a pública; só o serviço
+    # de alertas tem a privada para os abrir.
+    alert_key = target / "alert-key.pem"
+    if not alert_key.exists():
+        akey = X25519PrivateKey.generate()
+        _write(
+            alert_key,
+            akey.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            ),
+        )
+        (target / "alert-pub.pem").unlink(missing_ok=True)
+        _write(
+            target / "alert-pub.pem",
+            akey.public_key().public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+            ),
+        )
+    # Preencher com a palavra-passe do servidor SMTP, se o envio de email a exigir.
+    _write(target / "smtp_password.txt", b"")
     acl = (HERE.parent / "redis" / "scan-broker.acl.template").read_text()
     for role in ROLES:
         path = target / f"broker_{role}.txt"

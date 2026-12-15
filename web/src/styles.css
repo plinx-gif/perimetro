@@ -27,3 +27,8 @@ code { word-break: break-all; }
 }
 .prio-p1 td:first-child { color: #c62828; font-weight: 700; }
 .prio-p2 td:first-child { color: #ef6c00; font-weight: 700; }
+
+/* URLs longos de webhooks não alargam a tabela. */
+.quebra {
+  overflow-wrap: anywhere;
+}

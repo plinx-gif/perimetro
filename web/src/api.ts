@@ -74,6 +74,24 @@ export interface Schedule {
   last_result: string;
 }
 
+export type AlertKind = "email" | "webhook";
+export type Tier = "P1" | "P2" | "P3" | "P4";
+
+export interface AlertChannel {
+  id: string;
+  kind: AlertKind;
+  target: string;
+  min_tier: Tier;
+  enabled: boolean;
+  last_status: string | null;
+  last_error: string | null;
+}
+
+/** Resposta da criação: o segredo do webhook só aparece aqui, uma vez. */
+export interface AlertChannelCreated extends AlertChannel {
+  segredo: string | null;
+}
+
 export interface Finding {
   id: string;
   cve: string | null;
@@ -182,6 +200,15 @@ export const api = {
       domain_id: safeId(domainId),
       hostnames,
     }),
+  alerts: (org: string) => request<AlertChannel[]>("GET", `/api/v1/orgs/${safeId(org)}/alerts`),
+  createAlert: (org: string, kind: AlertKind, target: string, minTier: Tier) =>
+    request<AlertChannelCreated>("POST", `/api/v1/orgs/${safeId(org)}/alerts`, {
+      kind,
+      target,
+      min_tier: minTier,
+    }),
+  deleteAlert: (org: string, channel: string) =>
+    requestEmpty("DELETE", `/api/v1/orgs/${safeId(org)}/alerts/${safeId(channel)}`),
   findings: (org: string) =>
     request<Finding[]>("GET", `/api/v1/orgs/${safeId(org)}/findings?limit=500`),
 };

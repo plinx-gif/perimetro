@@ -4,8 +4,11 @@ ficheiro. Recusa arrancar se a BD violar a ADR 0005 (``Database.open``)."""
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import uvicorn
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
 from perimetro.api.app import Services, create_app
 from perimetro.api.auth import SigningKeySource, StaticJwks, TokenVerifier, jwks_source
@@ -31,7 +34,25 @@ def build() -> object:
         keys=_keys(),
     )
     txt = DnsTxtLookup(nameservers=[os.environ["PERIMETRO_RESOLVER"]])
-    return create_app(Services(db=db, verifier=verifier, txt_lookup=txt))
+    return create_app(
+        Services(
+            db=db,
+            verifier=verifier,
+            txt_lookup=txt,
+            alert_public_key=_alert_public_key(),
+            lab=os.environ.get("PERIMETRO_ALLOW_LAB") == "1",
+        )
+    )
+
+
+def _alert_public_key() -> X25519PublicKey | None:
+    path = os.environ.get("PERIMETRO_ALERT_PUBLIC_KEY_FILE")
+    if not path:
+        return None
+    key = load_pem_public_key(Path(path).read_bytes())
+    if not isinstance(key, X25519PublicKey):
+        raise TypeError("a chave pública dos alertas tem de ser X25519")
+    return key
 
 
 def main() -> None:  # pragma: no cover - testado no Compose

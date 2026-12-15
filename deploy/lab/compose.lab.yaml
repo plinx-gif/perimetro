@@ -19,6 +19,7 @@ services:
   # API com JWKS local (IdP de teste) e porta só em 127.0.0.1 para o teste ponta a ponta.
   api:
     environment:
+      PERIMETRO_ALLOW_LAB: "1"  # aceita o recetor de webhooks .lab.invalid
       PERIMETRO_OIDC_ISSUER: https://idp.lab.invalid/realms/lab
       PERIMETRO_OIDC_JWKS_FILE: /etc/perimetro/lab-jwks.json
     volumes:
@@ -113,6 +114,38 @@ services:
     environment:
       PERIMETRO_ALLOW_LAB: "1"
       PERIMETRO_LAB_NETWORKS: 172.31.250.100/32
+
+  # Alertas: a API aceita destinos .lab.invalid e o serviço de alertas só pode falar
+  # com o recetor do laboratório (IP fixo); confia na CA de teste.
+  notifier:
+    environment:
+      PERIMETRO_ALLOW_LAB: "1"
+      PERIMETRO_LAB_ALERT_NETWORKS: 172.31.249.50/32
+      PERIMETRO_LAB_CA_FILE: /etc/perimetro/lab-ca.crt
+      PERIMETRO_PUBLIC_ORIGIN: https://perimetro.lab.invalid
+    volumes:
+      - ../secrets/lab/tls/ca.crt:/etc/perimetro/lab-ca.crt:ro
+
+  lab-webhook:
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+    image: perimetro/app:dev
+    user: "10001:10001"
+    entrypoint: ["python", "-I", "-u", "/opt/lab/webhook.py"]
+    volumes:
+      - ./lab/webhook.py:/opt/lab/webhook.py:ro
+      - ../secrets/lab/tls:/etc/lab/tls:ro
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 443
+    networks:
+      alerts:
+        ipv4_address: 172.31.249.50
+        aliases: [recetor.lab.invalid]
+    mem_limit: 64m
 
   worker-ports:
     environment:

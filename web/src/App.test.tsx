@@ -123,3 +123,21 @@ describe("App", () => {
     expect(logout?.init.headers).toMatchObject({ "X-Perimetro-Csrf": "1" });
   });
 });
+
+describe("Separador de alertas", () => {
+  it("só aparece a administradores", async () => {
+    mockFetch(signedIn);
+    render(<App />);
+    await screen.findByRole("button", { name: "Achados" });
+    expect(screen.queryByRole("button", { name: "Alertas" })).toBeNull();
+    cleanup();
+    mockFetch({
+      ...signedIn,
+      "GET /api/v1/me": {
+        body: { email: null, organizations: [{ id: ORG, name: "Org", role: "admin" }] },
+      },
+    });
+    render(<App />);
+    expect(await screen.findByRole("button", { name: "Alertas" })).toBeTruthy();
+  });
+});

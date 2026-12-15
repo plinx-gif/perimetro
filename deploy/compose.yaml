@@ -11,6 +11,7 @@
 #   core         interna: PostgreSQL e serviços core. Sem saída.
 #   core-dns     interna: orquestrador e API consultam o resolver (TXT e planeamento).
 #   edge         Caddy (único serviço publicado), BFF e saída da API e do BFF para o IdP.
+#   alerts       saída do serviço de alertas (webhooks em https:443 e SMTP); só ele lá está.
 #                O Caddy só encaminha para o BFF; a API não é exposta.
 #
 # Nenhum serviço monta o socket Docker. Segredos via Docker secrets (ficheiros 0600).
@@ -207,7 +208,9 @@ services:
       PERIMETRO_OIDC_JWKS_URL: ${PERIMETRO_OIDC_JWKS_URL:-https://idp.invalid/realms/perimetro/protocol/openid-connect/certs}
       # Só o BFF (IP fixo na rede core) é proxy de confiança para X-Forwarded-For.
       PERIMETRO_TRUSTED_PROXY: 172.31.253.20
-    secrets: [postgres_app]
+      # Só a chave pública dos alertas: sela os segredos dos webhooks, não os abre.
+      PERIMETRO_ALERT_PUBLIC_KEY_FILE: /run/secrets/alert_public_key
+    secrets: [postgres_app, alert_public_key]
     depends_on:
       db-init: {condition: service_completed_successfully}
     networks:
@@ -304,6 +307,29 @@ services:
       broker-scan: {condition: service_started}
     networks: [core, scan-broker]
 
+  # Alertas por email e webhook (ADR 0018). Lê a caixa de saída na BD (papel da
+  # aplicação, sob RLS) e é o único com a chave privada que abre os segredos dos
+  # webhooks. Sem KEK, sem broker e fora da zona de scan.
+  notifier:
+    <<: *core-app
+    command: ["perimetro.notifier.service"]
+    mem_limit: 256m
+    environment:
+      <<: *core-env
+      PERIMETRO_SERVICE: notifier
+      PERIMETRO_ALERT_KEY_FILE: /run/secrets/alert_key
+      PERIMETRO_PUBLIC_ORIGIN: ${PERIMETRO_PUBLIC_ORIGIN:-https://perimetro.invalid}
+      # Email opcional: sem PERIMETRO_SMTP_HOST só há webhooks.
+      PERIMETRO_SMTP_HOST: ${PERIMETRO_SMTP_HOST:-}
+      PERIMETRO_SMTP_PORT: ${PERIMETRO_SMTP_PORT:-587}
+      PERIMETRO_SMTP_FROM: ${PERIMETRO_SMTP_FROM:-}
+      PERIMETRO_SMTP_USER: ${PERIMETRO_SMTP_USER:-}
+      PERIMETRO_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+    secrets: [postgres_app, alert_key, smtp_password]
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+    networks: [core, alerts]
+
 networks:
   scan-broker:
     internal: true
@@ -326,6 +352,9 @@ networks:
   edge:
     ipam:
       config: [{subnet: 172.31.254.0/24}]
+  alerts:
+    ipam:
+      config: [{subnet: 172.31.249.0/24}]
 
 volumes:
   broker-scan-data: {}
@@ -349,3 +378,6 @@ secrets:
   broker_worker-ports: {file: ../secrets/broker_worker-ports.txt}
   broker_worker-web: {file: ../secrets/broker_worker-web.txt}
   broker_worker-vuln: {file: ../secrets/broker_worker-vuln.txt}
+  alert_key: {file: ../secrets/alert-key.pem}
+  alert_public_key: {file: ../secrets/alert-pub.pem}
+  smtp_password: {file: ../secrets/smtp_password.txt}

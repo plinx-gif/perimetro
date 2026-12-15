@@ -38,7 +38,7 @@ def write_txt(value: str) -> None:
 
 
 # Dono dos ficheiros de chave montados em cada contentor do laboratório.
-TLS_OWNERS = {"idp": 10001, "site": 10004}
+TLS_OWNERS = {"idp": 10001, "site": 10004, "webhook": 10001}
 
 
 def _private_file(path: Path, data: bytes, uid: int) -> None:
@@ -57,7 +57,8 @@ def _pem_key(key: ec.EllipticCurvePrivateKey) -> bytes:
 
 
 def make_tls() -> None:
-    """CA do laboratório (válida 2 dias) e certificados para o IdP e para o painel."""
+    """CA do laboratório (válida 2 dias) e certificados do IdP, do painel e do recetor
+    de webhooks."""
     tls = LAB / "tls"
     tls.mkdir(parents=True, exist_ok=True)
     tls.chmod(0o755)
@@ -84,7 +85,11 @@ def make_tls() -> None:
     )
     (tls / "ca.crt").write_bytes(ca.public_bytes(serialization.Encoding.PEM))
     (tls / "ca.crt").chmod(0o644)
-    for name, host in (("idp", "idp.lab.invalid"), ("site", "perimetro.lab.invalid")):
+    for name, host in (
+        ("idp", "idp.lab.invalid"),
+        ("site", "perimetro.lab.invalid"),
+        ("webhook", "recetor.lab.invalid"),
+    ):
         key = ec.generate_private_key(ec.SECP256R1())
         cert = (
             x509.CertificateBuilder()

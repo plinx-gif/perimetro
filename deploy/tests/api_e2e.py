@@ -10,6 +10,9 @@ scans (403), outra organização não vê nada (404).
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
 import os
 import subprocess
@@ -200,6 +203,80 @@ def schedule_test(c: httpx.Client, org: str, domain_id: str, check: Any) -> None
     c.delete(url, headers=auth("admin-a"))
 
 
+def webhook_records() -> list[dict[str, Any]]:
+    out = compose("logs", "--no-color", "--no-log-prefix", "lab-webhook")
+    return [json.loads(line[8:]) for line in out.splitlines() if line.startswith("WEBHOOK ")]
+
+
+def create_webhook(c: httpx.Client, org: str, check: Any) -> dict[str, Any]:
+    url = f"/v1/orgs/{org}/alerts"
+    bad = {"kind": "webhook", "target": "https://169.254.169.254/latest/meta-data/"}
+    check(
+        c.post(url, json=bad, headers=auth("admin-a")).status_code == 422,
+        "webhook para IP interno recusado",
+    )
+    hook = {
+        "kind": "webhook",
+        "target": "https://recetor.lab.invalid/perimetro?canal=1",
+        "min_tier": "P4",
+    }
+    r = c.post(url, json=hook, headers=auth("viewer-a"))
+    check(r.status_code in (403, 404), f"viewer não cria alertas ({r.status_code})")
+    r = c.post(url, json=hook, headers=auth("admin-a"))
+    check(
+        r.status_code == 201 and bool(r.json().get("segredo")),
+        f"canal de webhook criado ({r.status_code})",
+    )
+    return dict(r.json())
+
+
+def alert_test(
+    c: httpx.Client, org: str, channel: dict[str, Any], scan_id: str, check: Any
+) -> None:
+    """O processador põe o alerta na caixa de saída; o serviço de alertas assina e envia
+    ao recetor do laboratório pelo IP validado, com TLS verificado pela CA de teste."""
+    got: list[dict[str, Any]] = []
+    for _ in range(60):
+        got = [r for r in webhook_records() if scan_id in base64.b64decode(r["corpo_b64"]).decode()]
+        if got:
+            break
+        time.sleep(2)
+    check(len(got) == 1, f"um alerta recebido pelo recetor ({len(got)})")
+    if not got:
+        print(compose("logs", "--no-color", "notifier", "lab-webhook")[-3000:])
+        return
+    rec = got[0]
+    body = base64.b64decode(rec["corpo_b64"])
+    parts = dict(p.split("=", 1) for p in (rec["assinatura"] or "").split(","))
+    secret = channel["segredo"].encode()
+    expected = hmac.new(
+        secret, parts.get("t", "").encode() + b"." + body, hashlib.sha256
+    ).hexdigest()
+    check(hmac.compare_digest(parts.get("v1", ""), expected), "assinatura HMAC do alerta confere")
+    check(abs(time.time() - int(parts.get("t", "0"))) < 600, "carimbo temporal recente")
+    payload = json.loads(body)
+    check(
+        rec["host"] == "recetor.lab.invalid"
+        and rec["caminho"] == "/perimetro?canal=1"
+        and rec["tipo"] == "application/json"
+        and payload["tipo"] == "perimetro.scan.alteracoes"
+        and payload["dominio"] == "example.com"
+        and payload["novos"] >= 1
+        and any(a["regra"] == "git-config" for a in payload["achados"]),
+        f"conteúdo do alerta ({payload.get('novos')} novos)",
+    )
+    listed = c.get(f"/v1/orgs/{org}/alerts", headers=auth("admin-a")).json()
+    check(
+        [x["last_status"] for x in listed if x["id"] == channel["id"]] == ["enviado"],
+        "estado do canal: enviado",
+    )
+    check(all("segredo" not in x for x in listed), "o segredo não volta a ser mostrado")
+    check(
+        c.get(f"/v1/orgs/{org}/alerts", headers=auth("admin-b")).status_code == 404,
+        "alertas invisíveis para outra organização",
+    )
+
+
 def main() -> int:
     ok = True
 
@@ -250,6 +327,7 @@ def main() -> int:
     r = c.post(f"/v1/orgs/{org}/domains/{domain['id']}/verify", headers=auth("admin-a"))
     check(r.json().get("status") == "verified", f"domínio verificado: {r.json()}")
 
+    channel = create_webhook(c, org, check)
     r = c.post(
         f"/v1/orgs/{org}/scans",
         json={"domain_id": domain["id"], "hostnames": ["alvo.example.com"]},
@@ -312,6 +390,7 @@ def main() -> int:
     )
     other_csv = c.get(f"/v1/orgs/{other}/findings.csv", headers=auth("admin-b")).content
     check(b"alvo.example.com" not in other_csv, "CSV de outra organização sem achados alheios")
+    alert_test(c, org, channel, scan["id"], check)
     changes_test(c, org, domain["id"], scan["id"], check)
     schedule_test(c, org, domain["id"], check)
     print("RESULTADO:", "OK" if ok else "FALHA")

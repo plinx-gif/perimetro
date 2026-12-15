@@ -381,6 +381,19 @@ ON CONFLICT DO NOTHING
 """
 
 
+# Uma entrega por canal ativo quando o scan trouxe achados novos ou reabertos com
+# prioridade igual ou acima do limiar do canal ('P1' < 'P2' < ... na ordem do texto).
+_QUEUE_ALERTS = """
+INSERT INTO perimetro.alert_deliveries (org_id, channel_id, job_id)
+SELECT c.org_id, c.id, %(job)s FROM perimetro.alert_channels c
+WHERE c.enabled AND EXISTS (
+    SELECT 1 FROM perimetro.finding_events e
+    JOIN perimetro.findings f ON f.org_id = e.org_id AND f.id = e.finding_id
+    WHERE e.job_id = %(job)s AND e.kind IN ('novo', 'reaberto') AND f.tier <= c.min_tier)
+ON CONFLICT DO NOTHING
+"""
+
+
 def _resolve_missing(conn: Conn, job: uuid.UUID) -> None:
     """Achados abertos que a ferramenta de origem não voltou a ver num alvo que analisou
     mesmo neste scan passam a corrigido. Só corre quando o scan acabou sem falhas: um
@@ -402,6 +415,7 @@ def _finish_job(conn: Conn, job: uuid.UUID, tools: set[m.Tool]) -> None:
         )
         if final == "done":
             _resolve_missing(conn, job)
+            conn.execute(_QUEUE_ALERTS, {"job": job})
     else:
         conn.execute(
             "UPDATE perimetro.scan_jobs SET status = 'running' WHERE id = %s AND status = 'queued'",

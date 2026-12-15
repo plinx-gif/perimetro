@@ -38,7 +38,7 @@ def _lab() -> dict[str, Any]:
     return yaml.load(text, Loader=_ComposeLoader)  # noqa: S506 - SafeLoader + 2 etiquetas
 
 
-CORE = ("postgres", "db-init", "api", "orchestrator", "processor")
+CORE = ("postgres", "db-init", "api", "orchestrator", "processor", "notifier")
 
 
 def _networks(svc: dict[str, Any]) -> set[str]:
@@ -147,7 +147,17 @@ def test_lab_overlay_only_adds_lab_switches() -> None:
             "lab-idp",
             "lab-client",
             "lab-zap",
+            "lab-webhook",
         ):
+            continue
+        if name == "notifier":
+            assert svc["environment"] == {
+                "PERIMETRO_ALLOW_LAB": "1",
+                "PERIMETRO_LAB_ALERT_NETWORKS": "172.31.249.50/32",
+                "PERIMETRO_LAB_CA_FILE": "/etc/perimetro/lab-ca.crt",
+                "PERIMETRO_PUBLIC_ORIGIN": "https://perimetro.lab.invalid",
+            }
+            assert svc["volumes"] == ["../secrets/lab/tls/ca.crt:/etc/perimetro/lab-ca.crt:ro"]
             continue
         if name == "orchestrator":
             assert svc["environment"] == {
@@ -165,7 +175,11 @@ def test_lab_overlay_only_adds_lab_switches() -> None:
     assert "privileged" not in target and "volumes" not in target
     caddy = lab["services"]["caddy"]
     assert caddy["ports"] == ["127.0.0.1:8443:443"]  # só local no laboratório
-    for name in ("lab-idp", "lab-client"):
+    assert api["environment"]["PERIMETRO_ALLOW_LAB"] == "1"
+    hook = lab["services"]["lab-webhook"]
+    assert hook["networks"]["alerts"]["ipv4_address"] == "172.31.249.50"
+    assert "profiles" not in hook and "secrets" not in hook
+    for name in ("lab-idp", "lab-client", "lab-webhook"):
         svc = lab["services"][name]
         assert svc["read_only"] is True and svc["cap_drop"] == ["ALL"], name
         assert svc["user"] == "10001:10001" and "ports" not in svc, name
@@ -197,6 +211,10 @@ def test_core_zone_is_separated_from_scan_zone() -> None:
     assert _networks(SERVICES["api"]) == {"core", "core-dns", "edge"}
     assert _networks(SERVICES["bff"]) == {"core", "edge"}
     assert _networks(SERVICES["caddy"]) == {"edge"}
+    # Alertas: o único com saída própria, sem broker, sem zona de scan, sem edge.
+    assert _networks(SERVICES["notifier"]) == {"core", "alerts"}
+    assert "internal" not in SPEC["networks"]["alerts"]
+    assert [n for n, svc in SERVICES.items() if "alerts" in _networks(svc)] == ["notifier"]
     assert "internal" not in SPEC["networks"]["edge"]  # ACME e IdP
     for name in WORKERS:
         assert "core" not in _networks(SERVICES[name])
@@ -215,7 +233,13 @@ def test_each_secret_only_where_needed() -> None:
     assert holders["postgres_owner"] == {"db-init"}
     assert holders["broker_processor"] == {"processor"}
     assert holders["broker_orchestrator"] == {"orchestrator"}
-    assert SERVICES["api"]["secrets"] == ["postgres_app"]
+    # A API sela os segredos dos webhooks (pública); só o notifier os abre (privada).
+    assert SERVICES["api"]["secrets"] == ["postgres_app", "alert_public_key"]
+    assert holders["alert_key"] == {"notifier"}
+    assert holders["alert_public_key"] == {"api"}
+    assert holders["smtp_password"] == {"notifier"}
+    assert set(SERVICES["notifier"]["secrets"]) == {"postgres_app", "alert_key", "smtp_password"}
+    assert SERVICES["notifier"]["environment"]["PERIMETRO_DB_USER"] == "perimetro_app"
     assert holders["postgres_bff"] == {"db-init", "bff"}
     assert holders["bff_key"] == {"bff"}
     assert holders["oidc_client_secret"] == {"bff"}
@@ -242,6 +266,6 @@ def test_edge_chain_and_trusted_proxies() -> None:
 
 
 def test_core_services_wait_for_schema() -> None:
-    for name in ("api", "orchestrator", "processor"):
+    for name in ("api", "orchestrator", "processor", "notifier"):
         cond = SERVICES[name]["depends_on"]["db-init"]["condition"]
         assert cond == "service_completed_successfully", name
