@@ -901,3 +901,27 @@ def test_executive_report_is_tenant_scoped_and_audited(
             "SELECT target FROM perimetro.audit_log WHERE action = 'export.executivo'"
         ).fetchall()
     assert rows == [{"target": "1 em aberto"}]
+
+
+def test_authentication_comes_before_request_validation(
+    api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]
+) -> None:
+    # Achado do fuzzing (fase 3.1): pedidos anónimos com corpo inválido recebiam 422,
+    # com o detalhe da validação, antes de a sessão ser verificada.
+    client = api[0]
+    url = f"/v1/orgs/{world['a']}/domains"
+    raw = {"content": b"\x00", "headers": {"Content-Type": "application/json"}}
+    bad_utf8 = {"content": b"\xff\xfe", "headers": {"Content-Type": "application/json"}}
+    for kwargs in (raw, bad_utf8, {"json": {"name": 1, "extra": True}}):
+        anon = client.post(url, **kwargs)  # type: ignore[arg-type]
+        assert anon.status_code == 401, anon.text
+        assert anon.json() == {"detail": "não autenticado"}
+        assert anon.headers["www-authenticate"] == "Bearer"
+        forged = dict(kwargs)
+        forged["headers"] = {**kwargs.get("headers", {}), **_auth("admin_a", key=_OTHER_RSA)}  # type: ignore[dict-item]
+        assert client.post(url, **forged).status_code == 401  # type: ignore[arg-type]
+    assert client.get(f"/v1/orgs/{world['a']}/findings?limit=0").status_code == 401
+    ok = client.post(url, json={"name": 1}, headers=_auth("admin_a"))
+    assert ok.status_code == 422
+    assert isinstance(ok.json()["detail"], list)
+    assert client.get("/v1/orgs/nao-e-uuid/domains", headers=_auth("admin_a")).status_code == 422

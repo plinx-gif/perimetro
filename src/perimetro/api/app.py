@@ -28,9 +28,15 @@ from typing import Annotated, Any, Literal
 import psycopg
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, status
+from fastapi.exception_handlers import (
+    http_exception_handler,
+    request_validation_exception_handler,
+)
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from perimetro.api.auth import AuthError, Principal, TokenVerifier
 from perimetro.core.domain import is_within_scope, normalize_hostname
@@ -91,6 +97,37 @@ class Actor:
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ErrorOut(StrictModel):
+    detail: str
+
+
+class UnprocessableOut(StrictModel):
+    # 422 vem de duas fontes: a validação do FastAPI (lista de erros) e as regras da
+    # aplicação (texto). O contrato declara as duas formas.
+    detail: str | list[dict[str, Any]]
+
+
+# Respostas de erro comuns a todas as rotas, para que o OpenAPI descreva o que a API
+# devolve de facto (verificado pelo fuzzing em tests/test_api_fuzz.py).
+_ERRORS: dict[int | str, dict[str, Any]] = {
+    401: {"model": ErrorOut, "description": "sem sessão válida"},
+    403: {"model": ErrorOut, "description": "papel insuficiente"},
+    404: {"model": ErrorOut, "description": "não existe ou não é membro"},
+    409: {"model": ErrorOut, "description": "conflito com o estado atual"},
+    422: {"model": UnprocessableOut, "description": "pedido inválido"},
+    429: {"model": ErrorOut, "description": "limite atingido"},
+    503: {"model": ErrorOut, "description": "dependência indisponível"},
+}
+
+
+class CsvResponse(Response):
+    media_type = "text/csv"
+
+
+class PdfResponse(Response):
+    media_type = "application/pdf"
 
 
 class DomainCreate(StrictModel):
@@ -273,6 +310,33 @@ def current_actor(
     return Actor(principal=principal, user_id=user_id)
 
 
+def _session_is_valid(request: Request) -> bool:
+    """Verifica o token sem tocar na base de dados. Serve para que um pedido sem sessão
+    válida receba 401 mesmo quando o corpo ou os parâmetros são inválidos: sem isto, o
+    FastAPI validava o pedido antes da autenticação e respondia 422/400 a anónimos."""
+    header = request.headers.get("authorization", "")
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        return False
+    try:
+        _services(request).verifier.verify(token.strip())
+    except AuthError:
+        return False
+    return True
+
+
+def _unauthorized_response(request: Request) -> JSONResponse:
+    security_log.warning(
+        "pedido inválido sem sessão válida",
+        extra={"ip": _client_ip(request), "rota": _log_safe(request.url.path)},
+    )
+    return JSONResponse(
+        {"detail": _UNAUTHORIZED.detail},
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        headers=_UNAUTHORIZED.headers,
+    )
+
+
 ActorDep = Annotated[Actor, Depends(current_actor)]
 OrgId = Annotated[uuid.UUID, Path()]
 
@@ -364,7 +428,13 @@ def _domain_out(row: dict[str, Any]) -> DomainOut:
 
 
 def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das rotas
-    app = FastAPI(title="Perímetro", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        title="Perímetro",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        responses=_ERRORS,
+    )
     app.state.services = services
 
     @app.middleware("http")
@@ -375,6 +445,23 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
         return response
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation(request: Request, exc: RequestValidationError) -> Response:
+        if request.url.path.startswith("/v1/") and not _session_is_valid(request):
+            return _unauthorized_response(request)
+        return await request_validation_exception_handler(request, exc)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http(request: Request, exc: StarletteHTTPException) -> Response:
+        # 400 de corpo ilegível também é decidido antes das dependências.
+        if (
+            exc.status_code == status.HTTP_400_BAD_REQUEST
+            and request.url.path.startswith("/v1/")
+            and not _session_is_valid(request)
+        ):
+            return _unauthorized_response(request)
+        return await http_exception_handler(request, exc)
 
     @app.exception_handler(psycopg.errors.InsufficientPrivilege)
     def _rls_denied(_: Request, __: Exception) -> JSONResponse:
@@ -714,21 +801,21 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
             ).fetchall()
         return [FindingOut.model_validate(r) for r in rows]
 
-    @app.get("/v1/orgs/{org_id}/findings.csv")
+    @app.get("/v1/orgs/{org_id}/findings.csv", response_class=CsvResponse)
     def export_csv(org_id: OrgId, actor: ActorDep, request: Request) -> Response:
         with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
             export = load_export(conn, MAX_EXPORT_ROWS)
             audit(conn, request, org_id, actor, "export.csv", f"{len(export.rows)} achados")
         return _download(render_csv(export), "text/csv; charset=utf-8", export, "csv")
 
-    @app.get("/v1/orgs/{org_id}/report.pdf")
+    @app.get("/v1/orgs/{org_id}/report.pdf", response_class=PdfResponse)
     def export_pdf(org_id: OrgId, actor: ActorDep, request: Request) -> Response:
         with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
             export = load_export(conn, MAX_PDF_ROWS)
             audit(conn, request, org_id, actor, "export.pdf", f"{len(export.rows)} achados")
         return _download(render_pdf(export), "application/pdf", export, "pdf")
 
-    @app.get("/v1/orgs/{org_id}/report-executivo.pdf")
+    @app.get("/v1/orgs/{org_id}/report-executivo.pdf", response_class=PdfResponse)
     def export_executive(org_id: OrgId, actor: ActorDep, request: Request) -> Response:
         with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
             report = load_executive(conn)
@@ -747,7 +834,29 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
             headers={"Content-Disposition": f'attachment; filename="{name}"'},
         )
 
+    _json_errors_in_openapi(app)
     return app
+
+
+def _json_errors_in_openapi(app: FastAPI) -> None:
+    """Nas rotas CSV/PDF o FastAPI documenta os erros com o tipo do ficheiro; os erros
+    são sempre JSON. Corrige o documento gerado (usado pelo fuzzing e pelo ZAP)."""
+    original = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        doc = original()
+        for item in doc.get("paths", {}).values():
+            for operation in item.values():
+                for code, response in operation.get("responses", {}).items():
+                    content = response.get("content", {})
+                    if code.startswith("2") or "application/json" in content:
+                        continue
+                    for media in ("text/csv", "application/pdf"):
+                        if media in content:
+                            content["application/json"] = content.pop(media)
+        return doc
+
+    app.openapi = openapi  # type: ignore[method-assign]
 
 
 def _download(body: bytes, media_type: str, export: Export, extension: str) -> Response:

@@ -29,3 +29,4 @@ substitui-se por outra que a declare obsoleta.
 | [0021](0021-egress-por-worker.md) | Egress por par (worker, alvo), anti-spoofing e zona de scan só IPv4 | Aceite |
 | [0022](0022-identidade-visual-dos-relatorios.md) | Identidade visual dos relatórios: IBM Plex Sans e JetBrains Mono embutidas, sem HTML | Aceite |
 | [0023](0023-sbom-e-imagens-assinadas.md) | SBOM CycloneDX e imagens assinadas com chave própria, sem registo público | Aceite |
+| [0024](0024-fuzzing-da-api-e-autenticacao-primeiro.md) | Fuzzing da API com Schemathesis; 401 antes de qualquer validação do pedido | Aceite |

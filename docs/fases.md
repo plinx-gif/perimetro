@@ -11,6 +11,7 @@ estrito, bandit, Semgrep, CodeQL, gitleaks, pip-audit) e revisão de código.
 | 1c | Orquestrador, broker de scan com ACL por papel, workers por função em contentores endurecidos, controlador de egress, resolver endurecido | Worker comprometido em contentores reais no CI (38 tentativas bloqueadas e visíveis nos contadores nftables), caos DNS, ponta a ponta | Feita |
 | 1d | Ferramentas nos workers (versões e digests fixos), laboratório Docker, processador, stack completa no Compose, exportação CSV e PDF sem rede, BFF com OIDC e PKCE, painel React, Caddy com TLS | ZAP passivo ao painel e ativo e autenticado à API sem avisos por rever; login, CSRF e IDOR testados ponta a ponta | Feita |
 | 2 | Diferenças entre scans, agendamento, alertas, TLS e cabeçalhos, relatórios executivos, retenção e backups | v1.0 com SBOM e imagens assinadas | Feita (v1.0.0) |
+| 3 | Validação adversarial com ferramentas abertas e fecho de riscos residuais | v1.1 sem achados por rever e pacote para pentest externo | Em curso (plano abaixo) |
 
 ## Fase 2, passo a passo
 
@@ -28,6 +29,22 @@ uma revisão completa e a versão 1.0.
 | 2.6 | Retenção (90 dias para provas e resultados brutos), rotação da KEK e backups cifrados com teste de reposição | Testes de BD; reposição real no CI |
 | 2.7 | Egress por worker (`ip saddr . ip daddr`) e revisão do endurecimento | Teste de worker comprometido alargado |
 | 2.8 | Versão 1.0: SBOM (CycloneDX) das imagens e do painel, imagens assinadas e notas de versão | Verificação da assinatura e do SBOM no CI |
+
+## Fase 3, passo a passo
+
+Objetivo: atacar o Perímetro com as mesmas ferramentas abertas que um atacante usaria,
+de forma automática e repetível no CI, e fechar os riscos residuais que ainda se podem
+fechar. Não substitui um pentest feito por terceiros (passo 3.6).
+
+| Passo | Conteúdo | Como se prova |
+| --- | --- | --- |
+| 3.1 | Fuzzing da API pela especificação OpenAPI (Schemathesis): pedidos gerados a partir do esquema, com e sem sessão, e com a sessão de outra organização | Feito (ADR 0024). Encontrou 422 a anónimos antes da autenticação e um contrato incompleto; ambos corrigidos, com teste de regressão |
+| 3.2 | Fuzzing dos parsers e leitores (XML do nmap, JSONL do httpx e do nuclei, leitor TrueType, CSV e PDF) com Hypothesis | Nenhuma exceção não tratada, com limites de tempo e de memória |
+| 3.3 | Auditoria de configuração: testssl.sh ao Caddy, CIS Docker Benchmark (docker-bench-security) ao anfitrião e aos contentores, OpenSSF Scorecard e OSV-Scanner ao repositório | Relatórios no CI; cada achado corrigido ou justificado por escrito |
+| 3.4 | Ataques dirigidos no laboratório: sqlmap e ffuf à API pelo BFF, nuclei contra o painel, tokens de outro emissor, sessões trocadas entre organizações | Sem achados por rever |
+| 3.5 | Riscos residuais: limite de pedidos por IP e por sessão no BFF; gVisor (runsc) como runtime opcional dos workers | Testes de carga; teste de worker comprometido também com runsc |
+| 3.6 | Pacote para pentest externo: âmbito, regras de envolvimento, laboratório e contas de teste | Documento entregue |
+| 3.7 | Versão 1.1 com tudo o que saiu desta fase | Release assinada e verificada |
 
 ## Rastreabilidade das 8 lacunas da revisão red team
 
