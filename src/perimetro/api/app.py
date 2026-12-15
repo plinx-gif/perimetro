@@ -14,6 +14,7 @@ autorização na aplicação continua limitado pela RLS.
 
 from __future__ import annotations
 
+import datetime
 import ipaddress
 import logging
 import uuid
@@ -21,7 +22,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, status
@@ -32,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from perimetro.api.auth import AuthError, Principal, TokenVerifier
 from perimetro.core.domain import is_within_scope, normalize_hostname
 from perimetro.core.errors import InvalidDomainError
+from perimetro.core.limits import MAX_SCANS_PER_DAY
 from perimetro.core.verification import (
     TxtLookup,
     VerificationChallenge,
@@ -141,14 +143,49 @@ class MeOut(StrictModel):
     organizations: list[MembershipOut]
 
 
-MAX_SCANS_PER_DAY = 20
-
-
 class ScanCreate(StrictModel):
     domain_id: uuid.UUID
     hostnames: list[Annotated[str, Field(min_length=1, max_length=253)]] = Field(
         min_length=1, max_length=256
     )
+
+
+class ScheduleIn(StrictModel):
+    frequency: Literal["diario", "semanal", "mensal"]
+    hostnames: list[Annotated[str, Field(min_length=1, max_length=253)]] = Field(
+        min_length=1, max_length=256
+    )
+    enabled: bool = True
+
+
+class ScheduleOut(StrictModel):
+    id: uuid.UUID
+    domain_id: uuid.UUID
+    frequency: str
+    hostnames: list[str]
+    enabled: bool
+    next_run: datetime.datetime
+    last_run: datetime.datetime | None
+    last_result: str
+
+
+_SCHEDULE_SELECT = (
+    "SELECT id, domain_id, frequency, hostnames, enabled, next_run, last_run, last_result "
+    "FROM perimetro.scan_schedules WHERE domain_id = %s"
+)
+_SCHEDULE_LIST = (
+    "SELECT id, domain_id, frequency, hostnames, enabled, next_run, last_run, last_result "
+    "FROM perimetro.scan_schedules ORDER BY next_run LIMIT 200"
+)
+_SCHEDULE_UPSERT = (
+    "INSERT INTO perimetro.scan_schedules "
+    "(org_id, domain_id, hostnames, frequency, enabled, next_run, created_by) "
+    "VALUES (%s, %s, %s, %s, %s, now() + interval '1 minute', %s) "
+    "ON CONFLICT (org_id, domain_id) DO UPDATE SET hostnames = EXCLUDED.hostnames, "
+    "frequency = EXCLUDED.frequency, enabled = EXCLUDED.enabled, "
+    "created_by = EXCLUDED.created_by "
+    "RETURNING id, domain_id, frequency, hostnames, enabled, next_run, last_run, last_result"
+)
 
 
 class ScanStepOut(StrictModel):
@@ -429,6 +466,67 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
         if row is None:
             raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "erro interno")
         return ScanOut.model_validate(row)
+
+    @app.get("/v1/orgs/{org_id}/schedules")
+    def list_schedules(org_id: OrgId, actor: ActorDep, request: Request) -> list[ScheduleOut]:
+        with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
+            rows = conn.execute(_SCHEDULE_LIST).fetchall()
+        return [ScheduleOut.model_validate(r) for r in rows]
+
+    @app.get("/v1/orgs/{org_id}/domains/{domain_id}/schedule")
+    def get_schedule(
+        org_id: OrgId, domain_id: uuid.UUID, actor: ActorDep, request: Request
+    ) -> ScheduleOut:
+        with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
+            row = conn.execute(_SCHEDULE_SELECT, (domain_id,)).fetchone()
+        if row is None:
+            raise _NOT_FOUND
+        return ScheduleOut.model_validate(row)
+
+    @app.put("/v1/orgs/{org_id}/domains/{domain_id}/schedule")
+    def put_schedule(
+        org_id: OrgId, domain_id: uuid.UUID, body: ScheduleIn, actor: ActorDep, request: Request
+    ) -> ScheduleOut:
+        """Cria ou altera o agendamento do domínio. Quem grava passa a ser o responsável:
+        os scans agendados correm em seu nome e param se perder o papel."""
+        with org_transaction(_services(request), actor, org_id, Role.ANALYST) as conn:
+            domain = conn.execute(
+                "SELECT name, status FROM perimetro.domains WHERE id = %s", (domain_id,)
+            ).fetchone()
+            if domain is None:
+                raise _NOT_FOUND
+            if domain["status"] != "verified":
+                raise HTTPException(status.HTTP_409_CONFLICT, "domínio não verificado")
+            hostnames = _scan_hostnames(body.hostnames, str(domain["name"]))
+            row = conn.execute(
+                _SCHEDULE_UPSERT,
+                (org_id, domain_id, hostnames, body.frequency, body.enabled, actor.user_id),
+            ).fetchone()
+            audit(
+                conn,
+                request,
+                org_id,
+                actor,
+                "schedule.put",
+                f"{domain['name']} {body.frequency} {'ativo' if body.enabled else 'parado'}",
+            )
+        if row is None:
+            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "erro interno")
+        return ScheduleOut.model_validate(row)
+
+    @app.delete("/v1/orgs/{org_id}/domains/{domain_id}/schedule", status_code=204)
+    def delete_schedule(
+        org_id: OrgId, domain_id: uuid.UUID, actor: ActorDep, request: Request
+    ) -> Response:
+        with org_transaction(_services(request), actor, org_id, Role.ANALYST) as conn:
+            gone = conn.execute(
+                "DELETE FROM perimetro.scan_schedules WHERE domain_id = %s RETURNING id",
+                (domain_id,),
+            ).fetchone()
+            if gone is None:
+                raise _NOT_FOUND
+            audit(conn, request, org_id, actor, "schedule.delete", str(domain_id))
+        return Response(status_code=204)
 
     @app.get("/v1/orgs/{org_id}/scans")
     def list_scans(org_id: OrgId, actor: ActorDep, request: Request) -> list[ScanOut]:

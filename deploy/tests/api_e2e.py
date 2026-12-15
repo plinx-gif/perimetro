@@ -174,6 +174,31 @@ def changes_test(c: httpx.Client, org: str, domain_id: str, first_scan: str, che
         set_git_exposed(True)
 
 
+def schedule_test(c: httpx.Client, org: str, domain_id: str, check: Any) -> None:
+    """Agendamento: o orquestrador cria o scan sozinho (1.ª execução ~1 min depois)."""
+    url = f"/v1/orgs/{org}/domains/{domain_id}/schedule"
+    body = {"frequency": "diario", "hostnames": ["alvo.example.com"]}
+    r = c.put(url, json=body, headers=auth("admin-a"))
+    check(r.status_code == 200, f"agendamento diário gravado ({r.status_code})")
+    before = {s["id"] for s in c.get(f"/v1/orgs/{org}/scans", headers=auth("admin-a")).json()}
+    deadline = time.monotonic() + 4 * 60
+    new: list[dict[str, Any]] = []
+    while time.monotonic() < deadline and not new:
+        time.sleep(10)
+        scans = c.get(f"/v1/orgs/{org}/scans", headers=auth("admin-a")).json()
+        new = [s for s in scans if s["id"] not in before]
+    check(len(new) == 1, f"o orquestrador criou 1 scan a partir do agendamento ({len(new)})")
+    sched = c.get(url, headers=auth("admin-a")).json()
+    check(
+        sched["last_result"].startswith("scan ") and sched["next_run"] > sched["last_run"],
+        f"agendamento avançou para o dia seguinte ({sched['last_result']})",
+    )
+    if new:
+        state = wait_scan(c, org, new[0])
+        check(state["status"] == "done", f"scan agendado terminou ({state['status']})")
+    c.delete(url, headers=auth("admin-a"))
+
+
 def main() -> int:
     ok = True
 
@@ -275,6 +300,7 @@ def main() -> int:
     other_csv = c.get(f"/v1/orgs/{other}/findings.csv", headers=auth("admin-b")).content
     check(b"alvo.example.com" not in other_csv, "CSV de outra organização sem achados alheios")
     changes_test(c, org, domain["id"], scan["id"], check)
+    schedule_test(c, org, domain["id"], check)
     print("RESULTADO:", "OK" if ok else "FALHA")
     return 0 if ok else 1
 

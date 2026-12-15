@@ -36,6 +36,7 @@ from perimetro.db.session import Conn, Database
 from perimetro.orchestrator.dispatch import DispatchError, dispatch
 from perimetro.orchestrator.planner import PlannedJob, PlanningError, plan_job
 from perimetro.orchestrator.resolution import DnsResolver, Resolver
+from perimetro.orchestrator.schedules import enqueue_due
 from perimetro.worker.service import connect
 
 log = logging.getLogger("perimetro.orchestrator")
@@ -204,6 +205,7 @@ def serve(
                 row = conn.execute("SELECT perimetro.fail_stale_scans() AS n").fetchone()
             if row and row["n"]:
                 log.warning("scans expirados sem resultados", extra={"n": row["n"]})
+            enqueue_due(db)
             last_sweep = time.monotonic()
         if run_once(db, broker, cfg) is None:
             sleep(2)

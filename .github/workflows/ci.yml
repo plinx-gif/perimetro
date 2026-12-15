@@ -212,5 +212,5 @@ jobs:
         timeout-minutes: 25
         run: sudo env "PATH=$PATH" bash deploy/tests/lab_scan.sh
       - name: ponta a ponta pela API e pelo painel (Caddy, BFF, IdP do laboratório)
-        timeout-minutes: 30
+        timeout-minutes: 40
         run: sudo env "PATH=$PATH" bash deploy/tests/lab_api_e2e.sh

@@ -61,6 +61,19 @@ export interface ScanChanges {
   changes: Change[];
 }
 
+export type Frequency = "diario" | "semanal" | "mensal";
+
+export interface Schedule {
+  id: string;
+  domain_id: string;
+  frequency: Frequency;
+  hostnames: string[];
+  enabled: boolean;
+  next_run: string;
+  last_run: string | null;
+  last_result: string;
+}
+
 export interface Finding {
   id: string;
   cve: string | null;
@@ -126,6 +139,19 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return (await response.json()) as T;
 }
 
+async function requestEmpty(method: string, path: string): Promise<void> {
+  const response = await fetch(path, {
+    method,
+    headers: { "X-Perimetro-Csrf": "1" },
+    credentials: "same-origin",
+    redirect: "error",
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw new ApiError(response.status, `erro ${String(response.status)}`);
+  }
+}
+
 export const api = {
   session: () => request<{ autenticado: boolean }>("GET", "/auth/session"),
   logout: () => request<{ logout_url: string }>("POST", "/auth/logout"),
@@ -143,6 +169,14 @@ export const api = {
     request<Scan>("GET", `/api/v1/orgs/${safeId(org)}/scans/${safeId(scan)}`),
   scanChanges: (org: string, scan: string) =>
     request<ScanChanges>("GET", `/api/v1/orgs/${safeId(org)}/scans/${safeId(scan)}/changes`),
+  schedules: (org: string) => request<Schedule[]>("GET", `/api/v1/orgs/${safeId(org)}/schedules`),
+  putSchedule: (org: string, domain: string, frequency: Frequency, hostnames: string[]) =>
+    request<Schedule>("PUT", `/api/v1/orgs/${safeId(org)}/domains/${safeId(domain)}/schedule`, {
+      frequency,
+      hostnames,
+    }),
+  deleteSchedule: (org: string, domain: string) =>
+    requestEmpty("DELETE", `/api/v1/orgs/${safeId(org)}/domains/${safeId(domain)}/schedule`),
   createScan: (org: string, domainId: string, hostnames: string[]) =>
     request<Scan>("POST", `/api/v1/orgs/${safeId(org)}/scans`, {
       domain_id: safeId(domainId),

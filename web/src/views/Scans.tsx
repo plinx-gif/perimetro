@@ -1,6 +1,6 @@
 import { useCallback, useState, type SyntheticEvent } from "react";
 
-import { api, parseHostnames, type Organization } from "../api";
+import { api, parseHostnames, type Frequency, type Organization } from "../api";
 import { ScanChanges } from "./ScanChanges";
 import { errorMessage, useLoad } from "./useLoad";
 
@@ -8,6 +8,12 @@ interface Props {
   org: Organization;
   onUnauthorized: () => void;
 }
+
+const FREQUENCY: Record<Frequency, string> = {
+  diario: "diário",
+  semanal: "semanal",
+  mensal: "mensal",
+};
 
 const STATUS: Record<string, string> = {
   queued: "em fila",
@@ -19,7 +25,10 @@ const STATUS: Record<string, string> = {
 export function Scans({ org, onUnauthorized }: Props) {
   const loadScans = useCallback(() => api.scans(org.id), [org.id]);
   const loadDomains = useCallback(() => api.domains(org.id), [org.id]);
+  const loadSchedules = useCallback(() => api.schedules(org.id), [org.id]);
   const scans = useLoad(loadScans, onUnauthorized);
+  const schedules = useLoad(loadSchedules, onUnauthorized);
+  const [repeat, setRepeat] = useState<Frequency | "">("");
   const domains = useLoad(loadDomains, onUnauthorized);
   const [domainId, setDomainId] = useState("");
   const [hosts, setHosts] = useState("");
@@ -38,8 +47,16 @@ export function Scans({ org, onUnauthorized }: Props) {
     }
     try {
       await api.createScan(org.id, domainId, hostnames);
+      if (repeat !== "") {
+        await api.putSchedule(org.id, domainId, repeat, hostnames);
+        schedules.reload();
+      }
       setHosts("");
-      setMessage("Scan pedido. O estado atualiza ao recarregar.");
+      setMessage(
+        repeat === ""
+          ? "Scan pedido. O estado atualiza ao recarregar."
+          : `Scan pedido e repetido (${FREQUENCY[repeat]}).`,
+      );
       scans.reload();
     } catch (err) {
       setMessage(errorMessage(err));
@@ -85,6 +102,21 @@ export function Scans({ org, onUnauthorized }: Props) {
               maxLength={65536}
               spellCheck={false}
             />
+          </label>
+          <label>
+            Repetir{" "}
+            <select
+              value={repeat}
+              onChange={(e) => {
+                const value = e.target.value;
+                setRepeat(value === "diario" || value === "semanal" || value === "mensal" ? value : "");
+              }}
+            >
+              <option value="">não</option>
+              <option value="diario">diário</option>
+              <option value="semanal">semanal</option>
+              <option value="mensal">mensal</option>
+            </select>
           </label>
           <button type="submit">Pedir scan</button>
         </form>
@@ -132,6 +164,55 @@ export function Scans({ org, onUnauthorized }: Props) {
           {scans.data?.length === 0 && (
             <tr>
               <td colSpan={5}>Sem scans.</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+      <h3>Scans agendados</h3>
+      {schedules.error && (
+        <p className="erro" role="alert">
+          {schedules.error}
+        </p>
+      )}
+      <table>
+        <thead>
+          <tr>
+            <th>Domínio</th>
+            <th>Frequência</th>
+            <th>Próximo</th>
+            <th>Último resultado</th>
+            {canScan && <th>Ação</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {schedules.data?.map((p) => (
+            <tr key={p.id}>
+              <td>{names.get(p.domain_id) ?? "—"}</td>
+              <td>{p.enabled ? FREQUENCY[p.frequency] : "parado"}</td>
+              <td>{new Date(p.next_run).toLocaleString("pt-PT")}</td>
+              <td>{p.last_result || "—"}</td>
+              {canScan && (
+                <td>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      api
+                        .deleteSchedule(org.id, p.domain_id)
+                        .then(schedules.reload)
+                        .catch((err: unknown) => {
+                          setMessage(errorMessage(err));
+                        });
+                    }}
+                  >
+                    Remover
+                  </button>
+                </td>
+              )}
+            </tr>
+          ))}
+          {schedules.data?.length === 0 && (
+            <tr>
+              <td colSpan={canScan ? 5 : 4}>Sem agendamentos.</td>
             </tr>
           )}
         </tbody>

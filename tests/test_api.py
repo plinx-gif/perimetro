@@ -714,3 +714,51 @@ def test_scan_changes_are_listed_and_tenant_scoped(
         ).status_code
         == 404
     )
+
+
+# --- Agendamentos (fase 2) ---------------------------------------------------------
+
+
+def test_schedule_api_roles_scope_and_idor(
+    api: tuple[TestClient, Database, FakeTxt], world: dict[str, Any]
+) -> None:
+    client = api[0]
+    domain = _verified_domain(api, world["a"], "agenda-a.pt")
+    url = f"/v1/orgs/{world['a']}/domains/{domain}/schedule"
+    body = {"frequency": "semanal", "hostnames": ["WWW.agenda-a.pt", "www.agenda-a.pt"]}
+    assert client.get(url, headers=_auth("viewer_a")).status_code == 404
+    assert client.put(url, json=body, headers=_auth("viewer_a")).status_code == 403
+    for bad in (
+        {"frequency": "horario", "hostnames": ["www.agenda-a.pt"]},
+        {"frequency": "diario", "hostnames": ["www.outro.pt"]},
+        {"frequency": "diario", "hostnames": []},
+        {"frequency": "diario", "hostnames": ["www.agenda-a.pt"], "next_run": "2020-01-01"},
+    ):
+        assert client.put(url, json=bad, headers=_auth("analyst_a")).status_code == 422, bad
+    r = client.put(url, json=body, headers=_auth("analyst_a"))
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["frequency"] == "semanal" and got["hostnames"] == ["www.agenda-a.pt"]
+    assert got["enabled"] is True and got["last_run"] is None
+    r = client.put(url, json={**body, "enabled": False}, headers=_auth("analyst_a"))
+    assert r.json()["id"] == got["id"] and r.json()["enabled"] is False  # um por domínio
+    assert client.get(url, headers=_auth("viewer_a")).json()["enabled"] is False
+    listed = client.get(f"/v1/orgs/{world['a']}/schedules", headers=_auth("viewer_a")).json()
+    assert [x["id"] for x in listed] == [got["id"]]
+    assert client.get(f"/v1/orgs/{world['b']}/schedules", headers=_auth("admin_b")).json() == []
+    # Outra organização: nem pela sua org nem pela de A.
+    assert client.get(url, headers=_auth("admin_b")).status_code == 404
+    assert client.put(url, json=body, headers=_auth("admin_b")).status_code == 404
+    other = f"/v1/orgs/{world['b']}/domains/{domain}/schedule"
+    assert client.put(other, json=body, headers=_auth("admin_b")).status_code == 404
+    assert client.delete(other, headers=_auth("admin_b")).status_code == 404
+    # Domínio por verificar não pode ser agendado.
+    pending = client.post(
+        f"/v1/orgs/{world['a']}/domains", json={"name": "agenda-p.pt"}, headers=_auth("admin_a")
+    ).json()["id"]
+    pending_url = f"/v1/orgs/{world['a']}/domains/{pending}/schedule"
+    body_p = {"frequency": "diario", "hostnames": ["www.agenda-p.pt"]}
+    assert client.put(pending_url, json=body_p, headers=_auth("analyst_a")).status_code == 409
+    assert client.delete(url, headers=_auth("viewer_a")).status_code == 403
+    assert client.delete(url, headers=_auth("analyst_a")).status_code == 204
+    assert client.get(url, headers=_auth("viewer_a")).status_code == 404
