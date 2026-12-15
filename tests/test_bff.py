@@ -386,7 +386,7 @@ def test_proxy_adds_bearer_and_filters_headers(env: Env) -> None:
     assert csv.headers["content-disposition"] == 'attachment; filename="x.csv"'
     assert "set-cookie" not in csv.headers and "x-internal" not in csv.headers
     assert env.api.calls[-1].url.query == b"limit=5"
-    assert csv.headers["cache-control"] == "no-store"
+    assert csv.headers["cache-control"] == "no-store, no-cache, must-revalidate"
     assert "frame-ancestors 'none'" in csv.headers["content-security-policy"]
 
 

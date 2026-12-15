@@ -77,6 +77,17 @@ def main() -> int:
         )
         check(page.headers.get("x-frame-options") == "DENY", "X-Frame-Options DENY")
         check("server" not in page.headers, "sem cabeçalho Server")
+        for missing in ("/robots.txt", "/assets/nao-existe.js"):
+            err = client.get(f"{SITE}{missing}")
+            check(
+                err.status_code == 404
+                and err.headers.get("strict-transport-security", "").startswith("max-age=")
+                and err.headers.get("x-frame-options") == "DENY"
+                and err.headers.get("cache-control") == "no-store"
+                and "server" not in err.headers
+                and "text/html" not in err.headers.get("content-type", ""),
+                f"{missing}: 404 com cabeçalhos de segurança, sem cache nem Server",
+            )
         check(
             client.get(f"{SITE}/v1/me").headers.get("content-type", "").startswith("text/html"),
             "API não exposta pelo Caddy",

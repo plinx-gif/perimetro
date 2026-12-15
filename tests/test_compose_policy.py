@@ -138,7 +138,16 @@ def test_production_compose_has_no_lab() -> None:
 def test_lab_overlay_only_adds_lab_switches() -> None:
     lab = _lab()
     for name, svc in lab["services"].items():
-        if name in ("lab-target", "resolver", "api", "bff", "caddy", "lab-idp", "lab-client"):
+        if name in (
+            "lab-target",
+            "resolver",
+            "api",
+            "bff",
+            "caddy",
+            "lab-idp",
+            "lab-client",
+            "lab-zap",
+        ):
             continue
         if name == "orchestrator":
             assert svc["environment"] == {
@@ -164,6 +173,12 @@ def test_lab_overlay_only_adds_lab_switches() -> None:
     assert lab["services"]["lab-client"]["profiles"] == ["e2e"]
     for name in ("bff", "caddy"):
         assert all(v.endswith(":ro") for v in lab["services"][name]["volumes"]), name
+    zap = lab["services"]["lab-zap"]
+    assert zap["profiles"] == ["zap"]  # nunca arranca com a stack
+    assert "@sha256:" in zap["image"]  # imagem de terceiros fixada por digest
+    assert zap["read_only"] is True and zap["cap_drop"] == ["ALL"]
+    assert zap["networks"] == ["edge"] and "ports" not in zap and "secrets" not in zap
+    assert all(v.endswith(":ro") for v in zap["volumes"])
 
 
 def test_vuln_worker_has_room_for_nuclei() -> None:

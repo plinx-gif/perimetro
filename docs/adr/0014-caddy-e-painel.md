@@ -24,6 +24,16 @@
    por `sysctl net.ipv4.ip_unprivileged_port_start`), API de administração desligada
    (`admin off`), limites de tempo e de corpo (128 KB).
 
+7. **Respostas de erro**: os erros gerados pelo próprio Caddy (404 de ficheiro
+   inexistente) não passam pelo `header` do site. Os cabeçalhos estão num snippet
+   importado também em `handle_errors`, que responde sem HTML, com `no-store` e CSP
+   `default-src 'none'`. Só as rotas sem extensão caem no `index.html`; `/robots.txt`
+   ou `/assets/x.js` inexistentes dão 404. Encontrado pelo ZAP baseline (passo 7).
+8. **ZAP baseline no CI** (`deploy/tests/zap_baseline.sh`, serviço `lab-zap` com
+   perfil `zap`, imagem fixada por digest): regras passivas contra `/`, rotas do SPA,
+   `/auth/*` e `/api/*` pelo Caddy. Qualquer FAIL ou WARN falha o CI, exceto os ids
+   revistos e justificados em `deploy/lab/zap/rules.tsv`.
+
 ## Riscos residuais
 - Sem limite de pedidos por IP no Caddy base (exige um módulo externo). O BFF limita a
   concorrência e a API limita scans por dia; um WAF ou rate limit à frente fica para

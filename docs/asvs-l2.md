@@ -18,7 +18,7 @@ indicado), **Fase X** (ainda não existe o componente), **N/A** (não aplicável
 | V2 Validação e lógica de negócio | Validação estrita de entradas (Pydantic `extra=forbid`) | Feito | `api/app.py`, `test_domain_validation_and_duplicates` (mass assignment) | |
 | V2 | Domínios: IDNA, PSL, sufixos públicos | Feito | `core/domain.py`, `tests/test_domain.py` | |
 | V2 | Limites anti-abuso (24 h por IP, pps, tetos de alvos e wildcard) | Parcial | `egress/controller.py`, `orchestrator/planner.py`, `tests/test_scan_zone.py` | Scans por dia por organização (1d) |
-| V3 Frontend web | CSP estrita com Trusted Types, HSTS, COOP/CORP, sem scripts inline; React sem sinks de XSS (ESLint e teste) | Feito | ADR 0014, `deploy/caddy/Caddyfile`, `web/eslint.config.js`, `web/src/security.test.ts`, `deploy/tests/bff_e2e.py` | Verificação no browser com o ZAP (passo 7) |
+| V3 Frontend web | CSP estrita com Trusted Types, HSTS, COOP/CORP, sem scripts inline; React sem sinks de XSS (ESLint e teste) | Feito | ADR 0014, `deploy/caddy/Caddyfile`, `web/eslint.config.js`, `web/src/security.test.ts`, `deploy/tests/bff_e2e.py`, `deploy/tests/zap_baseline.sh` | Verificação de violações de CSP num browser real |
 | V4 API e serviços web | Sem documentação pública da API, respostas sem detalhe interno | Feito | `openapi_url=None`, `test_openapi_docs_are_disabled` | |
 | V5 Ficheiros | Upload de ficheiros | N/A | Não há uploads | |
 | V6 Autenticação | Delegada num IdP OIDC com MFA obrigatória | Feito | ADR 0007, `api/auth.py`, `test_rejects_without_mfa`, configuração de referência em `docs/idp.md`, `bff_e2e.py` (sem MFA não entra) | |

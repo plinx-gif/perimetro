@@ -1,0 +1,10 @@
+# Regras do ZAP baseline revistas (id<TAB>nível<TAB>nome). Por omissão, qualquer
+# aviso falha o CI; só se ignora o que foi analisado e justificado aqui.
+#
+# 10109: informativo ("é uma aplicação moderna, use o AJAX spider"). O painel é um
+# SPA; as rotas dinâmicas (/auth/*, /api/*) são alvos explícitos do script.
+10109	IGNORE	(Modern Web Application)
+#
+# 10112: informativo; identifica o cookie de login (__Host-, cifrado, 600 s) e a sessão.
+# A gestão de sessões é testada em tests/test_bff.py e em deploy/tests/bff_e2e.py.
+10112	IGNORE	(Session Management Response Identified)

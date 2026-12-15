@@ -91,6 +91,23 @@ services:
     networks: [edge]
     mem_limit: 256m
 
+  # ZAP baseline (passivo) contra o painel e o BFF pelo Caddy (só com --profile zap).
+  lab-zap:
+    profiles: [zap]
+    image: zaproxy/zap-stable:2.17.0@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    tmpfs:
+      - /home/zap:size=512m,uid=1000,gid=1000,mode=0700
+      - /zap/wrk:size=64m,uid=1000,gid=1000,mode=0700
+      - /tmp:size=256m,mode=1777,nosuid,nodev
+    volumes:
+      - ./lab/zap/rules.tsv:/zap/rules/rules.tsv:ro
+    networks: [edge]
+    mem_limit: 2g
+
   orchestrator:
     environment:
       PERIMETRO_ALLOW_LAB: "1"

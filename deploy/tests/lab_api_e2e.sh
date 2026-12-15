@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Stack completa (core + zona de scan + laboratório) e teste ponta a ponta pela API.
+# Stack completa (core + zona de scan + laboratório): ponta a ponta pela API e pelo
+# painel, auditoria com o IP real e ZAP baseline.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(cd .. && pwd)"
@@ -34,5 +35,7 @@ else
   echo "FALHA auditoria: '$audited' em vez de '$client_ip'"
   rc=1
 fi
+# Varrimento passivo do ZAP pelo Caddy (falha com avisos não revistos).
+bash tests/zap_baseline.sh || rc=1
 "${COMPOSE[@]}" logs --no-color db-init api bff caddy lab-idp orchestrator processor egress-controller | tail -60
 exit "$rc"
