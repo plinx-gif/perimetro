@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import socket
 import sys
+import time
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -82,7 +83,11 @@ def main() -> int:
             "COEP require-corp e COOP same-origin",
         )
         check("server" not in page.headers, "sem cabeçalho Server")
-        for missing in ("/robots.txt", "/assets/nao-existe.js"):
+        check(
+            page.headers.get("x-permitted-cross-domain-policies") == "none",
+            "X-Permitted-Cross-Domain-Policies none",
+        )
+        for missing in ("/robots.txt", "/assets/nao-existe.js", "/.git/config", "/.env"):
             err = client.get(f"{SITE}{missing}")
             check(
                 err.status_code == 404
@@ -194,8 +199,38 @@ def main() -> int:
             "IDOR pelo BFF devolve 404",
         )
 
+    rate_limit()
     print("RESULTADO:", "FALHA" if failures else "OK", flush=True)
     return 1 if failures else 0
+
+
+def rate_limit() -> None:
+    """Rajada ao /auth/login: o BFF responde 429 com Retry-After (limite do lab: 1/s, 20).
+
+    Cada pedido leva um X-Forwarded-For diferente: o limite conta pelo IP real (o
+    Caddy é o único proxy de confiança), por isso rodar o cabeçalho não o contorna.
+    Fica no fim do teste e espera que o balde volte a encher para os passos seguintes.
+    """
+    with httpx.Client(follow_redirects=False, timeout=30) as client:
+        codes = [
+            client.get(f"{SITE}/auth/login", headers={"X-Forwarded-For": f"198.51.100.{i}"})
+            for i in range(40)
+        ]
+    limited = [r for r in codes if r.status_code == 429]
+    check(
+        bool(limited) and all(r.status_code in (303, 429) for r in codes),
+        f"rajada a /auth/login recebe 429 ({len(limited)}/40), mesmo a rodar X-Forwarded-For",
+    )
+    retry = limited[0].headers.get("retry-after", "") if limited else ""
+    check(
+        retry.isdigit() and limited[0].json() == {"detail": "demasiados pedidos"},
+        f"429 com Retry-After ({retry}) e corpo JSON",
+    )
+    check(
+        httpx.get(f"{SITE}/", timeout=30).status_code == 200,
+        "o painel estático (Caddy) continua a responder durante o limite",
+    )
+    time.sleep(25)  # 1 pedido/s: o balde recupera para os scripts que correm a seguir
 
 
 if __name__ == "__main__":

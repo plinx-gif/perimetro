@@ -31,6 +31,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from perimetro.bff.oidc import LoginRequest, OidcClient, OidcError
+from perimetro.bff.ratelimit import Decision, RateLimits, session_key
 from perimetro.bff.sessions import SessionData, SessionStore, seal, unseal
 
 SESSION_COOKIE = "__Host-perimetro_sessao"
@@ -68,6 +69,7 @@ class BffServices:
     login_key: bytes
     api: httpx.Client
     clock: Callable[[], float] = time.time
+    limits: RateLimits | None = None  # None: limites por omissão (ratelimit.DEFAULT_LIMITS)
 
 
 def _client_ip(request: Request) -> str:
@@ -97,6 +99,35 @@ def _deny(status: int, detail: str) -> JSONResponse:
 def create_bff(services: BffServices) -> FastAPI:  # noqa: PLR0915 - registo das rotas
     app = FastAPI(title="Perímetro BFF", docs_url=None, redoc_url=None, openapi_url=None)
     settings = services.settings
+    limits = services.limits or RateLimits.from_spec()
+
+    def limited(request: Request, scope: str, decision: Decision) -> JSONResponse:
+        if decision.log:  # uma linha por chave e por minuto, não uma por pedido
+            security_log.warning(
+                "limite de pedidos atingido",
+                extra={"ip": _client_ip(request), "ambito": scope},
+            )
+        response = _deny(429, "demasiados pedidos")
+        response.headers["Retry-After"] = str(decision.retry_after)
+        return response
+
+    @app.middleware("http")
+    async def rate_limit(request: Request, call_next: Callable[..., Any]) -> Any:
+        path = request.url.path
+        if path == "/healthz":
+            return await call_next(request)
+        ip = _client_ip(request)
+        checks = [("ip", limits.ip, ip)]
+        if path in ("/auth/login", "/auth/callback"):
+            checks.append(("auth", limits.auth, ip))
+        cookie = request.cookies.get(SESSION_COOKIE)
+        if path.startswith("/api/") and cookie:
+            checks.append(("session", limits.session, session_key(cookie)))
+        for scope, buckets, key in checks:
+            decision = buckets.hit(key)
+            if not decision.allowed:
+                return limited(request, scope, decision)
+        return await call_next(request)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Callable[..., Any]) -> Any:

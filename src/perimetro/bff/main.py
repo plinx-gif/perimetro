@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from perimetro.api.auth import TokenVerifier, jwks_source
 from perimetro.bff.app import BffServices, BffSettings, create_bff
 from perimetro.bff.oidc import OidcClient, OidcError, OidcSettings, ProviderMetadata, discover
+from perimetro.bff.ratelimit import DEFAULT_LIMITS, RateLimits
 from perimetro.bff.sessions import SessionStore, derive_keys
 from perimetro.core.config import db_dsn, secret_file
 from perimetro.core.logs import setup_logging
@@ -72,6 +73,7 @@ def build() -> FastAPI:
         sessions=sessions,
         login_key=login_key,
         api=api,
+        limits=RateLimits.from_spec(os.environ.get("PERIMETRO_BFF_LIMITS", DEFAULT_LIMITS)),
     )
 
     def purge() -> None:

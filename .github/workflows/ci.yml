@@ -289,9 +289,27 @@ jobs:
         run: |
           git clone -q --depth 1 --branch v1.6.1 https://github.com/docker/docker-bench-security "$RUNNER_TEMP/docker-bench"
           test "$(git -C "$RUNNER_TEMP/docker-bench" rev-parse HEAD)" = "$BENCH_COMMIT"
+      - name: instalar sqlmap, ffuf e lista de palavras (versões e checksums fixos)
+        env:
+          SQLMAP_COMMIT: 0e3c13741aecc42dce4536d8a11d832c074d0fb5
+          FFUF_VERSION: 2.3.0
+          FFUF_SHA256: b2a3c725fcb9da175159682f54d6e9149f2905b00d84d155e7efc5d599975ceb
+          SECLISTS_COMMIT: fb7510824dd6a711b52efc1c92de145e4796731c
+          WORDLIST_SHA256: 47fb86ca6fb3f97e5491161581900d6d99851fb16764eacddf16aa85617c956a
+        run: |
+          git clone -q --depth 1 --branch 1.10.12 https://github.com/sqlmapproject/sqlmap "$RUNNER_TEMP/sqlmap"
+          test "$(git -C "$RUNNER_TEMP/sqlmap" rev-parse HEAD)" = "$SQLMAP_COMMIT"
+          curl -sSfL -o "$RUNNER_TEMP/ffuf.tgz" \
+            "https://github.com/ffuf/ffuf/releases/download/v${FFUF_VERSION}/ffuf_${FFUF_VERSION}_linux_amd64.tar.gz"
+          echo "${FFUF_SHA256}  $RUNNER_TEMP/ffuf.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/ffuf.tgz" -C "$RUNNER_TEMP" ffuf
+          curl -sSfL -o "$RUNNER_TEMP/common.txt" \
+            "https://raw.githubusercontent.com/danielmiessler/SecLists/${SECLISTS_COMMIT}/Discovery/Web-Content/common.txt"
+          echo "${WORDLIST_SHA256}  $RUNNER_TEMP/common.txt" | sha256sum -c -
       - name: ponta a ponta pela API e pelo painel (Caddy, BFF, IdP do laboratório)
-        timeout-minutes: 40
+        timeout-minutes: 50
         run: >-
           sudo env "PATH=$PATH" "TESTSSL=$RUNNER_TEMP/testssl/testssl.sh"
           "DOCKER_BENCH=$RUNNER_TEMP/docker-bench" "GITHUB_ACTIONS=$GITHUB_ACTIONS"
+          "SQLMAP=$RUNNER_TEMP/sqlmap/sqlmap.py" "FFUF=$RUNNER_TEMP/ffuf" "WORDLIST=$RUNNER_TEMP/common.txt"
           bash deploy/tests/lab_api_e2e.sh

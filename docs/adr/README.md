@@ -32,3 +32,5 @@ substitui-se por outra que a declare obsoleta.
 | [0024](0024-fuzzing-da-api-e-autenticacao-primeiro.md) | Fuzzing da API com Schemathesis; 401 antes de qualquer validação do pedido | Aceite |
 | [0025](0025-fuzzing-dos-parsers-e-mensagens-venenosas.md) | Fuzzing dos parsers com Hypothesis; mensagens aninhadas ou com tipos inesperados deixam de derrubar serviços | Aceite |
 | [0026](0026-auditoria-de-configuracao-no-ci.md) | OSV-Scanner, testssl.sh, docker-bench-security e Scorecard no CI, com exceções justificadas | Aceite |
+| [0027](0027-ataques-dirigidos-no-laboratorio.md) | Tokens forjados, troca de organização, sqlmap, ffuf e nuclei contra o laboratório em cada push | Aceite |
+| [0028](0028-limite-de-pedidos-no-bff.md) | Limite de pedidos no BFF por IP, por sessão e no login, com 429 e Retry-After | Aceite |

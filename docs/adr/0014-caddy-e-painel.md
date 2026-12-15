@@ -39,6 +39,6 @@
 
 ## Riscos residuais
 - Sem limite de pedidos por IP no Caddy base (exige um módulo externo). O BFF limita a
-  concorrência e a API limita scans por dia; um WAF ou rate limit à frente fica para
-  depois do MVP.
+  concorrência e a API limita scans por dia. Atualização: o BFF passou a limitar o
+  ritmo por IP, por sessão e no login (ADR 0028).
 - O Caddy guarda as chaves ACME no volume `caddy-data` (proteção do anfitrião).

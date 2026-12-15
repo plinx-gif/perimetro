@@ -37,7 +37,7 @@ flowchart LR
 
 | Fronteira | O que a atravessa | Controlo principal | Teste |
 | --- | --- | --- | --- |
-| TB1 Utilizador para API | Pedidos HTTP | Caddy (TLS, cabeçalhos, limites de corpo e tempo), BFF (sessão `__Host-`, CSRF), OIDC com MFA, RBAC por organização, RLS forçada, CSP. Sem limite de pedidos por IP (risco residual, ADR 0014) | `tests/test_api.py`, `tests/test_db_rls.py`, `tests/test_bff.py`, `deploy/tests/bff_e2e.py`, ZAP |
+| TB1 Utilizador para API | Pedidos HTTP | Caddy (TLS, cabeçalhos, limites de corpo e tempo), BFF (sessão `__Host-`, CSRF), OIDC com MFA, RBAC por organização, RLS forçada, CSP. Limite de pedidos por IP, por sessão e no login (ADR 0028; por processo, sem proteção volumétrica) | `tests/test_api.py`, `tests/test_db_rls.py`, `tests/test_bff.py`, `deploy/tests/bff_e2e.py`, ZAP |
 | TB2 Orquestrador para zona de scan | Planos de execução | Ed25519 com `key_id`, validade de 2 h, `nonce`, tetos nos parâmetros | `tests/test_manifest.py` |
 | TB3 Zona de scan para Processador | Resultados | Esquema, tamanho, alvos só do plano, sanitização | `tests/test_parsers_and_sanitize.py` |
 | TB4 Zona de scan para Internet | Tráfego de scan | nftables estático (forward e input), allowlist de pares (worker, alvo) por plano com expiração, anti-spoofing por IP fixo de worker, sem IPv6, resolver endurecido, revalidação no worker (ADR 0021) | `tests/test_scan_zone.py`, `deploy/tests/compromised_worker.sh` (CI) |

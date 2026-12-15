@@ -34,6 +34,9 @@ services:
       PERIMETRO_PUBLIC_ORIGIN: https://perimetro.lab.invalid
       PERIMETRO_OIDC_ISSUER: https://idp.lab.invalid/realms/lab
       SSL_CERT_FILE: /etc/perimetro/lab-ca.crt
+      # Laboratório: o ffuf e o ZAP passam milhares de pedidos pelo BFF, por isso o
+      # limite por IP e por sessão sobe; o de /auth fica apertado para o E2E ver o 429.
+      PERIMETRO_BFF_LIMITS: ip=400:2000,auth=1:20,session=400:2000
     volumes:
       - ../secrets/lab/tls/ca.crt:/etc/perimetro/lab-ca.crt:ro
     depends_on:

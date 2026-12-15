@@ -35,6 +35,7 @@ from perimetro.bff.oidc import (
     ProviderMetadata,
     discover,
 )
+from perimetro.bff.ratelimit import DEFAULT_LIMITS, RateLimits
 from perimetro.bff.sessions import (
     SessionStore,
     UnsafeBffDatabaseError,
@@ -192,8 +193,10 @@ class Env:
 
 
 @pytest.fixture
-def env(db_env: DbEnv) -> Iterator[Env]:
+def env(db_env: DbEnv, request: pytest.FixtureRequest) -> Iterator[Env]:
+    """BFF de teste; ``indirect`` em ``env`` muda os limites de pedidos."""
     clock = Clock()
+    limits = RateLimits.from_spec(getattr(request, "param", DEFAULT_LIMITS), clock=clock)
     idp = FakeIdp()
     api = FakeApi()
     idp_http = httpx.Client(transport=httpx.MockTransport(idp.handler))
@@ -221,6 +224,7 @@ def env(db_env: DbEnv) -> Iterator[Env]:
             login_key=login_key,
             api=httpx.Client(transport=httpx.MockTransport(api.handler)),
             clock=clock,
+            limits=limits,
         )
     )
     with TestClient(app, base_url=ORIGIN) as client:
@@ -668,3 +672,55 @@ def test_settings_validate_origin() -> None:
     for bad in ("http://perimetro.invalid", "https://perimetro.invalid/", "https://a b"):
         with pytest.raises(ValueError, match="origem"):
             BffSettings(public_origin=bad, api_base_url="http://api:8000")
+
+
+# --- Limite de pedidos --------------------------------------------------------------
+
+TIGHT = "ip=1000:1000,auth=1:4,session=1:3"
+
+
+@pytest.mark.parametrize("env", [TIGHT], indirect=True)
+def test_auth_burst_gets_429_with_retry_after(env: Env, caplog: pytest.LogCaptureFixture) -> None:
+    codes = [env.client.get("/auth/login", follow_redirects=False) for _ in range(6)]
+    assert [r.status_code for r in codes] == [303] * 4 + [429] * 2
+    assert codes[4].json() == {"detail": "demasiados pedidos"}
+    assert codes[4].headers["retry-after"] == "1"
+    assert "set-cookie" not in codes[4].headers  # a recusa não cria estado de login
+    warnings = [r for r in caplog.records if r.getMessage() == "limite de pedidos atingido"]
+    assert len(warnings) == 1  # uma linha por chave e por minuto, não uma por pedido
+    assert getattr(warnings[0], "ambito", None) == "auth"
+    env.clock.now += 1.0
+    assert env.client.get("/auth/login", follow_redirects=False).status_code == 303
+
+
+@pytest.mark.parametrize("env", [TIGHT], indirect=True)
+def test_callback_shares_the_auth_bucket(env: Env) -> None:
+    for _ in range(4):
+        env.client.get("/auth/callback?code=x&state=y", follow_redirects=False)
+    assert env.client.get("/auth/login", follow_redirects=False).status_code == 429
+    # As outras rotas de /auth não entram no balde apertado.
+    assert env.client.get("/auth/session", headers=SAME_ORIGIN).status_code == 200
+
+
+@pytest.mark.parametrize("env", [TIGHT], indirect=True)
+def test_session_limit_applies_to_api_per_session(env: Env) -> None:
+    env.clock.now += 10  # o login gasta dois pedidos do balde auth
+    assert login(env).status_code == 303
+    codes = [env.client.get("/api/v1/me", headers=SAME_ORIGIN).status_code for _ in range(5)]
+    assert codes == [200, 200, 200, 429, 429]
+    # Outra sessão tem balde próprio (mesmo IP: o limite por IP é largo).
+    env.client.cookies.clear()
+    env.clock.now += 10
+    assert login(env, "utilizador-2").status_code == 303
+    assert env.client.get("/api/v1/me", headers=SAME_ORIGIN).status_code == 200
+
+
+@pytest.mark.parametrize("env", ["ip=1:2,auth=1:30,session=10:100"], indirect=True)
+def test_ip_limit_ignores_forwarded_for_and_spares_healthz(env: Env) -> None:
+    for i in range(2):
+        env.client.get(
+            "/auth/session", headers={**SAME_ORIGIN, "X-Forwarded-For": f"203.0.113.{i}"}
+        )
+    blocked = env.client.get("/auth/session", headers={**SAME_ORIGIN, "X-Forwarded-For": "1.2.3.4"})
+    assert blocked.status_code == 429
+    assert env.client.get("/healthz").status_code == 200

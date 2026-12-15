@@ -72,6 +72,21 @@ cosign verify-attestation --key cosign.pub --insecure-ignore-tlog=true --type cy
 Sigstore enquanto o repositório for privado. Use sempre o digest, nunca só a tag. Os
 SBOM, os digests e o `SHA256SUMS` estão anexados a cada Release.
 
+## Limite de pedidos
+
+O BFF limita pedidos por IP, por sessão e no login (ADR 0028). Os valores por omissão
+servem um escritório atrás de um IP público; para mudar, definir no serviço `bff`:
+
+```yaml
+environment:
+  PERIMETRO_BFF_LIMITS: ip=20:200,auth=1:30,session=10:100  # por segundo : rajada
+```
+
+Cada recusa aparece no registo de segurança como `limite de pedidos atingido` (uma
+linha por IP ou sessão e por minuto). O limite é de cada processo: com várias réplicas
+do BFF multiplica-se pelo número de réplicas, por isso nesse caso deve ser aplicado no
+balanceador.
+
 ## Anfitrião (CIS Docker, secções 1 a 3)
 
 O CI verifica as imagens e os contentores (secções 4 e 5 do CIS Docker Benchmark). A

@@ -43,6 +43,13 @@ else
 fi
 # Varrimento passivo do ZAP pelo Caddy (falha com avisos não revistos).
 bash tests/zap_baseline.sh || rc=1
+# Ataques dirigidos: tokens forjados, outra organização, sqlmap, ffuf e nuclei (3.4).
+if [ -n "${SQLMAP:-}" ] && [ -n "${FFUF:-}" ] && [ -n "${WORDLIST:-}" ]; then
+  bash tests/attack_lab.sh || rc=1
+else
+  echo "aviso ferramentas de ataque não indicadas (SQLMAP, FFUF, WORDLIST); 3.4 não corrido"
+  [ -z "${GITHUB_ACTIONS:-}" ] || rc=1
+fi
 # CIS Docker Benchmark (imagens e contentores), se o docker-bench-security estiver instalado.
 if [ -n "${DOCKER_BENCH:-}" ]; then
   bash tests/docker_bench.sh || rc=1

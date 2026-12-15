@@ -17,7 +17,7 @@ indicado), Fase X (ainda não existe o componente), N/A (não aplicável).
 | V1 | XML seguro (XXE, billion laughs) | Feito | `defusedxml` com `forbid_dtd`, limite de 10 MB, `tests/test_parsers_and_sanitize.py` | |
 | V2 Validação e lógica de negócio | Validação estrita de entradas (Pydantic `extra=forbid`) | Feito | `api/app.py`, `test_domain_validation_and_duplicates` (mass assignment) | |
 | V2 | Domínios: IDNA, PSL, sufixos públicos | Feito | `core/domain.py`, `tests/test_domain.py` | |
-| V2 | Limites anti-abuso (24 h por IP, pps, tetos de alvos e wildcard, 20 scans por dia por organização) | Feito | `egress/controller.py`, `orchestrator/planner.py`, `api/app.py`, `tests/test_scan_zone.py`, `tests/test_api.py` | Limite de pedidos por IP à frente do Caddy (depois do MVP) |
+| V2 | Limites anti-abuso (24 h por IP, pps, tetos de alvos e wildcard, 20 scans por dia por organização) | Feito | `egress/controller.py`, `orchestrator/planner.py`, `api/app.py`, `tests/test_scan_zone.py`, `tests/test_api.py`; limite de pedidos no BFF por IP, sessão e login (ADR 0028, `tests/test_ratelimit.py`, `tests/test_bff.py`, `bff_e2e.py`) | Proteção volumétrica (fora da aplicação) |
 | V3 Frontend web | CSP estrita com Trusted Types, HSTS, COOP/CORP, sem scripts inline; React sem sinks de XSS (ESLint e teste) | Feito | ADR 0014, `deploy/caddy/Caddyfile`, `web/eslint.config.js`, `web/src/security.test.ts`, `deploy/tests/bff_e2e.py`, `deploy/tests/zap_baseline.sh` | Verificação de violações de CSP num browser real |
 | V4 API e serviços web | Sem documentação pública da API, respostas sem detalhe interno | Feito | `openapi_url=None`, `test_openapi_docs_are_disabled` | |
 | V5 Ficheiros | Upload de ficheiros | N/A | Não há uploads | |
