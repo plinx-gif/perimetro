@@ -58,9 +58,9 @@ class Sent:
             raise self.fail_with
 
 
-def _cfg(sent: Sent, answer: str = PUBLIC_IP, key: X25519PrivateKey = ALERT_KEY) -> svc.Config:
+def _cfg(sent: Sent, answer: str = PUBLIC_IP, opener: X25519PrivateKey = ALERT_KEY) -> svc.Config:
     return svc.Config(
-        unsealer=key,
+        unsealer=opener,
         public_origin="https://perimetro.exemplo.pt",
         tls=ssl.create_default_context(),
         smtp=SmtpConfig("smtp.exemplo.pt", 587, "perimetro@exemplo.pt"),
@@ -228,7 +228,7 @@ def test_unreadable_secret_fails_without_retries(db: Database) -> None:
     sent = Sent()
     (d,) = _deliveries(db, scan)
     other = X25519PrivateKey.generate()
-    assert svc.process_one(db, _cfg(sent, key=other), d["id"], scan.org) == "falhou"
+    assert svc.process_one(db, _cfg(sent, opener=other), d["id"], scan.org) == "falhou"
     assert sent.webhooks == []
 
 
