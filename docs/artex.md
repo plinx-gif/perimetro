@@ -30,7 +30,71 @@ A `v0.7.2` saiu a 14/12 e ainda não cumpre a regra dos 7 dias. O projeto é rec
 (julho de 2026) e muda muito depressa, por isso não se segue o `main`.
 
 Requisitos: o Mint preparado pelo `docs/mint.md` até ao passo 8, o Ollama configurado
-como no `docs/shannon.md` (secção 1) e o laboratório a correr (`pentest.sh up`).
+como no `docs/shannon.md` (secção 1) ou no PC físico (secção 0 abaixo) e o laboratório
+a correr (`pentest.sh up`).
+
+## 0. VM no VMware com o modelo no PC físico (Windows)
+
+Numa VM, a GPU do PC normalmente não chega ao convidado. O caminho mais simples é
+correr o Ollama no Windows, na GPU, a escutar **só** na rede host-only do VMware
+(VMnet1), e a VM falar com ele por aí. A rede de casa nunca vê o Ollama.
+
+VM: 16 GB de RAM, 6 CPUs, adaptador NAT (não Bridged), um segundo adaptador Host-only e
+um disco novo de 80 GB para o Docker.
+
+### Disco novo para o Docker (na VM)
+
+```sh
+lsblk                                   # o disco novo aparece sem partições, ex.: sdb 80G
+sudo mkfs.ext4 -L docker /dev/sdb       # confirma o nome no lsblk antes de correr
+sudo mkdir -p /srv/docker
+echo 'LABEL=docker /srv/docker ext4 defaults,noatime 0 2' | sudo tee -a /etc/fstab
+sudo mount /srv/docker
+sudo systemctl stop docker docker.socket
+echo '{ "data-root": "/srv/docker" }' | sudo tee /etc/docker/daemon.json
+sudo systemctl start docker
+docker info --format '{{.DockerRootDir}}'   # /srv/docker
+```
+
+### Ollama no Windows (PowerShell)
+
+O IP da VMnet1 vem do `ipconfig` ("VMware Network Adapter VMnet1"); nos exemplos,
+`192.168.56.1`.
+
+1. Instala o Ollama para Windows a partir de ollama.com/download.
+2. Variáveis de ambiente do utilizador (Definições > Sistema > Acerca de > Definições
+   avançadas do sistema > Variáveis de ambiente):
+   `OLLAMA_HOST` = `192.168.56.1:11434` e `OLLAMA_CONTEXT_LENGTH` = `16384`.
+   Fecha o Ollama no ícone da barra de tarefas e volta a abri-lo.
+3. Modelo:
+   ```powershell
+   $env:OLLAMA_HOST = "192.168.56.1:11434"
+   ollama pull qwen3:8b
+   ```
+4. Firewall do Windows, numa PowerShell como administrador: entrada na porta 11434 só
+   pela VMnet1 e só a partir da rede dela. Se o Windows perguntar se o Ollama pode usar a
+   rede, recusa em redes públicas e privadas: esta regra chega.
+   ```powershell
+   New-NetFirewallRule -DisplayName "Ollama so VMnet1" -Direction Inbound -Action Allow `
+     -Protocol TCP -LocalPort 11434 -LocalAddress 192.168.56.1 -RemoteAddress 192.168.56.0/24 `
+     -InterfaceAlias "VMware Network Adapter VMnet1"
+   ```
+5. Na VM, confirma: `curl -s http://192.168.56.1:11434/api/tags` lista o `qwen3:8b`.
+
+No passo 2 deste guia usa esse IP em vez de `host.docker.internal`
+(`ARTEX_LLM_BASE_URL=http://192.168.56.1:11434/v1` e
+`ARTEX_LLM_PRIVATE_ENDPOINTS=192.168.56.1:11434`), e no passo 4 corre o `artex.sh` com
+`OLLAMA_ADDR`:
+
+```sh
+sudo OLLAMA_ADDR=192.168.56.1 bash ~/perimetro/deploy/lab/artex/artex.sh rede
+sudo OLLAMA_ADDR=192.168.56.1 bash ~/perimetro/deploy/lab/artex/artex.sh verificar
+```
+
+Com `OLLAMA_ADDR`, só a rede do painel chega a esse IP, e só à porta 11434 (o `verificar`
+confirma que a 445, partilhas do Windows, fica fechada). Com o ufw ativo, o script abre
+apenas essa rota (`ufw route`) e o `limpar` retira-a. No fim, no Windows:
+`Remove-NetFirewallRule -DisplayName "Ollama so VMnet1"`.
 
 ## 1. Código do ARTEX na versão fixada
 
@@ -154,6 +218,11 @@ Verificado, com contentores substitutos nas mesmas redes (`artex_default`,
 - o `imagem` foi corrido duas vezes sobre imagens substitutas (com root e com o
   utilizador 10001): a CA entra no sistema e no NSS, o utilizador original é reposto e
   a original não é estragada.
+
+Também verificado o Ollama noutra máquina (`OLLAMA_ADDR`), com um anfitrião simulado
+atrás de encaminhamento e o ufw ativo: sem a regra `ufw route` a ligação é recusada; com
+ela, só a porta do Ollama abre a partir do painel, a 445 do mesmo anfitrião fica fechada,
+a `egress-net` não lhe chega e um valor que não seja IPv4 é recusado.
 
 Não verificado: as imagens reais do ARTEX (dependem do repositório Debian, inacessível
 no ambiente onde isto foi preparado), o painel, a configuração do Ollama pelo `.env` e o

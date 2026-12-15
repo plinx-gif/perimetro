@@ -12,7 +12,7 @@
 # Os workers ficam em redes "artex-task-*" com internal=true e só saem pelo proxy.
 # Este script liga o Caddy e o IdP do laboratório às duas redes, com os nomes reais, e
 # carrega a tabela nftables "perimetro_artex": o que sai dessas bridges só pode ficar nelas
-# ou, a partir do painel, ir à porta do Ollama. Internet, IPv6 e o resto do anfitrião ficam
+# ou, a partir do painel, ir à porta do Ollama (neste anfitrião ou em OLLAMA_ADDR). Internet, IPv6 e o resto do anfitrião ficam
 # fechados, mesmo que o filtro de âmbito do ARTEX falhe.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -20,6 +20,14 @@ ROOT="$(cd ../../.. && pwd)"
 EGRESS_NET="${ARTEX_EGRESS_NET:-egress-net}"
 PANEL_NET="${ARTEX_PANEL_NET:-artex_default}"
 OLLAMA_PORT="${OLLAMA_PORT:-11434}"
+# Ollama noutra máquina (por exemplo, o PC físico pela rede host-only do VMware). Vazio:
+# Ollama neste anfitrião, no gateway do Docker.
+OLLAMA_ADDR="${OLLAMA_ADDR:-}"
+if [ -n "$OLLAMA_ADDR" ] && ! [[ "$OLLAMA_ADDR" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+  echo "OLLAMA_ADDR tem de ser um IPv4 (por exemplo 192.168.56.1)" >&2
+  exit 2
+fi
+[[ "$OLLAMA_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "OLLAMA_PORT inválida" >&2; exit 2; }
 TAG=perimetro-artex
 LAB=(deploy-caddy-1:perimetro.lab.invalid deploy-lab-idp-1:idp.lab.invalid)
 
@@ -49,6 +57,7 @@ table inet perimetro_artex {
     type filter hook forward priority -1; policy accept;
     iifname "$panel" oifname "$panel" accept
     iifname "$egress" oifname "$egress" accept
+    $( [ -n "$OLLAMA_ADDR" ] && echo "iifname \"$panel\" ip daddr $OLLAMA_ADDR tcp dport $OLLAMA_PORT accept" )
     iifname { "$panel", "$egress" } counter log prefix "perimetro-artex-saida " drop
   }
   chain input {
@@ -60,7 +69,13 @@ table inet perimetro_artex {
 }
 NFT
     ufw_clear "$TAG"
-    ufw_allow_ollama "$panel" "$OLLAMA_PORT" "$TAG"
+    if [ -z "$OLLAMA_ADDR" ]; then
+      ufw_allow_ollama "$panel" "$OLLAMA_PORT" "$TAG"
+      echo "Ollama: $(docker_gateway):$OLLAMA_PORT neste anfitrião"
+    else
+      ufw_route_ollama "$panel" "$OLLAMA_ADDR" "$OLLAMA_PORT" "$TAG"
+      echo "Ollama: $OLLAMA_ADDR:$OLLAMA_PORT, só a partir da rede do painel"
+    fi
     echo "rede fechada nas bridges $panel (painel) e $egress (saída das tarefas)"
     echo
     echo "Âmbito a pôr em cada tarefa do ARTEX:"
@@ -74,13 +89,20 @@ NFT
     rc=0
     painel=(perimetro.lab.invalid:443:aberto idp.lab.invalid:443:aberto
             1.1.1.1:443:fechado host.docker.internal:22:fechado)
-    if [ "$(ollama_listening "$OLLAMA_PORT")" = 1 ]; then
-      painel+=("host.docker.internal:$OLLAMA_PORT:aberto")
+    saida=(perimetro.lab.invalid:443:aberto idp.lab.invalid:443:aberto
+           1.1.1.1:443:fechado host.docker.internal:22:fechado)
+    if [ -n "$OLLAMA_ADDR" ]; then
+      # Do PC do modelo só a porta do Ollama; o resto (SMB, RDP...) fica fechado.
+      painel+=("$OLLAMA_ADDR:$OLLAMA_PORT:aberto" "$OLLAMA_ADDR:445:fechado")
+      saida+=("$OLLAMA_ADDR:$OLLAMA_PORT:fechado")
+    else
+      if [ "$(ollama_listening "$OLLAMA_PORT")" = 1 ]; then
+        painel+=("host.docker.internal:$OLLAMA_PORT:aberto")
+      fi
+      saida+=("host.docker.internal:$OLLAMA_PORT:fechado")
     fi
     probe_from "$PANEL_NET" "${painel[@]}" || rc=1
-    probe_from "$EGRESS_NET" perimetro.lab.invalid:443:aberto idp.lab.invalid:443:aberto \
-      1.1.1.1:443:fechado host.docker.internal:22:fechado \
-      "host.docker.internal:$OLLAMA_PORT:fechado" || rc=1
+    probe_from "$EGRESS_NET" "${saida[@]}" || rc=1
     # Os workers só podem estar em redes internas (sem saída direta).
     while read -r net; do
       [ -n "$net" ] || continue
@@ -90,7 +112,9 @@ NFT
         echo "FALHA [$net] não é internal: um worker teria saída direta"; rc=1
       fi
     done <<<"$(docker network ls --format '{{.Name}}' --filter name=artex-task-)"
-    echo "(gateway do Docker: $(docker_gateway); o Ollama tem de escutar em $(docker_gateway):$OLLAMA_PORT)"
+    if [ -z "$OLLAMA_ADDR" ]; then
+      echo "(gateway do Docker: $(docker_gateway); o Ollama tem de escutar em $(docker_gateway):$OLLAMA_PORT)"
+    fi
     exit "$rc"
     ;;
   imagem)

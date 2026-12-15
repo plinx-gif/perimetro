@@ -77,3 +77,11 @@ sys.exit(1 if fail else 0)
 ollama_listening() {  # PORTA -> 1 se há algo à escuta
   if grep -q LISTEN <<<"$(ss -ltn "sport = :$1")"; then echo 1; else echo 0; fi
 }
+
+# Ollama noutra máquina: o tráfego do contentor é encaminhado (não entra no anfitrião) e o
+# ufw, com "deny (routed)", recusa-o. Abre só essa rota, a partir da bridge indicada.
+ufw_route_ollama() {  # BRIDGE IP PORTA COMENTÁRIO
+  ufw_on || return 0
+  ufw route allow in on "$1" to "$2" port "$3" proto tcp comment "$4" >/dev/null
+  echo "ufw: rota permitida só de $1 para $2:$3"
+}
