@@ -28,13 +28,13 @@ indicado), Fase X (ainda não existe o componente), N/A (não aplicável).
 | V9 Tokens autocontidos | JWT: algoritmos assimétricos fixos, alg ligado à chave, claims obrigatórias | Feito | `api/auth.py`, testes de `alg none`, confusão HMAC e kid desconhecido | |
 | V9 | Planos de execução assinados (Ed25519, key_id, validade, nonce) | Feito | ADR 0002, `tests/test_manifest.py` | |
 | V10 OAuth e OIDC | Code + PKCE S256, state, nonce, cliente confidencial, ID token validado (iss, aud, azp, nonce, MFA), mix-up (issuer da descoberta), sem redirecionamentos | Feito | ADR 0013, `bff/oidc.py`, `tests/test_bff.py` | |
-| V11 Criptografia | AES-256-GCM por tenant, AAD ligado à linha, KEK fora da BD | Feito | ADR 0008, `tests/test_crypto.py` | Rotação da KEK (fase 2) |
+| V11 Criptografia | AES-256-GCM por tenant, AAD ligado à linha, KEK fora da BD, rotação da KEK | Feito | ADR 0008, ADR 0020, `tests/test_crypto.py`, `tests/test_retention.py` | |
 | V11 | Comparações em tempo constante | Feito | `verification.check_challenge` (`hmac.compare_digest`) | |
 | V12 Comunicações | TLS na fronteira com certificado ACME e HSTS de 2 anos (Caddy: TLS 1.2 e 1.3, só cifras AEAD) | Feito | ADR 0014, `deploy/caddy/Caddyfile`, `deploy/tests/bff_e2e.py` | O tráfego interno (BD, broker) não usa TLS: fica em redes Docker internas, sem saída |
 | V13 Configuração | Segredos fora do código, ficheiros 0600/0640, Docker secrets | Feito | `deploy/scripts/init_secrets.py`, gitleaks no CI | Gestor de segredos externo (fase 2) |
 | V13 | Contentores endurecidos (read-only, sem capabilities, sem root, sem socket Docker) | Feito | `tests/test_compose_policy.py`, `deploy/tests/compromised_worker.sh` | |
 | V13 | Dependências fixadas por hash e imagens por digest | Feito | `requirements/*.lock`, Dockerfiles, Dependabot com cooldown | Assinatura cosign e SLSA (fase 2) |
-| V14 Proteção de dados | Cifra das provas em repouso; retenção | Parcial | ADR 0008 | Retenção de 90 dias e backups cifrados (fase 2) |
+| V14 Proteção de dados | Cifra das provas em repouso; retenção de 90 dias; backups cifrados para chave pública; rotação da KEK | Feito | ADR 0008, ADR 0020, `tests/test_retention.py`, `deploy/tests/backup_restore.sh` | Prazo do registo de auditoria fica a cargo de cada instalação |
 | V15 Código e arquitetura seguros | Modelo de ameaças, ADR, SAST, SCA, contentores | Feito | `docs/threat-model.md`, `docs/adr/`, CI (Semgrep, CodeQL, bandit, pip-audit, Trivy, Hadolint) | |
 | V16 Registos e erros | Registos JSON sem injeção e sem segredos | Feito | `core/logs.py`, `tests/test_logs.py` | Envio para fora do anfitrião (fase 2) |
 | V16 | Eventos de segurança (autenticação e autorização falhadas) | Feito | `test_auth_failures_are_logged_without_token` | |

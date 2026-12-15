@@ -123,6 +123,26 @@ def main(target: Path) -> None:
                 serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
             ),
         )
+    # Backups (ADR 0020): o servidor cifra para a pública; a privada só serve para repor
+    # e deve sair do servidor para o cofre do operador depois de gerada.
+    backup_key = target / "backup-key.pem"
+    if not backup_key.exists() and not (target / "backup-pub.pem").exists():
+        bkey = X25519PrivateKey.generate()
+        _write(
+            backup_key,
+            bkey.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            ),
+        )
+        _write(
+            target / "backup-pub.pem",
+            bkey.public_key().public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+            ),
+        )
+        print(f"ATENÇÃO: guarde {backup_key} fora deste servidor e apague-o daqui.")
     # Preencher com a palavra-passe do servidor SMTP, se o envio de email a exigir.
     _write(target / "smtp_password.txt", b"")
     acl = (HERE.parent / "redis" / "scan-broker.acl.template").read_text()

@@ -42,14 +42,28 @@ class CryptoError(Exception):
 
 @dataclass(frozen=True, slots=True, repr=False)
 class MasterKey:
+    """KEK atual. ``previous`` só existe durante uma rotação: abre as DEK que ainda
+    estão embrulhadas pela KEK antiga; as novas DEK usam sempre a atual."""
+
     kek_id: str
     key: bytes
+    previous: MasterKey | None = None
 
     def __post_init__(self) -> None:
         if len(self.key) != KEY_BYTES:
             raise CryptoError("a KEK tem de ter 32 bytes")
         if not 1 <= len(self.kek_id) <= 32 or not set(self.kek_id) <= _KEK_ID_ALLOWED:
             raise CryptoError("kek_id inválido")
+        prev = self.previous
+        if prev is not None and (prev.previous is not None or prev.kek_id == self.kek_id):
+            raise CryptoError("KEK anterior inválida")
+
+    def for_id(self, kek_id: object) -> MasterKey | None:
+        if kek_id == self.kek_id:
+            return self
+        if self.previous is not None and kek_id == self.previous.kek_id:
+            return self.previous
+        return None
 
     def __repr__(self) -> str:
         return f"MasterKey(kek_id={self.kek_id!r}, key=<oculta>)"
@@ -95,6 +109,18 @@ def _open(key: bytes, blob: bytes, aad: bytes) -> bytes:
 def wrap_new_dek(master: MasterKey, org_id: uuid.UUID) -> bytes:
     """Gera uma DEK nova para a organização e devolve-a embrulhada pela KEK."""
     return _seal(master.key, AESGCM.generate_key(bit_length=256), _dek_aad(master.kek_id, org_id))
+
+
+def rewrap_dek(old: MasterKey, new: MasterKey, org_id: uuid.UUID, wrapped: bytes) -> bytes:
+    """Rotação: abre a DEK com a KEK antiga e embrulha a MESMA DEK com a nova. Os dados
+    cifrados com a DEK não mudam. Confirma que o resultado abre antes de o devolver."""
+    dek = _open(old.key, wrapped, _dek_aad(old.kek_id, org_id))
+    if len(dek) != KEY_BYTES:
+        raise CryptoError("DEK inválida")
+    blob = _seal(new.key, dek, _dek_aad(new.kek_id, org_id))
+    if _open(new.key, blob, _dek_aad(new.kek_id, org_id)) != dek:
+        raise CryptoError("re-embrulho inconsistente")
+    return blob
 
 
 @dataclass(frozen=True, slots=True, repr=False)

@@ -188,6 +188,23 @@ def load_signing_key(path: Path, key_id: str) -> m.SigningKey:
     return m.SigningKey(key_id, raw)
 
 
+RETENTION_DAYS = 90
+RETENTION_EVERY = 3600.0
+
+
+def apply_retention(db: Database, days: int = RETENTION_DAYS) -> dict[str, int]:
+    """Apaga provas de achados não vistos há ``days`` dias e entregas de alertas
+    antigas (ADR 0020). A função na BD não aceita menos de 30 dias."""
+    with db.identity() as conn:
+        row = conn.execute(
+            "SELECT provas, entregas FROM perimetro.apply_retention(%s)", (days,)
+        ).fetchone()
+    counts = {k: int(str(v)) for k, v in (row or {}).items()}
+    if any(counts.values()):
+        log.info("retenção aplicada", extra=counts)
+    return counts
+
+
 def serve(
     db: Database,
     broker: Broker,
@@ -198,8 +215,12 @@ def serve(
 ) -> None:
     done = 0
     last_sweep = 0.0
+    last_retention = 0.0
     while iterations is None or done < iterations:
         done += 1
+        if time.monotonic() - last_retention > RETENTION_EVERY or last_retention == 0.0:
+            apply_retention(db)
+            last_retention = time.monotonic()
         if time.monotonic() - last_sweep > 60:
             with db.identity() as conn:
                 row = conn.execute("SELECT perimetro.fail_stale_scans() AS n").fetchone()

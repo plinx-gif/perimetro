@@ -22,6 +22,10 @@ sleep 5
 
 rc=0
 python3 -I tests/api_e2e.py || rc=$?
+# Backup cifrado, reposição real, provas com a KEK e rotação da KEK (ADR 0020).
+bash tests/backup_restore.sh || rc=1
+# Os serviços parados pelo teste de backup voltam antes do ZAP.
+for _ in $(seq 60); do curl -sf http://127.0.0.1:8000/healthz >/dev/null && break; sleep 1; done
 # ZAP ativo e autenticado contra a API (usa os dados criados pelo api_e2e.py).
 python3 -I tests/zap_api.py || rc=1
 

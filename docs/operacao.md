@@ -1,0 +1,56 @@
+# Operação
+
+Tarefas de manutenção de uma instalação auto-alojada. Os comandos correm em `deploy/`.
+
+## Backups
+
+Criar (por exemplo, diariamente por cron):
+
+```bash
+python3 scripts/backup.py criar /var/backups/perimetro-$(date +%F).pbk
+```
+
+O ficheiro fica cifrado para `secrets/backup-pub.pem`. A chave privada
+`secrets/backup-key.pem` é gerada pelo `init_secrets.py` e deve ser copiada para o cofre
+do operador e apagada do servidor. Sem ela não há reposição.
+
+Repor (sempre numa base de dados nova):
+
+```bash
+python3 scripts/backup.py repor perimetro-2026-12-15.pbk /caminho/backup-key.pem perimetro_reposta
+```
+
+Depois de validar a BD reposta, aponte os serviços para ela (`PERIMETRO_DB_NAME`) ou
+troque os nomes das bases de dados com o serviço parado. As provas só abrem com a KEK
+que estava em uso no dia do backup (ver rotação abaixo).
+
+## Rotação da KEK
+
+1. Gerar a KEK nova (32 bytes em base64) num ficheiro do utilizador 10001, com 0400:
+
+   ```bash
+   python3 -c 'import base64,os;print(base64.b64encode(os.urandom(32)).decode())' > ../secrets/kek-2.b64
+   sudo chown 10001:10001 ../secrets/kek-2.b64 && sudo chmod 0400 ../secrets/kek-2.b64
+   ```
+
+2. Dar as duas ao processador e reiniciá-lo: a nova em `kek` (`PERIMETRO_KEK_ID=kek-2`) e
+   a antiga em `PERIMETRO_KEK_PREVIOUS_FILE` e `PERIMETRO_KEK_PREVIOUS_ID=kek-1`.
+3. Re-embrulhar as chaves de dados (papel de manutenção):
+
+   ```bash
+   docker compose run --rm --no-deps \
+     -v "$PWD/../secrets/kek.b64:/run/secrets/kek_antiga:ro" \
+     -v "$PWD/../secrets/kek-2.b64:/run/secrets/kek_nova:ro" \
+     -e PERIMETRO_KEK_FILE=/run/secrets/kek_antiga -e PERIMETRO_KEK_ID=kek-1 \
+     -e PERIMETRO_NEW_KEK_FILE=/run/secrets/kek_nova -e PERIMETRO_NEW_KEK_ID=kek-2 \
+     db-init perimetro.db.cli rotate-kek
+   ```
+
+   Pode ser repetido: só toca no que ainda está na KEK antiga.
+4. Tirar a KEK anterior do processador. Guardar a antiga no cofre enquanto houver
+   backups feitos com ela (90 dias).
+
+## Retenção
+
+Automática, de hora a hora, no orquestrador: provas de achados não vistos há 90 dias e
+entregas de alertas terminadas há 90 dias. Nada a fazer.

@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +86,10 @@ def main() -> None:  # pragma: no cover - processo de longa duração, testado n
     master = load_master_key(
         os.environ.get("PERIMETRO_KEK_ID", "kek-1"), Path(os.environ["PERIMETRO_KEK_FILE"])
     )
+    previous = os.environ.get("PERIMETRO_KEK_PREVIOUS_FILE")
+    if previous:  # só durante uma rotação da KEK (ADR 0020)
+        old = load_master_key(os.environ["PERIMETRO_KEK_PREVIOUS_ID"], Path(previous))
+        master = replace(master, previous=old)
     db = Database(db_dsn(), max_size=2)
     db.open()  # recusa arrancar se o papel ou o esquema violarem a ADR 0005
     log.info("processador pronto")

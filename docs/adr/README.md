@@ -25,3 +25,4 @@ substitui-se por outra que a declare obsoleta.
 | [0017](0017-tls-e-cabecalhos.md) | Verificações de TLS e cabeçalhos HTTP a partir do httpx | Aceite |
 | [0018](0018-alertas.md) | Alertas por email e webhook, com controlo de SSRF e segredo selado | Aceite |
 | [0019](0019-relatorio-executivo.md) | Relatório executivo em PDF: situação, 10 ações principais e evolução | Aceite |
+| [0020](0020-retencao-rotacao-e-backups.md) | Retenção de 90 dias, rotação da KEK e backups cifrados para uma chave pública | Aceite |

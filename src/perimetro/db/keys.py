@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import uuid
 
-from perimetro.core.crypto import CryptoError, MasterKey, TenantCipher, wrap_new_dek
+import psycopg
+from psycopg.rows import dict_row
+
+from perimetro.core.crypto import CryptoError, MasterKey, TenantCipher, rewrap_dek, wrap_new_dek
 from perimetro.db.session import Conn
 
 
@@ -21,9 +24,45 @@ def tenant_cipher(conn: Conn, master: MasterKey, org_id: uuid.UUID) -> TenantCip
     ).fetchone()
     if row is None:
         raise CryptoError("organização sem chave de dados")
-    if row["kek_id"] != master.kek_id:
+    key = master.for_id(row["kek_id"])
+    if key is None:
         raise CryptoError("DEK embrulhada por outra KEK (rotação pendente)")
     wrapped = row["wrapped_dek"]
     if not isinstance(wrapped, bytes):
         raise CryptoError("DEK inválida")
-    return TenantCipher.unwrap(master, org_id, wrapped)
+    return TenantCipher.unwrap(key, org_id, wrapped)
+
+
+def rotate_kek(owner_dsn: str, old: MasterKey, new: MasterKey) -> int:
+    """Re-embrulha com ``new`` todas as DEK embrulhadas por ``old``. Corre como
+    perimetro_owner (políticas owner_kek_*), uma organização por transação, com a linha
+    bloqueada e só se ainda estiver na KEK antiga: pode ser repetida e interrompida."""
+    if old.kek_id == new.kek_id:
+        raise CryptoError("a KEK nova tem de ter outro kek_id")
+    done = 0
+    with psycopg.connect(owner_dsn, row_factory=dict_row) as conn:
+        orgs = [
+            r["org_id"]
+            for r in conn.execute(
+                "SELECT org_id FROM perimetro.tenant_keys WHERE kek_id = %s ORDER BY org_id",
+                (old.kek_id,),
+            ).fetchall()
+        ]
+        conn.commit()
+        for org in orgs:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT wrapped_dek FROM perimetro.tenant_keys "
+                    "WHERE org_id = %s AND kek_id = %s FOR UPDATE",
+                    (org, old.kek_id),
+                ).fetchone()
+                if row is None:
+                    continue  # já rodada por outra execução
+                blob = rewrap_dek(old, new, uuid.UUID(str(org)), bytes(row["wrapped_dek"]))
+                conn.execute(
+                    "UPDATE perimetro.tenant_keys SET kek_id = %s, wrapped_dek = %s "
+                    "WHERE org_id = %s AND kek_id = %s",
+                    (new.kek_id, blob, org, old.kek_id),
+                )
+                done += 1
+    return done

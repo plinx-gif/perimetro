@@ -2,6 +2,7 @@
 
   python -m perimetro.db.cli init          # papéis, base de dados e migrações
   python -m perimetro.db.cli create-org NOME ISSUER SUBJECT   # organização + 1.º admin
+  python -m perimetro.db.cli rotate-kek    # re-embrulha as DEK com a KEK nova (ADR 0020)
 
 ``init`` usa o superutilizador só para criar papéis e a BD; as migrações correm como
 ``perimetro_owner``. ``create-org`` corre como ``perimetro_app`` (sob RLS) e precisa da
@@ -21,6 +22,7 @@ from perimetro.core.config import db_dsn, secret_file
 from perimetro.core.crypto import load_master_key
 from perimetro.db.admin import create_organization
 from perimetro.db.bootstrap import OWNER_ROLE, bootstrap
+from perimetro.db.keys import rotate_kek
 from perimetro.db.migrate import migrate
 from perimetro.db.session import Database
 
@@ -66,12 +68,27 @@ def create_org(name: str, issuer: str, subject: str) -> None:
         db.close()
 
 
+def rotate() -> None:
+    """KEK antiga em PERIMETRO_KEK_FILE/ID, nova em PERIMETRO_NEW_KEK_FILE/ID. Corre
+    como perimetro_owner. Pode ser repetida: só toca no que ainda está na antiga."""
+    old = load_master_key(os.environ["PERIMETRO_KEK_ID"], Path(os.environ["PERIMETRO_KEK_FILE"]))
+    new = load_master_key(
+        os.environ["PERIMETRO_NEW_KEK_ID"], Path(os.environ["PERIMETRO_NEW_KEK_FILE"])
+    )
+    os.environ.setdefault("PERIMETRO_DB_OWNER_USER", OWNER_ROLE)
+    owner = db_dsn("PERIMETRO_DB_OWNER_USER", "PERIMETRO_DB_OWNER_PASSWORD_FILE")
+    print(f"DEK re-embrulhadas com {new.kek_id}: {rotate_kek(owner, old, new)}")
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["init"] and len(argv) == 1:
         init()
         return 0
     if argv[:1] == ["create-org"] and len(argv) == 4:
         create_org(*argv[1:])
+        return 0
+    if argv == ["rotate-kek"]:
+        rotate()
         return 0
     print(__doc__, file=sys.stderr)
     return 2

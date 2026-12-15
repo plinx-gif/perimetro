@@ -104,7 +104,7 @@ sudo env "PATH=$PATH" bash deploy/tests/lab_scan.sh            # scan real ao la
 sudo env "PATH=$PATH" bash deploy/tests/lab_api_e2e.sh         # stack completa, login e ZAP
 ```
 
-O laboratório está explicado em [docs/laboratorio.md](docs/laboratorio.md).
+O laboratório está explicado em [docs/laboratorio.md](docs/laboratorio.md). Backups, reposição e rotação da KEK estão em [docs/operacao.md](docs/operacao.md).
 
 ## Instalação (auto-alojada)
 
