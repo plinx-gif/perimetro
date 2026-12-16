@@ -29,7 +29,11 @@ if [ -n "$OLLAMA_ADDR" ] && ! [[ "$OLLAMA_ADDR" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$
 fi
 [[ "$OLLAMA_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "OLLAMA_PORT inválida" >&2; exit 2; }
 TAG=perimetro-artex
-LAB=(deploy-caddy-1:perimetro.lab.invalid deploy-lab-idp-1:idp.lab.invalid)
+# Sub-rede fixa para a egress-net (o Perímetro usa 172.31.249–254; esta fica livre) com os
+# IP do laboratório fixos, para o âmbito a pôr no ARTEX ser sempre o mesmo.
+EGRESS_SUBNET="${ARTEX_EGRESS_SUBNET:-172.31.240.0/24}"
+# contentor:alias:ip-na-egress-net
+LAB=(deploy-caddy-1:perimetro.lab.invalid:172.31.240.2 deploy-lab-idp-1:idp.lab.invalid:172.31.240.3)
 
 # shellcheck source=deploy/lab/rede_lib.sh
 source ../rede_lib.sh
@@ -42,7 +46,8 @@ ensure_nets() {
   bridge_of "$PANEL_NET" >/dev/null \
     || { echo "a rede $PANEL_NET não existe: corre primeiro \"docker compose up --no-start\" no clone do ARTEX" >&2; exit 1; }
   bridge_of "$EGRESS_NET" >/dev/null 2>&1 \
-    || { docker network create --driver bridge "$EGRESS_NET" >/dev/null && echo "rede $EGRESS_NET criada" >&2; }
+    || { docker network create --driver bridge --subnet "$EGRESS_SUBNET" "$EGRESS_NET" >/dev/null \
+         && echo "rede $EGRESS_NET criada ($EGRESS_SUBNET)" >&2; }
 }
 
 case "${1:-}" in
@@ -50,8 +55,10 @@ case "${1:-}" in
     ensure_nets
     panel="$(bridge_of "$PANEL_NET")"
     egress="$(bridge_of "$EGRESS_NET")"
-    for net in "$PANEL_NET" "$EGRESS_NET"; do
-      for item in "${LAB[@]}"; do connect_alias "$net" "${item%%:*}" "${item#*:}"; done
+    for item in "${LAB[@]}"; do
+      IFS=: read -r cont alias eip <<<"$item"
+      connect_alias "$PANEL_NET" "$cont" "$alias"          # painel: IP dinâmico
+      connect_fixed "$EGRESS_NET" "$cont" "$alias" "$eip"  # saída: IP fixo (âmbito estável)
     done
     nft delete table inet perimetro_artex 2>/dev/null || true
     nft -f - <<NFT
@@ -81,11 +88,10 @@ NFT
     fi
     echo "rede fechada nas bridges $panel (painel) e $egress (saída das tarefas)"
     echo
-    echo "Âmbito a pôr em cada tarefa do ARTEX:"
-    echo "  domínios: perimetro.lab.invalid, idp.lab.invalid"
-    cidrs=()
-    for item in "${LAB[@]}"; do cidrs+=("$(ip_on "$EGRESS_NET" "${item%%:*}")/32"); done
-    echo "  CIDR:     $(IFS=,; echo "${cidrs[*]}")   (o proxy do ARTEX recusa IP privados fora desta lista)"
+    echo "Âmbito a pôr na tarefa do ARTEX (tipo : valor):"
+    for item in "${LAB[@]}"; do IFS=: read -r _ alias _ <<<"$item"; echo "  subdomain : $alias"; done
+    for item in "${LAB[@]}"; do IFS=: read -r _ _ eip <<<"$item"; echo "  cidr      : $eip/32"; done
+    echo "(IP fixos na $EGRESS_SUBNET; o proxy do ARTEX recusa IP privados fora desta lista)"
     ;;
   verificar)
     bridge_of "$PANEL_NET" >/dev/null \
@@ -172,6 +178,9 @@ NFT
     for net in "$PANEL_NET" "$EGRESS_NET"; do
       for item in "${LAB[@]}"; do docker network disconnect "$net" "${item%%:*}" 2>/dev/null || true; done
     done
+    # A egress-net foi criada por este script (com sub-rede fixa): remove-a para o próximo
+    # arranque ser limpo. Falha de propósito se ainda houver algo ligado (ignorada).
+    docker network rm "$EGRESS_NET" >/dev/null 2>&1 || true
     echo "redes do ARTEX desligadas do laboratório"
     ;;
   *)

@@ -85,3 +85,13 @@ ufw_route_ollama() {  # BRIDGE IP PORTA COMENTÁRIO
   ufw route allow in on "$1" to "$2" port "$3" proto tcp comment "$4" >/dev/null
   echo "ufw: rota permitida só de $1 para $2:$3"
 }
+
+# Liga um contentor a uma rede com um alias e um IP fixo (não faz nada se já estiver ligado).
+connect_fixed() {  # REDE CONTENTOR ALIAS IP
+  local nets
+  nets="$(docker inspect -f '{{json .NetworkSettings.Networks}}' "$2")"
+  if grep -q "\"$1\"" <<<"$nets"; then
+    return 0
+  fi
+  docker network connect --alias "$3" --ip "$4" "$1" "$2"
+}

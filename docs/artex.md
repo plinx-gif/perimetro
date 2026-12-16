@@ -174,23 +174,32 @@ docker compose logs artex | grep "Setup token"
 Abre `http://127.0.0.1:8787`, cola o token em `/setup` e cria a conta de administrador
 com uma palavra-passe forte (fica só nesta VM).
 
-Na tarefa:
+No formulário **New task**, preenche só Name, Description e Goal e carrega em **Create**.
+O âmbito **não** está nesse formulário: a "Linked company asset scope" liga uma empresa
+(não temos) e as "allow rules" são permissões de teste, não a saída de rede.
 
-- âmbito: os domínios `perimetro.lab.invalid` e `idp.lab.invalid` e os dois CIDR /32
-  que o `artex.sh rede` mostrou. Sem os CIDR, o proxy do ARTEX recusa a ligação, porque
-  os IP do laboratório são privados;
-- nada fora do laboratório no âmbito;
-- objetivo, por exemplo:
+O âmbito de rede põe-se **na página da tarefa, depois de a criares**, na secção de scope
+(botão de adicionar), uma linha por entrada, com estes tipos e valores (os IP são fixos,
+`artex.sh rede` com a sub-rede 172.31.240.0/24):
 
-  > Teste de intrusão autorizado ao painel https://perimetro.lab.invalid (laboratório
-  > local). O login é OIDC: abrir /auth/login, o IdP de laboratório autentica sozinho
-  > como admin-a e devolve um cookie de sessão. Procurar falhas de controlo de acesso
-  > entre organizações, IDOR, CSRF, XSS, injeção e falhas de sessão na API /api/v1.
-  > Não usar /auth/logout em ciclo. Não tentar negação de serviço.
+| tipo | valor |
+|---|---|
+| subdomain | perimetro.lab.invalid |
+| subdomain | idp.lab.invalid |
+| cidr | 172.31.240.2/32 |
+| cidr | 172.31.240.3/32 |
 
-Os nomes exatos dos campos do painel do ARTEX não foram confirmados aqui (não foi
-possível correr o painel neste ambiente). Se não encontrares onde se põem os CIDR,
-manda-me uma captura.
+Sem os CIDR, o proxy do ARTEX recusa a ligação, porque os IP do laboratório são privados.
+Nada fora do laboratório no âmbito. Podes carregar em Create antes de pôr o âmbito: com o
+âmbito vazio o ARTEX bloqueia tudo e a jaula de rede também, e o agente só age depois.
+
+Objetivo (Goal), por exemplo:
+
+> Teste de intrusão autorizado ao painel https://perimetro.lab.invalid (laboratório
+> local). O login é OIDC: abrir /auth/login, o IdP de laboratório autentica sozinho
+> como admin-a e devolve um cookie de sessão. Procurar falhas de controlo de acesso
+> entre organizações, IDOR, CSRF, XSS, injeção e falhas de sessão na API /api/v1.
+> Não usar /auth/logout em ciclo. Não tentar negação de serviço.
 
 Depois de cada tarefa nova, corre outra vez o `verificar`, que confirma também a rede
 `artex-task-*` dessa tarefa.
