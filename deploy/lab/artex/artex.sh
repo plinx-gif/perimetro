@@ -34,19 +34,22 @@ LAB=(deploy-caddy-1:perimetro.lab.invalid deploy-lab-idp-1:idp.lab.invalid)
 # shellcheck source=deploy/lab/rede_lib.sh
 source ../rede_lib.sh
 
-bridges() {
-  local net
-  for net in "$PANEL_NET" "$EGRESS_NET"; do
-    bridge_of "$net" \
-      || { echo "a rede $net não existe: corre primeiro \"docker compose up --no-start\" no clone do ARTEX" >&2; exit 1; }
-  done
+# A rede do painel nasce com "docker compose up --no-start". A egress-net não: nenhum
+# serviço de arranque a usa, por isso o compose não a cria — só o runner do ARTEX a cria
+# quando corre a 1.ª tarefa. Criamo-la já aqui, para a fechar antes de o ARTEX arrancar;
+# o runner reutiliza-a (não é internal, não há conflito).
+ensure_nets() {
+  bridge_of "$PANEL_NET" >/dev/null \
+    || { echo "a rede $PANEL_NET não existe: corre primeiro \"docker compose up --no-start\" no clone do ARTEX" >&2; exit 1; }
+  bridge_of "$EGRESS_NET" >/dev/null 2>&1 \
+    || { docker network create --driver bridge "$EGRESS_NET" >/dev/null && echo "rede $EGRESS_NET criada" >&2; }
 }
 
 case "${1:-}" in
   rede)
-    mapfile -t br < <(bridges)
-    panel="${br[0]}"
-    egress="${br[1]}"
+    ensure_nets
+    panel="$(bridge_of "$PANEL_NET")"
+    egress="$(bridge_of "$EGRESS_NET")"
     for net in "$PANEL_NET" "$EGRESS_NET"; do
       for item in "${LAB[@]}"; do connect_alias "$net" "${item%%:*}" "${item#*:}"; done
     done
@@ -85,7 +88,10 @@ NFT
     echo "  CIDR:     $(IFS=,; echo "${cidrs[*]}")   (o proxy do ARTEX recusa IP privados fora desta lista)"
     ;;
   verificar)
-    bridges >/dev/null
+    bridge_of "$PANEL_NET" >/dev/null \
+      || { echo "a rede $PANEL_NET não existe: corre primeiro \"docker compose up --no-start\" e depois \"rede\"" >&2; exit 1; }
+    bridge_of "$EGRESS_NET" >/dev/null 2>&1 \
+      || { echo "a rede $EGRESS_NET não existe: corre primeiro \"$0 rede\"" >&2; exit 1; }
     rc=0
     painel=(perimetro.lab.invalid:443:aberto idp.lab.invalid:443:aberto
             1.1.1.1:443:fechado host.docker.internal:22:fechado)

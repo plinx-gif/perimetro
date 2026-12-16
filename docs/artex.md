@@ -146,13 +146,16 @@ Chromium do painel.
 
 ```sh
 cd ~/artex
-docker compose up --no-start                     # cria as redes sem arrancar nada
-sudo bash ~/perimetro/deploy/lab/artex/artex.sh rede
+docker compose up --no-start                     # cria a rede do painel sem arrancar nada
+sudo bash ~/perimetro/deploy/lab/artex/artex.sh rede   # cria e fecha também a egress-net
 docker compose up -d
 sudo bash ~/perimetro/deploy/lab/artex/artex.sh verificar
 ```
 
-O `rede` mostra no fim o âmbito a usar nas tarefas (dois domínios e dois IP /32). O
+A `egress-net` (a rede de saída das tarefas) não é criada pelo `up --no-start`, porque
+nenhum serviço de arranque a usa; é o `rede` que a cria e fecha antes de o ARTEX
+arrancar (o runner do ARTEX reutiliza-a depois). O `rede` mostra no fim o âmbito a usar
+nas tarefas (dois domínios e dois IP /32). O
 `verificar` tem de dar só linhas `ok`:
 
 - rede do painel: laboratório aberto, `1.1.1.1` e porta 22 do anfitrião fechados,
@@ -222,7 +225,8 @@ Verificado, com contentores substitutos nas mesmas redes (`artex_default`,
 Também verificado o Ollama noutra máquina (`OLLAMA_ADDR`), com um anfitrião simulado
 atrás de encaminhamento e o ufw ativo: sem a regra `ufw route` a ligação é recusada; com
 ela, só a porta do Ollama abre a partir do painel, a 445 do mesmo anfitrião fica fechada,
-a `egress-net` não lhe chega e um valor que não seja IPv4 é recusado.
+a `egress-net` não lhe chega e um valor que não seja IPv4 é recusado. Também confirmado
+que o `rede` cria a `egress-net` quando o `up --no-start` não a criou.
 
 Não verificado: as imagens reais do ARTEX (dependem do repositório Debian, inacessível
 no ambiente onde isto foi preparado), o painel, a configuração do Ollama pelo `.env` e o
