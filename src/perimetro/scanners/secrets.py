@@ -170,7 +170,7 @@ def _plausible(value: str) -> bool:
     if _PLACEHOLDER.search(value):
         return False
     body = value[-20:]
-    return len(set(body)) >= 8  # "AKIAAAAAAAAAAAAAAAAA" não é uma chave
+    return len(set(body)) >= 8  # uma chave com pouca variedade de caracteres é um marcador
 
 
 def find(text: str) -> Iterator[SecretHit]:
