@@ -1,0 +1,55 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { Organization } from "../api";
+import { Findings } from "./Findings";
+
+const ORG: Organization = { id: "0b9c2f9e-6a4b-4c51-9a8f-1f2e3d4c5b6a", name: "Exemplo", role: "viewer" };
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function finding(id: string, tier: string, status: string, score = 50) {
+  return { id, cve: null, rule: "git-config", tier, score, confidence: "validado", status };
+}
+
+function serve(body: unknown) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }))),
+  );
+}
+
+describe("Findings", () => {
+  it("resume os achados em aberto por prioridade, sem contar os corrigidos", async () => {
+    serve([
+      finding("a", "P1", "aberto", 97.5),
+      finding("b", "P1", "reaberto"),
+      finding("c", "P3", "aberto"),
+      finding("d", "P2", "corrigido"),
+    ]);
+    render(<Findings org={ORG} onUnauthorized={() => undefined} />);
+    const bar = await screen.findByRole("img");
+    expect(bar.getAttribute("aria-label")).toBe(
+      "Por prioridade: P1 Urgente: 2, P2 Alta: 0, P3 Média: 1, P4 Baixa: 0",
+    );
+    expect(screen.getByText("achados em aberto")).toBeTruthy();
+    // Só as prioridades com achados desenham uma parte; a soma das larguras é 100.
+    const rects = [...bar.querySelectorAll("rect")];
+    expect(rects.map((r) => r.getAttribute("class"))).toEqual(["fundo-p1", "fundo-p3"]);
+    const total = rects.reduce((sum, r) => sum + Number(r.getAttribute("width")), 0);
+    expect(total + 0.4).toBeCloseTo(100);
+    // Pontuação no formato português e prioridade sempre com texto ao lado da cor.
+    expect(screen.getByText("97,5")).toBeTruthy();
+    expect(document.querySelectorAll("td .prio")).toHaveLength(4);
+  });
+
+  it("sem achados não mostra o resumo", async () => {
+    serve([]);
+    render(<Findings org={ORG} onUnauthorized={() => undefined} />);
+    expect(await screen.findByText("Sem achados.")).toBeTruthy();
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+});

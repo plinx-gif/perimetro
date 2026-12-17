@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, api, safeLogoutUrl, type Me, type Organization } from "./api";
+import { Marca } from "./Marca";
 import { Alerts } from "./views/Alerts";
 import { Domains } from "./views/Domains";
 import { Findings } from "./views/Findings";
@@ -78,14 +79,17 @@ export function App() {
   if (state.kind === "anonimo") {
     return (
       <main className="centro">
-        <h1>Perímetro</h1>
-        <p>Gestão da superfície de ataque externa.</p>
+        <Marca />
+        <h1>O que a internet vê da sua organização</h1>
+        <p className="discreto">
+          Domínios, serviços expostos e vulnerabilidades, por ordem de urgência.
+        </p>
         {state.loginError && (
           <p className="erro" role="alert">
             O início de sessão falhou. Tente de novo.
           </p>
         )}
-        <a className="botao" href="/auth/login">
+        <a className="botao principal" href="/auth/login">
           Entrar
         </a>
       </main>
@@ -96,9 +100,9 @@ export function App() {
   return (
     <div className="painel">
       <header>
-        <strong>Perímetro</strong>
+        <Marca />
         {state.me.organizations.length > 1 && (
-          <label>
+          <label className="org">
             Organização{" "}
             <select
               value={orgId ?? ""}
@@ -114,10 +118,10 @@ export function App() {
             </select>
           </label>
         )}
-        {org && state.me.organizations.length === 1 && <span>{org.name}</span>}
+        {org && state.me.organizations.length === 1 && <span className="org">{org.name}</span>}
         <span className="espaco" />
         {state.me.email && <span className="discreto">{state.me.email}</span>}
-        <button type="button" onClick={() => void logout()}>
+        <button type="button" className="texto" onClick={() => void logout()}>
           Terminar sessão
         </button>
       </header>
