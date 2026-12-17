@@ -33,7 +33,7 @@ from typing import Protocol
 import psycopg
 
 from perimetro.core import manifest as m
-from perimetro.core.crypto import MasterKey
+from perimetro.core.crypto import Kek
 from perimetro.core.errors import ManifestError, ScanOutputError
 from perimetro.core.queue import OutcomeMessage, ResultMessage
 from perimetro.db.keys import tenant_cipher
@@ -557,7 +557,7 @@ def _finish_job(conn: Conn, job: uuid.UUID, tools: set[m.Tool]) -> None:
 def process_result(  # noqa: PLR0913
     db: Database,
     keyring: m.Keyring,
-    master: MasterKey,
+    master: Kek,
     message: ResultMessage,
     *,
     intel: Intel | None = None,
@@ -590,7 +590,7 @@ def process_result(  # noqa: PLR0913
 def _process(  # noqa: PLR0913, PLR0917
     db: Database,
     keyring: m.Keyring,
-    master: MasterKey,
+    master: Kek,
     message: ResultMessage,
     job: uuid.UUID,
     org: uuid.UUID,

@@ -72,7 +72,7 @@ regra das fases anteriores: um passo, uma ADR, testes, CI e CodeQL verdes.
 | 5.1 | Re-testar um achado só: um scan ao nome do achado, com as regras de qualquer scan, e o resultado (corrigido, continua, inconclusivo) no achado e no painel | Feito (ADR 0038). Testes com BD real (papéis, IDOR, limite diário, domínio verificado) e do painel |
 | 5.2 | Prazos por prioridade visíveis (P1 3 dias, P2 7, P3 30, P4 90) e resumo mensal automático pelos canais de alerta | Feito (ADR 0039). Testes com BD real (prazos, reabertura, decisões de pessoas, fila idempotente por mês, isolamento), do CSV, do PDF e do painel |
 | 5.3 | Domínios parecidos registados (typosquatting, só DNS) e contas em fugas de dados (Have I Been Pwned, com chave do operador) | Feito (ADR 0040). Testes com DNS simulado, respostas HIBP falsas e BD real; domínio parecido com MX na zona do lab |
-| 5.4 | KEK fora do anfitrião: Vault Transit (cifra e decifra no Vault, a chave nunca sai), rotação sem reescrever as provas | Vault no laboratório; testes de rotação e de Vault indisponível |
+| 5.4 | KEK fora do anfitrião: Transit do OpenBao ou do Vault (a chave nunca sai do KMS), passagem e rotação sem reescrever as provas | Feito (ADR 0041). Testes com Transit falso e BD real (passagem, rotação, KMS em baixo) e contra um OpenBao real no CI |
 | 5.5 | IPv6 na zona de scan: resolução AAAA, política de rede e egress por família | Alvo IPv6 no laboratório; worker comprometido também em IPv6 |
 | 5.6 | Assinatura das imagens sem chave (Sigstore, Rekor) agora que o repositório é público; pacote de pentest externo atualizado | Verificação no workflow de release; docs/pentest.md |
 

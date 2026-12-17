@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 import os
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -18,11 +17,12 @@ import psycopg
 from pydantic import ValidationError
 
 from perimetro.core.config import db_dsn
-from perimetro.core.crypto import CryptoError, MasterKey, load_master_key
+from perimetro.core.crypto import CryptoError, Kek, KmsUnavailableError
 from perimetro.core.keys import load_keyring
 from perimetro.core.logs import setup_logging
 from perimetro.core.manifest import Keyring
 from perimetro.core.queue import RESULTS_QUEUE, ResultMessage, decode
+from perimetro.core.vault import kek_from_env
 from perimetro.db.session import Database
 from perimetro.intel.store import DbIntel
 from perimetro.processor.process import Intel, NoIntel, process_result
@@ -36,7 +36,7 @@ RETRIES = 3
 def handle_message(  # noqa: PLR0913 - argumentos só por nome
     db: Database,
     keyring: Keyring,
-    master: MasterKey,
+    master: Kek,
     raw: bytes | str,
     *,
     intel: Intel | None = None,
@@ -54,6 +54,11 @@ def handle_message(  # noqa: PLR0913 - argumentos só por nome
         except psycopg.OperationalError:
             # BD indisponível: tenta de novo; o passo ainda não foi gravado (transação).
             log.warning("BD indisponível ao processar", extra={"tentativa": attempt})
+            sleep(2**attempt)
+            continue
+        except KmsUnavailableError:
+            # KMS sem resposta (ADR 0041): igual à BD em baixo, tenta de novo.
+            log.warning("KMS indisponível ao processar", extra={"tentativa": attempt})
             sleep(2**attempt)
             continue
         except (CryptoError, psycopg.Error) as exc:
@@ -83,7 +88,7 @@ def handle_message(  # noqa: PLR0913 - argumentos só por nome
             },
         )
         return outcome.status
-    log.error("resultado perdido: BD indisponível", extra={"job_id": message.job_id})
+    log.error("resultado perdido: BD ou KMS indisponível", extra={"job_id": message.job_id})
     return "erro"
 
 
@@ -93,13 +98,8 @@ def main() -> None:  # pragma: no cover - processo de longa duração, testado n
         os.environ["PERIMETRO_BROKER_URL"], Path(os.environ["PERIMETRO_BROKER_PASSWORD_FILE"])
     )
     keyring = load_keyring(Path(os.environ["PERIMETRO_KEYRING_DIR"]))
-    master = load_master_key(
-        os.environ.get("PERIMETRO_KEK_ID", "kek-1"), Path(os.environ["PERIMETRO_KEK_FILE"])
-    )
-    previous = os.environ.get("PERIMETRO_KEK_PREVIOUS_FILE")
-    if previous:  # só durante uma rotação da KEK (ADR 0020)
-        old = load_master_key(os.environ["PERIMETRO_KEK_PREVIOUS_ID"], Path(previous))
-        master = replace(master, previous=old)
+    # KEK no ficheiro ou no KMS (ADR 0041); a anterior só durante uma rotação (ADR 0020).
+    master = kek_from_env(os.environ)
     # 3 ligações: a transação do tenant e a leitura dos feeds (KEV, EPSS) ao mesmo tempo.
     db = Database(db_dsn(), max_size=3)
     db.open()  # recusa arrancar se o papel ou o esquema violarem a ADR 0005

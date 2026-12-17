@@ -353,3 +353,16 @@ def test_gvisor_overlay_only_changes_the_worker_runtime() -> None:
     broker_ip = SPEC["services"]["broker-scan"]["networks"]["scan-broker"]["ipv4_address"]
     expected = {"runtime": "runsc", "extra_hosts": [f"broker-scan:{broker_ip}"]}
     assert all(svc == expected for svc in overlay["services"].values())
+
+
+def test_kms_overlay_only_reaches_the_processor() -> None:
+    """O overlay do KMS (ADR 0041) dá o token e a rede do KMS só ao processador."""
+    overlay = yaml.safe_load((COMPOSE.parent / "compose.kms.yaml").read_text())
+    assert set(overlay["services"]) == {"processor"}
+    proc = overlay["services"]["processor"]
+    assert proc["networks"] == ["perimetro-kms"]
+    assert overlay["networks"]["perimetro-kms"] == {"external": True}
+    assert set(proc["secrets"]) == {"kms_token", "kms_ca"}
+    env = proc["environment"]
+    assert env["PERIMETRO_KMS_ADDR"].startswith("${PERIMETRO_KMS_ADDR:?")  # obrigatório
+    assert "PERIMETRO_KMS_ALLOW_HTTP" not in env and "PERIMETRO_ALLOW_LAB" not in env

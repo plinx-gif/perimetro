@@ -1,0 +1,30 @@
+# Opcional: KEK num KMS, o motor Transit do OpenBao ou do HashiCorp Vault (ADR 0041).
+#
+#   docker compose -f compose.yaml -f compose.kms.yaml up -d
+#
+# Só o processador (e o create-org, que corre no contentor dele) usa a KEK. Com o KMS,
+# a KEK nunca chega ao anfitrião do Perímetro: o processador pede ao KMS para embrulhar e
+# desembrulhar as DEK, com um token que o agente do OpenBao/Vault escreve e renova em
+# ../secrets/kms_token.txt. Passos completos em docs/operacao.md.
+#
+# A rede "perimetro-kms" é criada pelo operador e liga só o processador ao KMS: a zona
+# core continua sem saída para a Internet.
+services:
+  processor:
+    environment:
+      PERIMETRO_KMS_ADDR: ${PERIMETRO_KMS_ADDR:?endereço https do KMS}
+      PERIMETRO_KMS_KEY: ${PERIMETRO_KMS_KEY:-perimetro}
+      PERIMETRO_KMS_MOUNT: ${PERIMETRO_KMS_MOUNT:-transit}
+      PERIMETRO_KMS_TOKEN_FILE: /run/secrets/kms_token
+      PERIMETRO_KMS_CA_FILE: /run/secrets/kms_ca
+      PERIMETRO_KEK_ID: ${PERIMETRO_KMS_KEK_ID:-kms-1}
+    secrets: [kms_token, kms_ca]
+    networks: [perimetro-kms]
+
+networks:
+  perimetro-kms:
+    external: true
+
+secrets:
+  kms_token: {file: ../secrets/kms_token.txt}
+  kms_ca: {file: ../secrets/kms_ca.pem}

@@ -46,3 +46,4 @@ substitui-se por outra que a declare obsoleta.
 | [0038](0038-reteste-de-um-achado.md) | Re-testar um achado só: um scan normal ao nome do achado, com o resultado ligado ao achado | Aceite |
 | [0039](0039-prazos-e-resumo-mensal.md) | Prazos por prioridade visíveis em cada achado e resumo mensal pelos canais de alerta | Aceite |
 | [0040](0040-dominios-parecidos-e-fugas.md) | Domínios parecidos registados (só DNS) e contas em fugas de dados pelo HIBP, sem guardar emails | Aceite |
+| [0041](0041-kek-num-kms.md) | KEK no motor Transit do OpenBao ou do Vault, com passagem e rotação sem reescrever as provas | Aceite |

@@ -50,6 +50,49 @@ que estava em uso no dia do backup (ver rotação abaixo).
 4. Tirar a KEK anterior do processador. Guardar a antiga no cofre enquanto houver
    backups feitos com ela (90 dias).
 
+## KEK num KMS (OpenBao ou Vault)
+
+Opcional, recomendado em produção (ADR 0041). A KEK passa a viver no motor Transit do
+OpenBao (MPL-2.0) ou do HashiCorp Vault e nunca chega ao anfitrião do Perímetro.
+
+1. No KMS: ativar o Transit e criar a chave, derivada (a organização é o contexto):
+
+   ```bash
+   bao secrets enable transit
+   bao write -f transit/keys/perimetro type=aes256-gcm96 derived=true
+   ```
+
+2. Política só com o necessário, e um token para ela (de preferência emitido pelo agente
+   do OpenBao/Vault com AppRole, que o escreve e renova num ficheiro):
+
+   ```hcl
+   path "transit/encrypt/perimetro" { capabilities = ["update"] }
+   path "transit/decrypt/perimetro" { capabilities = ["update"] }
+   path "transit/rewrap/perimetro"  { capabilities = ["update"] }
+   ```
+
+3. Token em `secrets/kms_token.txt` (0640, grupo 10001) e a CA do certificado do KMS em
+   `secrets/kms_ca.pem` (se for de uma CA pública, a lista do sistema serve). Criar a
+   rede que liga o processador ao KMS (`docker network create perimetro-kms` e ligar o
+   KMS a ela) e definir `PERIMETRO_KMS_ADDR=https://...`.
+4. Passar as DEK da KEK local para o KMS, com a KEK antiga como anterior:
+
+   ```bash
+   docker compose -f compose.yaml -f compose.kms.yaml run --rm --no-deps \
+     -e PERIMETRO_KEK_PREVIOUS_FILE=/run/secrets/kek -e PERIMETRO_KEK_PREVIOUS_ID=kek-1 \
+     --entrypoint python processor -I -m perimetro.db.cli migrate-kms
+   ```
+
+   Corre como `perimetro_owner` (como o `rotate-kek`) e pode ser repetido. As provas
+   não são reescritas: só a DEK de cada organização muda de embrulho.
+5. Arrancar com o overlay: `docker compose -f compose.yaml -f compose.kms.yaml up -d`.
+   Guardar a KEK antiga no cofre enquanto houver backups feitos com ela (90 dias).
+
+Rotação: `bao write -f transit/keys/perimetro/rotate` e depois `perimetro.db.cli
+rewrap-kms` (mesmo comando do passo 4, sem as variáveis da KEK anterior). As DEK passam
+para a versão nova sem saírem do KMS. Com o KMS em baixo, o processador tenta de novo
+como faz com a BD; o resto do Perímetro continua a funcionar.
+
 ## Retenção
 
 Automática, de hora a hora, no orquestrador: provas de achados não vistos há 90 dias e

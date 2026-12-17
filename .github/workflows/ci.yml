@@ -38,10 +38,21 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # KMS de teste (ADR 0041): OpenBao em modo dev, só em memória, descartado com o
+      # runner. Prova o cliente do Transit contra o servidor real.
+      openbao:
+        image: openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+        env:
+          BAO_DEV_ROOT_TOKEN_ID: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          BAO_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+        ports:
+          - 8200:8200
     env:
       PERIMETRO_REQUIRE_DB: "1"
       PERIMETRO_REQUIRE_REDIS: "1"
       PERIMETRO_TEST_ADMIN_DSN: host=localhost port=5432 user=postgres dbname=postgres password=ci-${{ github.run_id }}-${{ github.run_attempt }}
+      PERIMETRO_TEST_KMS_ADDR: http://127.0.0.1:8200
+      PERIMETRO_TEST_KMS_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
