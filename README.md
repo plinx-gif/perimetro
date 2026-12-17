@@ -179,6 +179,7 @@ docker compose -f deploy/compose.yaml run --rm --entrypoint python processor \
 - [Modelo de ameaças](docs/threat-model.md)
 - [Decisões de arquitetura (ADR)](docs/adr/README.md)
 - [Pentest externo: âmbito, regras e laboratório](docs/pentest.md)
+- [Testar com um domínio real e grátis (deSEC)](docs/dominio-real.md)
 - [Shannon contra o laboratório, com modelo local](docs/shannon.md)
 - [ARTEX contra o laboratório (black-box), com modelo local](docs/artex.md)
 - [ARTEX: guia do zero para o dia seguinte](docs/artex-amanha.md)
