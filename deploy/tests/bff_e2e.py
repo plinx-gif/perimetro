@@ -291,9 +291,10 @@ def main() -> int:
     with httpx.Client(follow_redirects=False, timeout=30) as other:
         refused = login(other, "sem-mfa")
         check(
-            refused.headers.get("location") == "/?erro=login"
+            # Sem "mfa" no amr o BFF pede novo login com OTP (ADR 0044), sem sessão.
+            refused.headers.get("location") == "/?erro=mfa"
             and not set_cookies(refused, "__Host-perimetro_sessao"),
-            "utilizador sem MFA não recebe sessão",
+            "utilizador sem MFA não recebe sessão (pede login com OTP)",
         )
     with httpx.Client(follow_redirects=False, timeout=30) as other:
         login(other, "admin-b")
