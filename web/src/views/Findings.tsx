@@ -1,7 +1,69 @@
 import { useCallback } from "react";
 
-import { api, exportUrls, type Organization } from "../api";
+import { api, exportUrls, type Finding, type Organization } from "../api";
 import { useLoad } from "./useLoad";
+
+const TIERS = [
+  { id: "P1", name: "Urgente" },
+  { id: "P2", name: "Alta" },
+  { id: "P3", name: "Média" },
+  { id: "P4", name: "Baixa" },
+] as const;
+
+const ABERTOS = new Set(["aberto", "reaberto"]);
+
+const decimal = new Intl.NumberFormat("pt-PT", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+/** Barra segmentada em SVG: larguras por atributos (a CSP proíbe estilos inline). */
+function Barra({ counts, label }: { counts: { id: string; n: number }[]; label: string }) {
+  const total = counts.reduce((sum, c) => sum + c.n, 0);
+  const parts = counts.filter((c) => c.n > 0);
+  const gap = 0.4;
+  const usable = 100 - gap * Math.max(parts.length - 1, 0);
+  const rects = parts.map((c, i) => {
+    const before = parts.slice(0, i).reduce((sum, p) => sum + p.n, 0);
+    return { id: c.id, x: (usable * before) / total + gap * i, width: (usable * c.n) / total };
+  });
+  return (
+    <svg className="barra" viewBox="0 0 100 12" preserveAspectRatio="none" role="img" aria-label={label}>
+      {rects.map((r) => (
+        <rect key={r.id} className={`fundo-${r.id.toLowerCase()}`} x={r.x} y={0} width={r.width} height={12} />
+      ))}
+    </svg>
+  );
+}
+
+/** Número de achados em aberto e a distribuição por prioridade (barra segmentada). */
+function Resumo({ findings }: { findings: Finding[] }) {
+  const open = findings.filter((f) => ABERTOS.has(f.status));
+  const counts = TIERS.map((t) => ({ ...t, n: open.filter((f) => f.tier === t.id).length }));
+  const label = counts.map((c) => `${c.id} ${c.name}: ${String(c.n)}`).join(", ");
+  return (
+    <div className="resumo">
+      <p className="total">
+        <strong>{open.length}</strong>
+        <span>{open.length === 1 ? "achado em aberto" : "achados em aberto"}</span>
+      </p>
+      <div>
+        <Barra counts={counts} label={`Por prioridade: ${label}`} />
+        <ul className="legenda" aria-hidden="true">
+          {counts.map((c) => (
+            <li key={c.id}>
+              <span className={`prio prio-${c.id.toLowerCase()}`}>
+                {c.id}
+                <span className="nome">{c.name}</span>
+              </span>
+              <span className="valor">{c.n}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
 
 interface Props {
   org: Organization;
@@ -20,6 +82,7 @@ export function Findings({ org, onUnauthorized }: Props) {
         Ordenados por prioridade: primeiro o que está na lista KEV da CISA, depois a
         probabilidade de exploração (EPSS) e a gravidade (CVSS).
       </p>
+      {data && data.length > 0 && <Resumo findings={data} />}
       <div className="linha">
         <a className="botao" href={urls.csv} download>
           Exportar CSV
@@ -30,7 +93,8 @@ export function Findings({ org, onUnauthorized }: Props) {
         <a className="botao" href={urls.executive} download>
           Relatório executivo (PDF)
         </a>
-        <button type="button" onClick={reload}>
+        <span className="espaco" />
+        <button type="button" className="texto" onClick={reload}>
           Recarregar
         </button>
       </div>
@@ -43,7 +107,7 @@ export function Findings({ org, onUnauthorized }: Props) {
         <thead>
           <tr>
             <th>Prioridade</th>
-            <th>Pontuação</th>
+            <th className="num">Pontuação</th>
             <th>CVE ou regra</th>
             <th>Confiança</th>
             <th>Estado</th>
@@ -51,9 +115,11 @@ export function Findings({ org, onUnauthorized }: Props) {
         </thead>
         <tbody>
           {data?.map((f) => (
-            <tr key={f.id} className={`prio-${f.tier.toLowerCase()}`}>
-              <td>{f.tier}</td>
-              <td className="mono">{f.score.toFixed(1)}</td>
+            <tr key={f.id}>
+              <td>
+                <span className={`prio prio-${f.tier.toLowerCase()}`}>{f.tier}</span>
+              </td>
+              <td className="num mono">{decimal.format(f.score)}</td>
               <td className="mono">{f.cve ?? f.rule ?? "—"}</td>
               <td>{f.confidence}</td>
               <td>{f.status.replace("_", " ")}</td>

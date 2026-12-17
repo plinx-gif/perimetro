@@ -1,6 +1,7 @@
 # ADR 0022: Identidade visual dos relatórios com fontes embutidas
 
-- Estado: Aceite (15/12/2026). Altera a ADR 0012 no ponto das fontes.
+- Estado: Aceite (15/12/2026). Altera a ADR 0012 no ponto das fontes. O ponto 4 e a
+  JetBrains Mono foram substituídos pela ADR 0032.
 
 ## Contexto
 Os PDF usavam as quatro fontes base do PDF (Helvetica e Courier), sem cor nem

@@ -30,9 +30,13 @@ PINNED: dict[str, tuple[str, str]] = {
         "IBMPlexSans-SemiBold",
         "c51119b25f4a296da2b66edf3201b9aa1735091ed7efc1fca0313346f3851a4d",
     ),
-    "JetBrainsMono-Regular.ttf": (
-        "JetBrainsMono-Regular",
-        "a0bf60ef0f83c5ed4d7a75d45838548b1f6873372dfac88f71804491898d138f",
+    "IBMPlexSerif-SemiBold.ttf": (
+        "IBMPlexSerif-SemiBold",
+        "857edeaaff0f3913f4dfaf6bc0e9c89ef73e475429cf63d6a3cb5d1022a213d5",
+    ),
+    "IBMPlexMono-Regular.ttf": (
+        "IBMPlexMono",
+        "7c6fbddca4b700be918f5f6183d9bd4464fa427fe435f0b480d77fe2bb8c5a43",
     ),
 }
 

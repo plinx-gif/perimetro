@@ -20,9 +20,10 @@ FONT_DIR = Path(ttf.__file__).parent / "fonts"
 def test_every_font_is_pinned_and_licensed() -> None:
     files = {p.name for p in FONT_DIR.glob("*.ttf")}
     assert files == set(ttf.PINNED)
-    for name in ("OFL-IBMPlexSans.txt", "OFL-JetBrainsMono.txt"):
-        text = (FONT_DIR / name).read_text(encoding="utf-8")
-        assert "SIL OPEN FONT LICENSE Version 1.1" in text
+    # Uma só licença: as quatro fontes são da família IBM Plex, do mesmo commit.
+    text = (FONT_DIR / "OFL-IBMPlex.txt").read_text(encoding="utf-8")
+    assert "SIL OPEN FONT LICENSE Version 1.1" in text
+    assert {p.name for p in FONT_DIR.glob("OFL-*.txt")} == {"OFL-IBMPlex.txt"}
     readme = (FONT_DIR / "README.md").read_text(encoding="utf-8")
     for _, digest in ttf.PINNED.values():
         assert digest in readme
@@ -30,14 +31,16 @@ def test_every_font_is_pinned_and_licensed() -> None:
 
 def test_metrics_match_the_font_files() -> None:
     # Valores conferidos com o fontTools sobre os mesmos ficheiros.
-    regular, semibold, mono = FONTS["F1"], FONTS["F2"], FONTS["F3"]
+    regular, semibold, mono, serif = FONTS["F1"], FONTS["F2"], FONTS["F3"], FONTS["F4"]
     assert regular.widths[:10] == (236, 284, 419, 713, 598, 927, 694, 242, 335, 335)
     assert regular.width(b"Hello", 10) == pytest.approx(23.6)
     assert semibold.width(b"Hello", 10) == pytest.approx(24.28)
     assert (regular.ascent, regular.descent, regular.cap_height) == (1025, -275, 698)
-    assert mono.fixed_pitch and not regular.fixed_pitch
-    assert set(mono.widths) == {600}
-    # Todos os caracteres WinAnsi têm glifo próprio nas três fontes (nenhum cai no
+    assert mono.fixed_pitch and not regular.fixed_pitch and not serif.fixed_pitch
+    # Plex Mono: tudo a 600/1000 em, menos o hífen condicional (U+00AD), que não ocupa.
+    assert set(mono.widths) == {0, 600}
+    assert [i + 32 for i, w in enumerate(mono.widths) if w == 0] == [0xAD]
+    # Todos os caracteres WinAnsi têm glifo próprio nas quatro fontes (nenhum cai no
     # .notdef, o glifo 0).
     winansi = [bytes([c]).decode("cp1252", "ignore") for c in range(0x20, 0x100)]
     for font in FONTS.values():
@@ -113,7 +116,8 @@ def test_fonts_are_embedded_for_poppler(tmp_path: Path) -> None:
     assert {line[0] for line in lines} == {
         "IBMPlexSans",
         "IBMPlexSans-SemiBold",
-        "JetBrainsMono-Regular",
+        "IBMPlexSerif-SemiBold",
+        "IBMPlexMono",
     }
     # Colunas: nome, tipo, codificação, embutida, subconjunto, ToUnicode, id.
     assert all(

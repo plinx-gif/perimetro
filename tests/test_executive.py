@@ -130,10 +130,8 @@ def test_group_takes_the_worst_priority_of_its_findings() -> None:
 
 
 def test_action_texts() -> None:
-    assert action_text(finding()) == (
-        "Atualizar PAN-OS para uma versão corrigida (CVE-2024-3400): exploração "
-        "confirmada (lista KEV da CISA)"
-    )
+    # A exploração confirmada (KEV) é uma etiqueta do grupo, não parte da frase.
+    assert action_text(finding()) == "Atualizar PAN-OS para uma versão corrigida (CVE-2024-3400)"
     assert action_text(finding(kev=False, product="")) == (
         "Aplicar a correção do fornecedor (CVE-2024-3400)"
     )
@@ -166,16 +164,20 @@ def test_report_content() -> None:
             )
         )
     )
-    assert "Relatório executivo" in text and "Organização: Exemplo, Lda." in text
+    assert "Relatório executivo" in text and "Exemplo, Lda." in text
+    assert "15 de dezembro de 2026, 10:00 UTC" in text
     assert "Há problemas P1" in text
-    assert "Problemas em aberto: 2 (P1: 1 · P2: 0 · P3: 1 · P4: 0)" in text
-    assert "lista KEV da CISA): 1" in text
-    assert "Ativos com problemas em aberto: 1 de 12 analisados" in text
-    assert "corrigidos nos últimos 30 dias: 3" in text
-    assert "1. [P1] Atualizar PAN-OS" in text
-    assert "2. [P3] Bloquear o acesso a /.git" in text
+    assert "problemas em aberto\nem 1 de 12 ativos analisados" in text
+    # Distribuição por prioridade: rótulo, nome e contagem de cada uma.
+    assert "P1\nUrgente\n1\nP2\nAlta\n0\nP3\nMédia\n1\nP4\nBaixa\n0" in text
+    assert "1 problema está na lista KEV da CISA" in text
+    assert "Nos últimos 30 dias foram corrigidos 3 problemas." in text
+    assert "1\nP1\nAtualizar PAN-OS" in text
+    assert "2\nP3\nBloquear o acesso a /.git" in text
     assert "Onde: vpn.exemplo.pt:443" in text
-    assert re.search(r"2026-12-14 10:00\s+exemplo\.pt\s+2\s+0\s+1", text)
+    assert "Exploração confirmada (lista KEV)" in text
+    # Gráfico de evolução: do mais antigo para o mais recente, com os valores escritos.
+    assert "5 + 1\n0\n7 dez\nexemplo.pt\n2\n1\n14 dez\nexemplo.pt" in text
 
 
 def test_empty_report() -> None:
@@ -253,8 +255,8 @@ def test_readable_by_poppler(tmp_path: Path) -> None:
     )
     assert b"Error" not in result.stderr
     text = result.stdout.decode("utf-8")
-    assert "Organização: Organização Ótima" in text
-    assert "02. AS 10 AÇÕES PRINCIPAIS" in text
+    assert re.search(r"Organização\s+Organização Ótima", text)
+    assert "O que corrigir primeiro" in text
 
 
 # --- Com a BD real ------------------------------------------------------------------
