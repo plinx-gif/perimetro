@@ -148,6 +148,20 @@ O laboratório está explicado em [docs/laboratorio.md](docs/laboratorio.md). Ba
 
 ## Instalação (auto-alojada)
 
+Num servidor Linux com Docker, com um nome DNS a apontar para ele:
+
+```bash
+sudo deploy/scripts/instalar.sh --site perimetro.empresa.pt --email ti@empresa.pt
+```
+
+O instalador gera os segredos, arranca tudo com um Keycloak incluído (OTP obrigatório) e
+cria o primeiro administrador. O painel abre num assistente que leva do domínio ao
+primeiro relatório. Detalhes, tempos e o que o modo simples deixa de fora em
+[docs/instalacao-rapida.md](docs/instalacao-rapida.md).
+
+<details>
+<summary>Instalação manual, com um IdP próprio</summary>
+
 É preciso um IdP OIDC com MFA e um cliente confidencial para o painel. A configuração de
 referência para Keycloak está em [docs/idp.md](docs/idp.md).
 
@@ -173,8 +187,11 @@ docker compose -f deploy/compose.yaml run --rm --entrypoint python processor \
   -I -m perimetro.db.cli add-member "<org_id>" "$PERIMETRO_OIDC_ISSUER" "<sub>" viewer
 ```
 
+</details>
+
 ## Documentação
 
+- [Instalação rápida](docs/instalacao-rapida.md)
 - [Plano de fases](docs/fases.md)
 - [Modelo de ameaças](docs/threat-model.md)
 - [Decisões de arquitetura (ADR)](docs/adr/README.md)

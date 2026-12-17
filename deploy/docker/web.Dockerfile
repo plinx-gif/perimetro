@@ -23,7 +23,7 @@ RUN cp /usr/bin/caddy /usr/bin/caddy.novo \
     && mv /usr/bin/caddy.novo /usr/bin/caddy \
     && chmod 0755 /usr/bin/caddy \
     && find / -xdev -perm /6000 -type f -exec chmod a-s {} + \
-    && mkdir -p /etc/caddy/tls.d \
+    && mkdir -p /etc/caddy/tls.d /etc/caddy/idp.d \
     && addgroup -g 10004 -S caddy-perimetro \
     && adduser -u 10004 -S -G caddy-perimetro -H -s /sbin/nologin caddy-perimetro
 COPY deploy/caddy/Caddyfile /etc/caddy/Caddyfile

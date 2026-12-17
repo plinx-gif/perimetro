@@ -49,3 +49,4 @@ substitui-se por outra que a declare obsoleta.
 | [0041](0041-kek-num-kms.md) | KEK no motor Transit do OpenBao ou do Vault, com passagem e rotação sem reescrever as provas | Aceite |
 | [0042](0042-ipv6-na-zona-de-scan.md) | IPv6 na zona de scan: prefixo ULA fixo, pares de egress por família e as mesmas regras do IPv4 | Aceite |
 | [0043](0043-assinatura-sem-chave.md) | Assinatura das imagens sem chave (Sigstore, Fulcio e Rekor) com identidade exata do workflow, além da chave do projeto | Aceite |
+| [0044](0044-instalacao-rapida-e-idp-incluido.md) | Instalação rápida num comando, Keycloak incluído com OTP obrigatório e assistente do primeiro scan | Aceite |
