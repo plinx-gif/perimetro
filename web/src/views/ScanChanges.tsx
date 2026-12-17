@@ -53,7 +53,7 @@ export function ScanChanges({ org, scan, onUnauthorized }: Props) {
                 <td>{c.tier}</td>
                 <td>{c.cve ?? c.rule ?? "—"}</td>
                 <td>
-                  {c.port === null ? c.hostname : `${c.hostname}:${c.port}`}
+                  {c.port === null ? c.hostname : `${c.hostname}:${String(c.port)}`}
                 </td>
               </tr>
             ))}
