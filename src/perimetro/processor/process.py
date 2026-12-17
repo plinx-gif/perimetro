@@ -50,7 +50,7 @@ from perimetro.intel.scoring import (
     prioritize,
 )
 from perimetro.intel.store import CveIntel
-from perimetro.scanners import protection
+from perimetro.scanners import exposed, protection
 from perimetro.scanners import secrets as js_secrets
 from perimetro.scanners.jsonl_parsers import (
     ExposedSecret,
@@ -319,6 +319,34 @@ class _Writer:
                 Confidence.POTENTIAL,
             )
 
+    def exposed_service(
+        self, target: m.Target, service_id: uuid.UUID, port: int, service: str, product: str
+    ) -> None:
+        """Serviço não-HTTP que não devia estar aberto à Internet (ADR 0049)."""
+        found = exposed.classify(port, service, product)
+        if found is None:
+            return
+        tier = found.service.tier
+        priority = Priority(
+            tier=tier,
+            score=exposed.SCORE[tier] if found.identified else exposed.SCORE[tier] - 10,
+            deadline_days=TIER_DEADLINE_DAYS[tier],
+            needs_confirmation=not found.identified,
+            rationale=tuple(exposed.rationale(found, port, product)),
+        )
+        dedup = exposed.dedup_key(self.org, target.hostname, target.ip, port, found.service.key)
+        self._upsert(
+            service_id,
+            dedup,
+            None,
+            found.service.rule,
+            priority,
+            CveIntel(),
+            None,
+            "nmap",
+            Confidence.DETECTED if found.identified else Confidence.POTENTIAL,
+        )
+
     def js_exposure(
         self, target: m.Target, asset: uuid.UUID, item: ExposedSecret | ExposedSourceMap
     ) -> None:
@@ -496,6 +524,7 @@ def _apply(writer: _Writer, tool: m.Tool, target: m.Target, raw: bytes) -> None:
                 text = edge.service_text(svc.product, svc.version, svc.cpes)
                 writer.edge_product(target, service_id, svc.port, text, "nmap")
                 writer.eol_products(target, service_id, svc.port, text, "nmap")
+                writer.exposed_service(target, service_id, svc.port, svc.service, svc.product)
     elif tool is m.Tool.HTTPX:
         now = datetime.now(UTC)
         for obs in parse_httpx(raw, target.ip):

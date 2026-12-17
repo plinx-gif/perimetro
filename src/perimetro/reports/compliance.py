@@ -28,6 +28,7 @@ ISO = {
     "A.8.12": "Prevenção de fuga de dados",
     "A.8.20": "Segurança de redes",
     "A.8.21": "Segurança dos serviços de rede",
+    "A.8.22": "Segregação de redes",
     "A.8.24": "Utilização de criptografia",
     "A.8.25": "Ciclo de vida de desenvolvimento seguro",
 }
@@ -81,6 +82,8 @@ _BY_RULE: dict[str, Mapping] = {
     "origem-exposta": Mapping(("A.8.20", "A.8.21", "A.8.9"), ("a", "g")),
 }
 _BY_PREFIX: tuple[tuple[str, Mapping], ...] = (
+    # Serviços que não deviam estar abertos (ADR 0049): segurança e segregação de redes.
+    ("servico-exposto-", Mapping(("A.8.20", "A.8.21", "A.8.22"), ("a", "g"))),
     ("segredo-", Mapping(("A.5.17", "A.8.12", "A.8.25"), ("i", "e"))),
     ("dns-spf-", Mapping(("A.5.14", "A.8.21"), ("j", "g"))),
     ("dns-dmarc-", Mapping(("A.5.14", "A.8.21"), ("j", "g"))),

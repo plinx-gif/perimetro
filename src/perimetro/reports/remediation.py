@@ -238,6 +238,30 @@ _SECRET = Remedy(
     ),
 )
 
+# Serviços que não deviam estar abertos à Internet (ADR 0049). O comando depende do
+# serviço e de onde corre, por isso a receita é a regra de firewall e o bind, em geral.
+_EXPOSED = Remedy(
+    "Fechar o serviço de {host} à Internet",
+    (
+        _r(
+            "geral",
+            "1. Se o serviço não precisa de ser público, ponha-o a escutar só na rede "
+            "interna (bind 127.0.0.1 ou o IP privado), não em 0.0.0.0.\n"
+            "2. Bloqueie a porta na firewall do servidor ou do fornecedor de cloud "
+            "(security group) e permita só os IP de quem administra, de preferência "
+            "através de VPN.\n"
+            "3. Confirme que o serviço exige autenticação, mesmo na rede interna.\n"
+            "4. Veja nos registos do serviço se houve acessos de IP desconhecidos.\n\n"
+            "# nftables: só a VPN (10.8.0.0/24 no exemplo) chega à porta <porta>\n"
+            "nft add rule inet filter input ip saddr != 10.8.0.0/24 tcp dport <porta> drop\n"
+            "# ufw (Ubuntu)\n"
+            "ufw deny <porta>/tcp\n"
+            "# Docker: publicar só em localhost, por exemplo -p 127.0.0.1:6379:6379",
+        ),
+    ),
+    "O Perímetro só viu a porta aberta; não tentou autenticar-se nem ler dados.",
+)
+
 _ORIGIN = Remedy(
     "Aceitar ligações à origem de {host} só a partir da CDN ou WAF",
     (
@@ -547,7 +571,10 @@ _BY_RULE: dict[str, Remedy] = {
     "produto_borda_kev": _KEV,
     "produto_kev": _KEV,
 }
-_BY_PREFIX: tuple[tuple[str, Remedy], ...] = (("segredo-", _SECRET),)
+_BY_PREFIX: tuple[tuple[str, Remedy], ...] = (
+    ("segredo-", _SECRET),
+    ("servico-exposto-", _EXPOSED),
+)
 
 KNOWN_RULES = frozenset(_BY_RULE)
 

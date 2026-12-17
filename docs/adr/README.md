@@ -54,3 +54,4 @@ substitui-se por outra que a declare obsoleta.
 | [0046](0046-correcoes-prontas-e-resumo-semanal.md) | Correção pronta por achado (Caddy, nginx, Apache, DNS) validada com servidores reais; resumo semanal com três ações | Aceite |
 | [0047](0047-expiracao-e-fim-de-vida.md) | Expiração do domínio por RDAP, aviso escalonado do certificado e software em fim de vida com catálogo fixo do endoflife.date | Aceite |
 | [0048](0048-corpus-de-regressao-e-integridade.md) | Corpus de regressão das deteções, catálogo de RLS para tabelas futuras e templates nuclei verificados por SHA-256 | Aceite |
+| [0049](0049-servicos-nao-http-expostos.md) | Serviços não-HTTP que não deviam estar abertos à Internet: catálogo de 19, portas acrescentadas ao nmap, correção e controlos | Aceite |

@@ -90,7 +90,7 @@ um passo, uma ADR, testes, CI e CodeQL verdes.
 | 6.3 | Comando de correção pronto por achado (Caddy, nginx, Apache, DNS) e resumo semanal com três ações | Feito (ADR 0046). Receitas validadas no CI com Caddy, nginx e Apache reais; testes do resumo com BD real |
 | 6.4 | Expiração do domínio (RDAP) e do certificado com aviso antecipado; software em fim de vida (dados do endoflife.date, offline) | Feito (ADR 0047). Testes com respostas RDAP simuladas e BD real, catálogo regenerado no teste; E2E do lab espera o fim de vida |
 | 6.5 | Corpus de regressão das deteções no CI; teste que falha se uma tabela não tiver RLS; templates do nuclei fixos por hash do conteúdo | Feito (ADR 0048). 8 casos no corpus (serviços e DNS); catálogo do PostgreSQL verificado; SHA-256 dos templates na build |
-| 6.6 | Serviços não-HTTP que não deviam estar na Internet (Redis, MongoDB, Docker API, etcd, kubelet, Elasticsearch, RDP, SMB e afins) | Testes do parser e com BD real |
+| 6.6 | Serviços não-HTTP que não deviam estar na Internet (Redis, MongoDB, Docker API, etcd, kubelet, Elasticsearch, RDP, SMB e afins) | Feito (ADR 0049). Catálogo de 19 serviços; portas do catálogo acrescentadas ao nmap; caso no corpus |
 | 6.7 | Fila durável (mensagens só saem depois de tratadas; scans parados retomam) e break-glass da chave mestra com Shamir | Testes com Redis real (consumidor morto a meio) e de reconstituição |
 
 ## Rastreabilidade das 8 lacunas da revisão red team

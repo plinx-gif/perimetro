@@ -244,6 +244,11 @@ def action_text(f: OpenFinding) -> str:
             "Revogar a chave exposta no código público do site, criar uma nova e usá-la "
             "só no servidor"
         )
+    if rule.startswith("servico-exposto-"):  # ADR 0049
+        return (
+            "Fechar à Internet o serviço interno exposto (firewall e bind à rede interna) "
+            "e dar acesso só por VPN"
+        )
     return RULE_ACTIONS.get(rule, f"Rever e corrigir: {rule or 'achado sem regra'}")
 
 
