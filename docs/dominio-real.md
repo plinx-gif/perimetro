@@ -10,17 +10,22 @@ sudo bash deploy/lab/tudo.sh DOMINIO
 
 ## O que precisas antes
 
-1. **Um domínio grátis com o DNS no deSEC.** Os nomes `dedyn.io` do deSEC estão
-   suspensos desde dezembro de 2026. O is-a.dev não serve: só aceita delegar (NS) para
-   serviços SaaS e diz explicitamente que não aceita para o deSEC; sem delegação, cada
-   alteração seria um PR revisto à mão (24 a 72 h). Alternativa que funciona:
-   - Regista um nome no **DigitalPlat FreeDomain** (<https://dash.domain.digitalplat.org/>),
-     por exemplo `perimetro-demo.dpdns.org`. É grátis (1 domínio por conta), mas pede
-     nome, telefone e morada verdadeiros para o WHOIS.
-   - Nos servidores de nomes (NS) do domínio, põe `ns1.desec.io` e `ns2.desec.org`.
-2. **Conta deSEC** (<https://desec.io>): "Configure your own domain (Managed DNS)" com o
-   domínio exato do passo 1. Depois, no painel do deSEC, cria um token de API com
-   validade curta (1 dia chega). Não o guardes em ficheiro: o script pede-o.
+1. **Um domínio grátis.** Os nomes `dedyn.io` do deSEC estão suspensos desde dezembro
+   de 2026, e o is-a.dev não aceita delegar o DNS para o deSEC. Duas opções sem pagar:
+   - **A: DigitalPlat FreeDomain + deSEC (tudo automático).** Em
+     <https://dash.domain.digitalplat.org/>, faz a verificação (KYC) com a conta do GitHub
+     e dá uma estrela ao repositório `DigitalPlatDev/FreeDomain`: é isso que desbloqueia o
+     registo grátis. **Não compres "slots".** Regista, por exemplo,
+     `perimetro-demo.dpdns.org` com os NS `ns1.desec.io` e `ns2.desec.org`. Depois, em
+     <https://desec.io>, cria a conta com "Configure your own domain (Managed DNS)" e esse
+     domínio, e cria um token de API com validade curta. Há relatos de a verificação do
+     GitHub ficar presa; se acontecer, usa a opção B.
+   - **B: FreeDNS (afraid.org), semi-automático.** Conta grátis em
+     <https://freedns.afraid.org>, e um subdomínio num dos domínios partilhados (por
+     exemplo `perimetro-demo.mooo.com`). Não há API para TXT: quando o script pedir o
+     token, carrega só em Enter, e ele mostra os registos a criar em cada fase e espera
+     que carregues em Enter. O FreeDNS não suporta CAA, por isso esse achado fica.
+2. **Só na opção A:** o token do deSEC. Não o guardes em ficheiro: o script pede-o.
 3. **A VM Mint** do [mint.md](mint.md) com o repositório clonado. Se ainda não construíste
    as imagens, o script fá-lo (a primeira vez demora).
 
@@ -42,7 +47,8 @@ O script pede o token (não aparece no ecrã, só fica na memória do processo) 
 | 5 | Espera outra vez e faz o scan "depois" |
 | 6 | Mostra o que foi corrigido e guarda CSV e os dois PDF em `~/perimetro-resultados/<data>/antes` e `/depois` |
 
-Demora uns 20 minutos, a maior parte em esperas de DNS.
+Demora uns 20 minutos, a maior parte em esperas de DNS. Na opção B, a correção do passo 4
+é feita por ti no painel do FreeDNS quando o script a mostrar.
 
 O que deves ver: no "antes", `dns-spf-permissivo` (P2), `dns-dmarc-sem-protecao` (P3),
 `dns-dmarc-sem-relatorios` (P4), `dns-caa-em-falta` (P4) e `dns-cname-pendente` (P3); se

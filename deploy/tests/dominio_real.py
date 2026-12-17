@@ -231,10 +231,14 @@ def scan(name: str, names: list[str]) -> None:
 # --- deSEC ---------------------------------------------------------------------------
 
 
-def _desec_client() -> httpx.Client:
-    print("Token da API do deSEC (não aparece no ecrã e não fica gravado):")
+def _desec_client(*, manual_ok: bool = False) -> httpx.Client | None:
+    print("Token da API do deSEC (não aparece no ecrã e não fica gravado).")
+    if manual_ok:
+        print("Sem deSEC (outro serviço de DNS)? Carrega só em Enter: mostro os registos.")
     secret = getpass.getpass("> ").strip()
     if not secret:
+        if manual_ok:
+            return None
         raise SystemExit("Sem token.")
     return httpx.Client(
         base_url=os.environ.get("PERIMETRO_DESEC_URL", DESEC),
@@ -244,7 +248,9 @@ def _desec_client() -> httpx.Client:
     )
 
 
-def _desec_check(dc: httpx.Client, name: str) -> None:
+def _desec_check(dc: httpx.Client | None, name: str) -> None:
+    if dc is None:
+        return
     r = dc.get(f"/domains/{name}/")
     if r.status_code == 200:
         return
@@ -255,7 +261,13 @@ def _desec_check(dc: httpx.Client, name: str) -> None:
     raise SystemExit(f"deSEC respondeu {r.status_code}: {r.text[:300]}")
 
 
-def _desec_patch(dc: httpx.Client, name: str, rrsets: list[dict[str, Any]]) -> None:
+def _desec_patch(dc: httpx.Client | None, name: str, rrsets: list[dict[str, Any]]) -> None:
+    if dc is None:
+        print("\nNo teu serviço de DNS, cria, altera ou apaga estes registos (TTL o mais baixo")
+        print("que o serviço deixar; os TXT sem aspas, a não ser que o serviço as peça):")
+        _show(rrsets, name)
+        input("Enter quando estiverem feitos... ")
+        return
     r = dc.patch(f"/domains/{name}/rrsets/", json=rrsets)
     if r.status_code != 200:
         raise SystemExit(f"deSEC recusou os registos ({r.status_code}): {r.text[:500]}")
@@ -264,7 +276,8 @@ def _desec_patch(dc: httpx.Client, name: str, rrsets: list[dict[str, Any]]) -> N
 def _show(rrsets: list[dict[str, Any]], name: str) -> None:
     for rr in rrsets:
         host = f"{rr['subname']}.{name}" if rr["subname"] else name
-        value = ", ".join(rr["records"]) if rr["records"] else "(apagado)"
+        shown = [v[1:-1] if rr["type"] == "TXT" and v.startswith('"') else v for v in rr["records"]]
+        value = ", ".join(shown) if shown else "(apagar)"
         print(f"  {rr['type']:<5} {host}  {value}")
 
 
@@ -278,11 +291,13 @@ def tudo(name: str) -> None:
     wait_api()
     out = _base_dir()
     hosts = _hosts(name, ("antigo",))
-    with _desec_client() as dc, httpx.Client(base_url=API, timeout=30) as c:
+    dc = _desec_client(manual_ok=True)
+    with httpx.Client(base_url=API, timeout=30) as c:
         _desec_check(dc, name)
-        print(f"\n1/6  deSEC: registos do 'antes' em {name}")
+        print(f"\n1/6  DNS: registos do 'antes' em {name}")
         _desec_patch(dc, name, ANTES)
-        _show(ANTES, name)
+        if dc is not None:
+            _show(ANTES, name)
 
         print("\n2/6  Perímetro: registar e verificar o domínio")
         d = _ensure_domain(c, org, name)
@@ -291,7 +306,7 @@ def tudo(name: str) -> None:
             value = f'"{d["txt_record_value"]}"'
             txt = [{"subname": subname, "type": "TXT", "ttl": TTL, "records": [value]}]
             _desec_patch(dc, name, txt)
-            print(f"  TXT {d['txt_record_name']} publicado")
+            print(f"  TXT {d['txt_record_name']} pedido")
             _wait_verified(c, org, d)
         else:
             print("  já estava verificado")
@@ -300,13 +315,16 @@ def tudo(name: str) -> None:
         print("\n3/6  Scan 'antes'")
         _run_scan(c, org, name, hosts, out / "antes")
 
-        print(f"\n4/6  deSEC: correção em {name}")
+        print(f"\n4/6  DNS: correção em {name}")
         _desec_patch(dc, name, DEPOIS)
-        _show(DEPOIS, name)
+        if dc is not None:
+            _show(DEPOIS, name)
 
         _pause(CACHE_WAIT, "o resolver do Perímetro ainda tem as respostas do 'antes'")
         print("\n5/6  Scan 'depois'")
         _run_scan(c, org, name, hosts, out / "depois")
+    if dc is not None:
+        dc.close()
 
     print(
         "\n6/6  Pronto. Relatórios em:\n"
@@ -316,7 +334,10 @@ def tudo(name: str) -> None:
 
 
 def limpar(name: str) -> None:
-    with _desec_client() as dc:
+    dc = _desec_client()
+    if dc is None:  # sem manual_ok, nunca acontece
+        raise SystemExit("Sem token.")
+    with dc:
         _desec_check(dc, name)
         existing = dc.get(f"/domains/{name}/rrsets/")
         existing.raise_for_status()
