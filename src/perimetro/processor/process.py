@@ -49,6 +49,7 @@ from perimetro.intel.scoring import (
     prioritize,
 )
 from perimetro.intel.store import CveIntel
+from perimetro.scanners import protection
 from perimetro.scanners import secrets as js_secrets
 from perimetro.scanners.jsonl_parsers import (
     ExposedSecret,
@@ -193,6 +194,8 @@ class _Writer:
         self.findings: list[tuple[uuid.UUID, bytes]] = []
         self._kev: tuple[str | None, tuple[KevRecord, ...]] | None = None
         self.today = datetime.now(UTC).date()
+        # Respostas do httpx de todos os alvos do passo: a origem exposta compara-as.
+        self.web_seen: list[tuple[m.Target, uuid.UUID, protection.Seen]] = []
 
     def kev(self) -> tuple[str | None, tuple[KevRecord, ...]]:
         if self._kev is None:
@@ -321,6 +324,34 @@ class _Writer:
         key = (self.org, target.hostname, target.ip, item.port, rule, ident, "jsscan")
         self._store(service_id, key, None, rule, priority, CveIntel(), None, evidence, "jsscan")
 
+    def exposed_origins(self) -> None:
+        """Origem acessível sem o CDN/WAF do mesmo site (ADR 0036)."""
+        where = {(s.hostname, s.obs.ip, s.obs.port): (t, a) for t, a, s in self.web_seen}
+        for found in protection.exposed_origins(s for _, _, s in self.web_seen):
+            origin = found.origin
+            target, asset = where[(origin.hostname, origin.obs.ip, origin.obs.port)]
+            service_id = self.service(asset, origin.obs.port, authoritative=False)
+            priority = Priority(
+                protection.TIER,
+                protection.SCORE,
+                protection.DEADLINE_DAYS,
+                True,  # pede confirmação
+                protection.rationale(found),
+            )
+            key = (self.org, target.hostname, target.ip, origin.obs.port, protection.RULE, "httpx")
+            dedup = hashlib.sha256("|".join(map(str, key)).encode()).hexdigest()
+            self._upsert(
+                service_id,
+                dedup,
+                None,
+                protection.RULE,
+                priority,
+                CveIntel(),
+                None,
+                "httpx",
+                Confidence.POTENTIAL,
+            )
+
     def web_issue(self, target: m.Target, asset: uuid.UUID, port: int, issue: WebIssue) -> None:
         """Achado de TLS ou cabeçalhos HTTP, produzido pelo httpx."""
         service_id = self.service(asset, port)
@@ -447,6 +478,7 @@ def _apply(writer: _Writer, tool: m.Tool, target: m.Target, raw: bytes) -> None:
             writer.edge_product(target, service_id, obs.port, text, "httpx")
             for issue in evaluate(obs, target.hostname, now):
                 writer.web_issue(target, asset, obs.port, issue)
+            writer.web_seen.append((target, asset, protection.Seen(target.hostname, obs)))
     elif tool is m.Tool.NUCLEI:
         for match in parse_nuclei(raw, target.ip):
             if match.severity != "info":  # informativos não são achados
@@ -607,6 +639,8 @@ def _process(  # noqa: PLR0913, PLR0917
                         "VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
                         (org, job, message.tool.value, target.hostname, target.ip),
                     )
+            if message.tool is m.Tool.HTTPX:
+                writer.exposed_origins()
             if writer.findings:
                 cipher = tenant_cipher(conn, master, org)
                 for finding_id, evidence in writer.findings:

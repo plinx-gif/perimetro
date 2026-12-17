@@ -41,6 +41,9 @@ a gravidade. Cada achado traz uma explicação curta do porquê da prioridade.
 10. O jsscan lê o JavaScript e os source maps do próprio site à procura de chaves de API
     (Stripe, AWS, GitHub, Slack e outras). O valor nunca sai do worker e nunca é testado
     no fornecedor: o achado mostra só onde está e uma amostra (ADR 0035).
+11. Quando um site está atrás de um CDN ou WAF (Cloudflare, Sucuri, Imperva...) e outro
+    nome do domínio serve o mesmo site diretamente, a origem fica marcada como exposta:
+    quem lá chegar contorna a proteção (ADR 0036).
 
 ## Segurança
 

@@ -75,8 +75,10 @@ RULE_ACTIONS = {
     "dns-mta-sts-em-falta": "Publicar MTA-STS e TLS-RPT para obrigar a entrega de email com TLS",
     "dns-dnssec-inativo": "Ativar o DNSSEC no fornecedor de DNS",
     "dns-caa-em-falta": "Publicar CAA com as autoridades de certificação usadas",
-    # Código público do site (ADR 0035).
+    # Código público do site (ADR 0035) e proteção à frente do site (ADR 0036).
     "source-map-exposto": "Deixar de publicar os source maps (.map) em produção",
+    "origem-exposta": "Fechar a origem do site a tudo o que não seja o CDN/WAF e mudar o IP "
+    "se já foi público",
 }
 
 _OPEN_QUERY = """

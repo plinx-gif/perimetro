@@ -40,3 +40,4 @@ substitui-se por outra que a declare obsoleta.
 | [0033](0033-kev-e-epss-em-producao.md) | KEV e EPSS em produção, equipamento de borda cruzado com o KEV e alertas sem scan | Aceite |
 | [0034](0034-dns-email-e-takeover.md) | DNS, email (SPF, DMARC, DKIM, MTA-STS), DNSSEC, CAA e subdomain takeover como achados do domínio | Aceite |
 | [0035](0035-segredos-no-codigo-publico.md) | jsscan: chaves de API e source maps no JavaScript do próprio site, sem nunca guardar nem testar o segredo | Aceite |
+| [0036](0036-waf-cdn-e-origem-exposta.md) | WAF e CDN detetados pelo httpx e origem do site acessível sem eles | Aceite |

@@ -131,6 +131,9 @@ def httpx_probe(manifest: Manifest, hostname: str, ip: str, port: int = 443) -> 
             "-title",
             "-tech-detect",
             "-status-code",
+            "-cdn",  # CDN/WAF pelo IP (cdncheck, listas embutidas, sem rede) (ADR 0036)
+            "-hash",
+            "mmh3",  # impressão do corpo: o mesmo site atrás do CDN e na origem
             "-rate-limit",
             "10",
             "-timeout",
