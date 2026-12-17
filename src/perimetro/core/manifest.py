@@ -55,10 +55,11 @@ class Tool(StrEnum):
     NUCLEI = "nuclei"
     NAABU = "naabu"
     NMAP = "nmap"
+    JSSCAN = "jsscan"  # segredos e source maps do próprio site (ADR 0035)
 
 
 # Ferramentas que geram tráfego ativo para o IP: exigem estado ACTIVE.
-ACTIVE_TOOLS = frozenset({Tool.NUCLEI, Tool.NAABU, Tool.NMAP})
+ACTIVE_TOOLS = frozenset({Tool.NUCLEI, Tool.NAABU, Tool.NMAP, Tool.JSSCAN})
 # Ferramentas permitidas com estado PASSIVE (recolha passiva e um pedido HTTP/TLS).
 PASSIVE_TOOLS = frozenset({Tool.SUBFINDER, Tool.DNSX, Tool.HTTPX})
 

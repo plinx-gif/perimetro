@@ -49,7 +49,15 @@ from perimetro.intel.scoring import (
     prioritize,
 )
 from perimetro.intel.store import CveIntel
-from perimetro.scanners.jsonl_parsers import NucleiMatch, parse_httpx, parse_nuclei
+from perimetro.scanners import secrets as js_secrets
+from perimetro.scanners.jsonl_parsers import (
+    ExposedSecret,
+    ExposedSourceMap,
+    NucleiMatch,
+    parse_httpx,
+    parse_jsscan,
+    parse_nuclei,
+)
 from perimetro.scanners.nmap_parser import parse_nmap_xml
 from perimetro.scanners.web_checks import WebIssue, evaluate
 
@@ -281,6 +289,38 @@ class _Writer:
             Confidence.POTENTIAL,
         )
 
+    def js_exposure(
+        self, target: m.Target, asset: uuid.UUID, item: ExposedSecret | ExposedSourceMap
+    ) -> None:
+        """Segredo ou source map servidos pelo próprio site (ADR 0035). As provas são só
+        o caminho e a amostra mascarada: o valor do segredo nunca chega aqui."""
+        service_id = self.service(asset, item.port, authoritative=False)
+        if isinstance(item, ExposedSecret):
+            rule = f"segredo-{item.rule}"
+            tier, why = js_secrets.secret_priority(item.rule, item.path, item.sample)
+            ident = item.fingerprint
+            evidence: dict[str, object] = {
+                "verificacao": rule,
+                "caminho": item.path,
+                "amostra": item.sample,
+                "impressao": item.fingerprint,
+            }
+        else:
+            rule = "source-map-exposto"
+            tier, why = js_secrets.sourcemap_priority(item.path, item.sources, item.has_code)
+            ident = item.path
+            evidence = {
+                "verificacao": rule,
+                "caminho": item.path,
+                "ficheiros": item.sources,
+                "codigo_fonte": item.has_code,
+            }
+        priority = Priority(
+            tier, js_secrets.SCORE[tier], js_secrets.DEADLINE[tier], tier == "P1", why
+        )
+        key = (self.org, target.hostname, target.ip, item.port, rule, ident, "jsscan")
+        self._store(service_id, key, None, rule, priority, CveIntel(), None, evidence, "jsscan")
+
     def web_issue(self, target: m.Target, asset: uuid.UUID, port: int, issue: WebIssue) -> None:
         """Achado de TLS ou cabeçalhos HTTP, produzido pelo httpx."""
         service_id = self.service(asset, port)
@@ -411,6 +451,9 @@ def _apply(writer: _Writer, tool: m.Tool, target: m.Target, raw: bytes) -> None:
         for match in parse_nuclei(raw, target.ip):
             if match.severity != "info":  # informativos não são achados
                 writer.finding(target, asset, match)
+    elif tool is m.Tool.JSSCAN:
+        for item in parse_jsscan(raw):
+            writer.js_exposure(target, asset, item)
     else:  # pragma: no cover - o plano só traz ferramentas suportadas
         raise _RejectedError(f"ferramenta sem processador: {tool.value}")
 

@@ -413,3 +413,50 @@ def test_unknown_product_or_no_kev_gives_no_edge_finding(db: Database) -> None:
     status = process_result(db, KEYRING, MASTER, _msg(scan, m.Tool.NMAP, FORTIGATE)).status
     assert status == "ok"  # sem feeds (NoIntel): nada a cruzar
     assert _one(db, scan.org, "SELECT count(*) FROM perimetro.findings") == 0
+
+
+def _js_line(**row: object) -> bytes:
+    return json.dumps(row).encode() + b"\n"
+
+
+JSSCAN = (
+    _js_line(
+        tipo="segredo",
+        porta=443,
+        url="/js/app.js",
+        regra="stripe",
+        impressao="a1b2c3d4e5f60718",
+        amostra="sk_live_…dc (32 car.)",
+    )
+    + _js_line(tipo="sourcemap", porta=443, url="/js/app.js.map", fontes=12, codigo=True)
+    + _js_line(tipo="resumo", porta=443, pedidos=5, scripts=2)
+)
+
+
+def test_jsscan_secrets_and_maps_become_findings_without_the_value(db: Database) -> None:
+    scan = _scan(db, (m.Tool.JSSCAN,))
+    assert _run(db, _msg(scan, m.Tool.JSSCAN, JSSCAN)) == "ok"
+    with db.tenant(scan.org) as conn:
+        rows = conn.execute(
+            "SELECT rule, tier, source_tool, rationale FROM perimetro.findings ORDER BY tier"
+        ).fetchall()
+        job = conn.execute(
+            "SELECT status FROM perimetro.scan_jobs WHERE id = %s", (scan.job,)
+        ).fetchone()
+    assert [(r["rule"], r["tier"], r["source_tool"]) for r in rows] == [
+        ("segredo-stripe", "P1", "jsscan"),
+        ("source-map-exposto", "P3", "jsscan"),
+    ]
+    assert any("/js/app.js" in line for line in rows[0]["rationale"])
+    assert job is not None and job["status"] == "done"
+    # A mesma chave no scan seguinte é o mesmo achado; outra chave é outro achado.
+    scan2 = _scan(db, (m.Tool.JSSCAN,))
+    assert _run(db, _msg(scan2, m.Tool.JSSCAN, JSSCAN.replace(b"a1b2", b"ffff"))) == "ok"
+    assert _one(db, scan2.org, "SELECT count(*) FROM perimetro.findings") == 2
+
+
+def test_jsscan_hostile_output_is_rejected(db: Database) -> None:
+    scan = _scan(db, (m.Tool.JSSCAN,))
+    bad = _js_line(tipo="segredo", porta=443, url="/a", regra="stripe", impressao="SEGREDO")
+    assert _run(db, _msg(scan, m.Tool.JSSCAN, bad)) == "rejeitado"
+    assert _one(db, scan.org, "SELECT count(*) FROM perimetro.findings") == 0

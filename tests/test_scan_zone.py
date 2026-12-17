@@ -39,7 +39,9 @@ OWNED = "81.92.200.10"  # dentro do bloco declarado 81.92.0.0/16
 FOREIGN = "93.184.216.34"  # IP público sem prova de propriedade
 CHALLENGE = VerificationChallenge(domain="exemplo.pt", token="t" * 43)
 W_NMAP, W_HTTPX, W_NUCLEI = "172.31.250.11", "172.31.250.12", "172.31.250.13"
-WORKERS = WorkerAddresses.parse(f"nmap={W_NMAP}, httpx={W_HTTPX},nuclei={W_NUCLEI}")
+WORKERS = WorkerAddresses.parse(
+    f"nmap={W_NMAP}, httpx={W_HTTPX},nuclei={W_NUCLEI},jsscan={W_NUCLEI}"
+)
 
 
 def TXT_OK(name: str) -> list[bytes]:  # noqa: N802 - constante de teste

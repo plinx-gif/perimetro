@@ -41,13 +41,14 @@ class WorkerRole(StrEnum):
 ROLE_TOOLS: Mapping[WorkerRole, frozenset[Tool]] = {
     WorkerRole.PORTS: frozenset({Tool.NMAP}),
     WorkerRole.WEB: frozenset({Tool.HTTPX}),
-    WorkerRole.VULN: frozenset({Tool.NUCLEI}),
+    WorkerRole.VULN: frozenset({Tool.NUCLEI, Tool.JSSCAN}),
 }
 
 _BUILDERS: Mapping[Tool, Callable[[Manifest, str, str], Command]] = {
     Tool.NMAP: commands.nmap_service_scan,
     Tool.HTTPX: commands.httpx_probe,
     Tool.NUCLEI: commands.nuclei_scan,
+    Tool.JSSCAN: commands.jsscan_probe,
 }
 
 Runner = Callable[[Command], RunResult]

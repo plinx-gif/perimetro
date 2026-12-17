@@ -163,7 +163,7 @@ services:
       PERIMETRO_BROKER_PASSWORD_FILE: /run/secrets/broker_egress
       PERIMETRO_KEYRING_DIR: /etc/perimetro/keyring
       # Tem de coincidir com os IP fixos dos workers e com o conjunto workers_v4.
-      PERIMETRO_WORKER_IPS: nmap=172.31.250.11,httpx=172.31.250.12,nuclei=172.31.250.13
+      PERIMETRO_WORKER_IPS: nmap=172.31.250.11,httpx=172.31.250.12,nuclei=172.31.250.13,jsscan=172.31.250.13
     secrets: [broker_egress]
     volumes:
       - ../secrets/keyring:/etc/perimetro/keyring:ro

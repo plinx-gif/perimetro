@@ -36,7 +36,13 @@ from perimetro.core.verification import DnsTxtLookup, VerificationChallenge
 from perimetro.orchestrator.dispatch import dispatch
 from perimetro.orchestrator.planner import plan_job
 from perimetro.orchestrator.resolution import DnsResolver
-from perimetro.scanners.jsonl_parsers import parse_httpx, parse_nuclei
+from perimetro.scanners.jsonl_parsers import (
+    ExposedSecret,
+    ExposedSourceMap,
+    parse_httpx,
+    parse_jsscan,
+    parse_nuclei,
+)
 from perimetro.scanners.nmap_parser import parse_nmap_xml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -106,6 +112,14 @@ def check_nuclei(raw: bytes) -> bool:
     return any(x.template_id == "git-config" for x in matches)
 
 
+def check_jsscan(raw: bytes) -> bool:
+    items = parse_jsscan(raw)
+    print("jsscan:", items)
+    secret = any(isinstance(x, ExposedSecret) and x.rule == "stripe" for x in items)
+    source_map = any(isinstance(x, ExposedSourceMap) and x.has_code for x in items)
+    return secret and source_map and b"sk_live_" + b"lab" not in raw
+
+
 def main() -> int:
     raw = load_pem_private_key((SECRETS / "signing-orq-1.pem").read_bytes(), password=None)
     assert isinstance(raw, Ed25519PrivateKey)
@@ -163,7 +177,12 @@ def main() -> int:
     sent = dispatch(client, planned, job, ack_timeout=30)
     print("passos enviados:", [t.value for t in sent])
 
-    checks = {m.Tool.NMAP: check_nmap, m.Tool.HTTPX: check_httpx, m.Tool.NUCLEI: check_nuclei}
+    checks = {
+        m.Tool.NMAP: check_nmap,
+        m.Tool.HTTPX: check_httpx,
+        m.Tool.NUCLEI: check_nuclei,
+        m.Tool.JSSCAN: check_jsscan,
+    }
     pending = set(sent)
     deadline = time.monotonic() + 20 * 60
     while pending and time.monotonic() < deadline:

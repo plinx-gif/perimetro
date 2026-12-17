@@ -344,9 +344,9 @@ def main() -> int:
     print("scan:", state)
     check(state["status"] == "done", "scan terminou com sucesso")
     check(
-        sorted(s["tool"] for s in state.get("steps", [])) == ["httpx", "nmap", "nuclei"]
+        sorted(s["tool"] for s in state.get("steps", [])) == ["httpx", "jsscan", "nmap", "nuclei"]
         and all(s["status"] == "ok" for s in state.get("steps", [])),
-        "3 passos ok",
+        "4 passos ok",
     )
 
     findings = c.get(f"/v1/orgs/{org}/findings", headers=auth("admin-a")).json()
@@ -366,6 +366,10 @@ def main() -> int:
         all(web.get(rule) == tier for rule, tier in expected_web.items())
         and "tls-nome-nao-coincide" not in web,
         f"verificações de TLS e cabeçalhos pelo httpx real ({sorted(web)})",
+    )
+    check(
+        web.get("segredo-stripe") == "P1" and web.get("source-map-exposto") == "P3",
+        "chave no JavaScript (P1) e source map com código (P3) pelo jsscan real",
     )
     expected_dns = {
         "dns-spf-permissivo": "P2",

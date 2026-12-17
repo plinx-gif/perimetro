@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import http.server
+import json
 import os
 import ssl
 import subprocess
@@ -23,10 +24,41 @@ WWW = Path(__file__).resolve().parent / "www"
 GIT_EXPOSED = os.environ.get("LAB_GIT_EXPOSTO", "1") != "0"
 
 
+# Segredo e source map plantados (ADR 0035). A chave é montada aqui, em memória: não
+# existe inteira no repositório (o gitleaks analisa todo o histórico) e não é válida.
+LAB_KEY = "sk_" + "live_" + "lab" + "Q7fP2xK9mR4tV8wZ3nB6cJ1d"
+APP_JS = b'window.lab = {pay: "' + LAB_KEY.encode() + b'"};\n//# sourceMappingURL=app.js.map\n'
+APP_MAP = json.dumps(
+    {
+        "version": 3,
+        "file": "app.js",
+        "sources": ["src/pay.ts"],
+        "sourcesContent": [f'export const PAY_KEY = "{LAB_KEY}";\n'],
+        "mappings": "AAAA",
+    }
+).encode()
+GENERATED = {
+    "/assets/app.js": (APP_JS, "text/javascript"),
+    "/assets/app.js.map": (APP_MAP, "application/json"),
+}
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     server_version = "nginx/1.18.0"
     sys_version = ""
     timeout = 10  # um cliente lento não prende a thread para sempre
+
+    def do_GET(self) -> None:
+        generated = GENERATED.get(self.path.split("?", 1)[0])
+        if generated is None:
+            super().do_GET()
+            return
+        body, ctype = generated
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def send_head(self) -> object:
         if not GIT_EXPOSED and self.path.split("?", 1)[0].startswith("/.git"):

@@ -75,6 +75,8 @@ RULE_ACTIONS = {
     "dns-mta-sts-em-falta": "Publicar MTA-STS e TLS-RPT para obrigar a entrega de email com TLS",
     "dns-dnssec-inativo": "Ativar o DNSSEC no fornecedor de DNS",
     "dns-caa-em-falta": "Publicar CAA com as autoridades de certificação usadas",
+    # Código público do site (ADR 0035).
+    "source-map-exposto": "Deixar de publicar os source maps (.map) em produção",
 }
 
 _OPEN_QUERY = """
@@ -215,6 +217,11 @@ def action_text(f: OpenFinding) -> str:
         text = f"{what} ({f.cve})"
         return text + ": exploração confirmada (lista KEV da CISA)" if f.kev else text
     rule = clean_text(f.rule or "", 80)
+    if rule.startswith("segredo-"):  # jsscan (ADR 0035): um tipo por fornecedor
+        return (
+            "Revogar a chave exposta no código público do site, criar uma nova e usá-la "
+            "só no servidor"
+        )
     return RULE_ACTIONS.get(rule, f"Rever e corrigir: {rule or 'achado sem regra'}")
 
 

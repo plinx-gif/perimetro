@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 
 from perimetro.core.errors import ScanOutputError
 from perimetro.core.sanitize import clean_text, safe_url
+from perimetro.scanners.secrets import BY_RULE
 
 MAX_HTTPX_BYTES = 5 * 1024 * 1024
 MAX_NUCLEI_BYTES = 20 * 1024 * 1024
@@ -289,3 +290,58 @@ def parse_nuclei(data: bytes, expected_ip: str) -> list[NucleiMatch]:
             )
         )
     return out
+
+
+# jsscan (ADR 0035): o worker já só envia amostras; o processador volta a validar tudo.
+MAX_JSSCAN_BYTES = 1024 * 1024
+MAX_JSSCAN_LINES = 200
+_JS_PATH = re.compile(r"^/[\x21-\x7e]{0,255}$")
+_FINGERPRINT = re.compile(r"^[0-9a-f]{16}$")
+
+
+@dataclass(frozen=True, slots=True)
+class ExposedSecret:
+    port: int
+    path: str
+    rule: str  # do catálogo de scanners/secrets.py
+    fingerprint: str
+    sample: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExposedSourceMap:
+    port: int
+    path: str
+    sources: int
+    has_code: bool
+
+
+def parse_jsscan(data: bytes) -> list[ExposedSecret | ExposedSourceMap]:
+    found: list[ExposedSecret | ExposedSourceMap] = []
+    for row in _lines(data, MAX_JSSCAN_BYTES, MAX_JSSCAN_LINES, "jsscan"):
+        kind = row.get("tipo")
+        if kind == "resumo":
+            continue
+        port = _port(row.get("porta"))
+        path = row.get("url")
+        if not isinstance(path, str) or not _JS_PATH.match(path):
+            raise ScanOutputError("caminho inválido na saída do jsscan")
+        if kind == "segredo":
+            rule = row.get("regra")
+            fp = row.get("impressao")
+            if rule not in BY_RULE or not isinstance(fp, str) or not _FINGERPRINT.match(fp):
+                raise ScanOutputError("segredo inválido na saída do jsscan")
+            found.append(
+                ExposedSecret(port, path, str(rule), fp, clean_text(row.get("amostra"), 64))
+            )
+        elif kind == "sourcemap":
+            sources = row.get("fontes")
+            code = row.get("codigo")
+            if isinstance(sources, bool) or not isinstance(sources, int) or sources < 0:
+                raise ScanOutputError("source map inválido na saída do jsscan")
+            if not isinstance(code, bool):
+                raise ScanOutputError("source map inválido na saída do jsscan")
+            found.append(ExposedSourceMap(port, path, sources, code))
+        else:
+            raise ScanOutputError("tipo desconhecido na saída do jsscan")
+    return found
