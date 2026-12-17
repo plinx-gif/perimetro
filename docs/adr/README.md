@@ -52,3 +52,4 @@ substitui-se por outra que a declare obsoleta.
 | [0044](0044-instalacao-rapida-e-idp-incluido.md) | Instalação rápida num comando, Keycloak incluído com OTP obrigatório e assistente do primeiro scan | Aceite |
 | [0045](0045-criticidade-dono-e-decisoes-com-prazo.md) | Criticidade e dono por ativo ajustam a prioridade; risco aceite e falso positivo com justificação, aprovador e prazo | Aceite |
 | [0046](0046-correcoes-prontas-e-resumo-semanal.md) | Correção pronta por achado (Caddy, nginx, Apache, DNS) validada com servidores reais; resumo semanal com três ações | Aceite |
+| [0047](0047-expiracao-e-fim-de-vida.md) | Expiração do domínio por RDAP, aviso escalonado do certificado e software em fim de vida com catálogo fixo do endoflife.date | Aceite |

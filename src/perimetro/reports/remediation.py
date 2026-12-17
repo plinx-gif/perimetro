@@ -485,6 +485,33 @@ _KEV = Remedy(
     ),
 )
 
+_EOL = Remedy(
+    "Atualizar o software em fim de vida em {host}",
+    (
+        _r(
+            "geral",
+            "1. Confirme a versão no servidor (nginx -v, apache2 -v, php -v...). Se é o pacote "
+            "da distribuição com correções (backports), veja se a própria distribuição ainda "
+            "tem suporte.\n2. Atualize para um ciclo com suporte ou migre o serviço.\n"
+            "3. Até lá, esconda a versão (server_tokens off; ServerTokens Prod) e limite o "
+            "acesso ao que é público.",
+        ),
+    ),
+)
+
+_DOMAIN_EXPIRY = Remedy(
+    "Renovar o registo de {dominio}",
+    (
+        _r(
+            "geral",
+            "1. Renove no registrar (em .pt, pelo registrar escolhido no DNS.PT).\n"
+            "2. Ative a renovação automática com um cartão válido.\n3. Use como contacto "
+            "do registo um endereço que não dependa deste domínio, para os avisos chegarem "
+            "mesmo que ele expire.",
+        ),
+    ),
+)
+
 _BY_RULE: dict[str, Remedy] = {
     "http-hsts-em-falta": _HSTS,
     "http-csp-em-falta": _CSP,
@@ -515,6 +542,8 @@ _BY_RULE: dict[str, Remedy] = {
     "dns-parecido-registado": _LOOKALIKE,
     "dns-parecido-com-email": _LOOKALIKE,
     "fuga-credenciais": _LEAKS,
+    "software-fim-de-vida": _EOL,
+    "dominio-a-expirar": _DOMAIN_EXPIRY,
     "produto_borda_kev": _KEV,
     "produto_kev": _KEV,
 }

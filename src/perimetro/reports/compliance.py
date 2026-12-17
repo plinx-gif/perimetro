@@ -21,6 +21,7 @@ ISO = {
     "A.5.14": "Transferência de informação",
     "A.5.17": "Informação de autenticação",
     "A.5.23": "Segurança da informação na utilização de serviços cloud",
+    "A.5.30": "Preparação das TIC para a continuidade do negócio",
     "A.8.4": "Acesso ao código-fonte",
     "A.8.8": "Gestão de vulnerabilidades técnicas",
     "A.8.9": "Gestão da configuração",
@@ -33,6 +34,8 @@ ISO = {
 
 NIS2 = {
     "a": "Políticas de análise dos riscos e de segurança dos sistemas de informação",
+    "c": "Continuidade das atividades, incluindo cópias de segurança, recuperação de "
+    "desastres e gestão de crises",
     "e": "Segurança na aquisição, desenvolvimento e manutenção, incluindo o tratamento "
     "e a divulgação de vulnerabilidades",
     "g": "Práticas básicas de ciber-higiene",
@@ -71,6 +74,9 @@ _BY_RULE: dict[str, Mapping] = {
     "git-config": Mapping(("A.8.4", "A.8.12", "A.8.9"), ("e", "i")),
     # Código público do site (ADR 0035).
     "source-map-exposto": Mapping(("A.8.4", "A.8.25"), ("e",)),
+    # Prazos de terceiros (ADR 0047).
+    "software-fim-de-vida": Mapping(("A.8.8", "A.8.9"), ("e",)),
+    "dominio-a-expirar": Mapping(("A.5.30", "A.8.9"), ("c", "g")),
     # Proteção à frente do site (ADR 0036).
     "origem-exposta": Mapping(("A.8.20", "A.8.21", "A.8.9"), ("a", "g")),
 }

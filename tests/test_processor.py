@@ -192,10 +192,12 @@ def test_full_scan_writes_services_findings_and_closes_job(db: Database) -> None
         cipher = tenant_cipher(conn, MASTER, scan.org)
     # Porta fechada não entra; o httpx não apaga produto/versão do nmap.
     assert services == [{"port": 443, "service": "https", "product": "nginx", "version": "1.18.0"}]
-    # O informativo (tech-detect) não é achado; KEV e ficheiro sensível ficam em P1.
+    # O informativo (tech-detect) não é achado; KEV e ficheiro sensível ficam em P1. O
+    # nginx 1.18 está em fim de vida há mais de um ano (ADR 0047): P2.
     assert sorted((f["rule"], f["cve"], f["tier"]) for f in findings) == [
         ("CVE-2021-41773", "CVE-2021-41773", "P1"),
         ("git-config", None, "P1"),
+        ("software-fim-de-vida", None, "P2"),
     ]
     kev = next(f for f in findings if f["cve"])
     assert any("KEV" in r for r in kev["rationale"])  # type: ignore[union-attr]
@@ -408,7 +410,8 @@ def test_edge_product_same_finding_from_nmap_and_httpx(db: Database) -> None:
 def test_unknown_product_or_no_kev_gives_no_edge_finding(db: Database) -> None:
     scan = _scan(db, (m.Tool.NMAP,))
     assert _run(db, _msg(scan, m.Tool.NMAP, NMAP)) == "ok"  # nginx não é de borda
-    assert _one(db, scan.org, "SELECT count(*) FROM perimetro.findings") == 0
+    edge_only = "SELECT count(*) FROM perimetro.findings WHERE rule = 'produto_borda_kev'"
+    assert _one(db, scan.org, edge_only) == 0
     scan = _scan(db, (m.Tool.NMAP,))
     status = process_result(db, KEYRING, MASTER, _msg(scan, m.Tool.NMAP, FORTIGATE)).status
     assert status == "ok"  # sem feeds (NoIntel): nada a cruzar
@@ -568,3 +571,18 @@ def test_no_origin_finding_without_cdn_or_with_a_different_site(db: Database) ->
     for s in (scan, scan2):
         sql = "SELECT count(*) FROM perimetro.findings WHERE rule = 'origem-exposta'"
         assert _one(db, s.org, sql) == 0
+
+
+def test_end_of_life_software_from_the_banner(db: Database) -> None:
+    """nginx 1.18.0 no banner do nmap: achado potencial, com a fonte do catálogo (ADR 0047)."""
+    scan = _scan(db, (m.Tool.NMAP,))
+    assert _run(db, _msg(scan, m.Tool.NMAP, NMAP)) == "ok"
+    with db.tenant(scan.org) as conn:
+        row = conn.execute(
+            "SELECT tier, confidence, rationale, source_tool FROM perimetro.findings "
+            "WHERE rule = 'software-fim-de-vida'"
+        ).fetchone()
+    assert row is not None
+    assert (row["tier"], row["confidence"], row["source_tool"]) == ("P2", "potencial", "nmap")
+    why = " ".join(row["rationale"])
+    assert "nginx 1.18.0 (ciclo 1.18)" in why and "endoflife.date@" in why
