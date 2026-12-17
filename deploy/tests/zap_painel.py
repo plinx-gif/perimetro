@@ -57,18 +57,13 @@ def panel_spec(values: dict[str, str]) -> dict[str, Any]:
     doc["servers"] = [{"url": SITE}]
     # A API está atrás do BFF em /api; /healthz não passa pelo BFF.
     doc["paths"] = {f"/api{p}": item for p, item in doc["paths"].items() if p != "/healthz"}
-    # Rotas do próprio BFF: estado da sessão e callback do OIDC (code e state atacados).
+    # Rota do próprio BFF com a sessão. O /auth/callback fica de fora: tem o limite
+    # apertado do BFF (auth=1:30) e as regras diferenciais do ZAP (SQLi booleano)
+    # comparam 429 com 400 e dão falsos positivos. O code e o state não chegam à BD (o
+    # state compara-se com o cookie de login, o code vai para o IdP); a injeção do code
+    # OAuth é testada no bff_e2e.py e contra o Keycloak real (keycloak_e2e.py).
     doc["paths"]["/auth/session"] = {
         "get": {"responses": {"200": {"description": "estado da sessão"}}}
-    }
-    doc["paths"]["/auth/callback"] = {
-        "get": {
-            "parameters": [
-                {"name": n, "in": "query", "required": True, "schema": {"type": "string"}}
-                for n in ("code", "state")
-            ],
-            "responses": {"303": {"description": "volta ao painel"}},
-        }
     }
     return doc
 
