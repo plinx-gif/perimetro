@@ -55,15 +55,38 @@ RULE_ACTIONS = {
     # Equipamento de borda com entradas no KEV (ADR 0033).
     "produto_borda_kev": "Confirmar a versão do equipamento de borda e aplicar as correções "
     "do fabricante: tem vulnerabilidades exploradas ativamente",
+    # DNS e email (ADR 0034).
+    "dns-subdominio-takeover": "Apagar o CNAME pendente ou recriar o recurso na conta da "
+    "empresa: o subdomínio pode ser tomado por terceiros",
+    "dns-cname-dominio-livre": "Apagar o CNAME que aponta para um domínio por registar",
+    "dns-cname-pendente": "Apagar CNAME que apontam para nomes que já não existem",
+    "dns-dmarc-em-falta": "Publicar DMARC (p=quarantine, depois p=reject) para travar emails "
+    "falsos com o domínio da empresa",
+    "dns-dmarc-sem-protecao": "Passar o DMARC de p=none para p=quarantine e depois p=reject",
+    "dns-dmarc-parcial": "Aplicar o DMARC a todos os emails (pct=100)",
+    "dns-dmarc-sem-relatorios": "Pedir relatórios DMARC (rua) para ver quem envia email pelo "
+    "domínio",
+    "dns-spf-em-falta": "Publicar SPF com os servidores que enviam email pelo domínio",
+    "dns-spf-varios-registos": "Juntar os registos SPF num só",
+    "dns-spf-permissivo": "Terminar o SPF em -all em vez de +all ou ?all",
+    "dns-spf-sem-all": "Acrescentar -all no fim do SPF",
+    "dns-spf-demasiadas-consultas": "Reduzir o SPF a 10 consultas DNS ou menos",
+    "dns-dkim-nao-encontrado": "Confirmar que o DKIM está ativo no fornecedor de email",
+    "dns-mta-sts-em-falta": "Publicar MTA-STS e TLS-RPT para obrigar a entrega de email com TLS",
+    "dns-dnssec-inativo": "Ativar o DNSSEC no fornecedor de DNS",
+    "dns-caa-em-falta": "Publicar CAA com as autoridades de certificação usadas",
 }
 
 _OPEN_QUERY = """
-SELECT f.tier, f.score, f.cve, f.rule, f.kev_version, a.hostname, s.port, s.product
+SELECT f.tier, f.score, f.cve, f.rule, f.kev_version,
+       coalesce(a.hostname, f.hostname, dm.name) AS hostname, s.port,
+       coalesce(s.product, '') AS product
 FROM perimetro.findings f
-JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
-JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
+LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
+LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
+LEFT JOIN perimetro.domains dm ON dm.org_id = f.org_id AND dm.id = f.domain_id
 WHERE f.status IN ('aberto', 'reaberto')
-ORDER BY f.tier, f.score DESC, a.hostname, s.port, f.id
+ORDER BY f.tier, f.score DESC, 6, s.port NULLS FIRST, f.id
 LIMIT %s
 """
 
@@ -96,7 +119,7 @@ class OpenFinding:
     rule: str | None
     kev: bool
     hostname: str
-    port: int
+    port: int | None  # None: achado do domínio (DNS e email)
     product: str
 
 
@@ -142,7 +165,7 @@ def _open(r: dict[str, Any]) -> OpenFinding:
         rule=r["rule"],
         kev=r["kev_version"] is not None,
         hostname=str(r["hostname"]),
-        port=_int(r["port"]),
+        port=None if r["port"] is None else _int(r["port"]),
         product=str(r["product"] or ""),
     )
 
@@ -206,7 +229,7 @@ def top_actions(findings: Sequence[OpenFinding], limit: int = TOP_ACTIONS) -> li
         if act is None:
             act = groups[key] = Action(f.tier, f.score, f.kev, action_text(f))
         act.findings += 1
-        host = f"{f.hostname}:{f.port}"
+        host = f.hostname if f.port is None else f"{f.hostname}:{f.port}"
         if host not in act.hosts:
             act.hosts.append(host)
         if (f.tier, -f.score) < (act.tier, -act.score):

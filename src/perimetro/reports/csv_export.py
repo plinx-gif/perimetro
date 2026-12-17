@@ -50,7 +50,7 @@ def _fields(r: FindingRow) -> tuple[object, ...]:
         r.status,
         r.hostname,
         r.ip,
-        r.port,
+        "" if r.port is None else r.port,
         r.protocol,
         r.service,
         r.product,

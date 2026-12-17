@@ -78,12 +78,14 @@ def build_payload(conn: Conn, job: uuid.UUID, public_origin: str) -> dict[str, A
         ).fetchall()
     }
     items = conn.execute(
-        "SELECT e.kind, f.tier, f.rule, f.cve, a.hostname, s.port "
+        "SELECT e.kind, f.tier, f.rule, f.cve, "
+        "coalesce(a.hostname, f.hostname, dm.name) AS hostname, s.port "
         "FROM perimetro.finding_events e "
         "JOIN perimetro.findings f ON f.org_id = e.org_id AND f.id = e.finding_id "
-        "JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id "
-        "JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id "
-        "WHERE e.job_id = %s ORDER BY f.tier, e.kind DESC, a.hostname, s.port LIMIT %s",
+        "LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id "
+        "LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id "
+        "LEFT JOIN perimetro.domains dm ON dm.org_id = f.org_id AND dm.id = f.domain_id "
+        "WHERE e.job_id = %s ORDER BY f.tier, e.kind DESC, 5, s.port NULLS FIRST LIMIT %s",
         (job, MAX_ITEMS),
     ).fetchall()
     finished = head["finished_at"]

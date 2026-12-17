@@ -367,6 +367,18 @@ def main() -> int:
         and "tls-nome-nao-coincide" not in web,
         f"verificações de TLS e cabeçalhos pelo httpx real ({sorted(web)})",
     )
+    expected_dns = {
+        "dns-spf-permissivo": "P2",
+        "dns-dmarc-sem-protecao": "P3",
+        "dns-dkim-nao-encontrado": "P4",
+        "dns-caa-em-falta": "P4",
+    }
+    check(
+        all(web.get(rule) == tier for rule, tier in expected_dns.items())
+        and "dns-subdominio-takeover" not in web
+        and "dns-spf-em-falta" not in web,
+        f"DNS e email do domínio ({sorted(r for r in web if r.startswith('dns-'))})",
+    )
     check(
         c.get(f"/v1/orgs/{other}/findings", headers=auth("admin-b")).json() == [],
         "outra organização não vê achados",

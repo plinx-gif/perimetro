@@ -56,7 +56,7 @@ do tráfego do cliente.
 | Passo | Conteúdo | Como se prova |
 | --- | --- | --- |
 | 4.1 | KEV e EPSS em produção (serviço intel, papel próprio na BD), equipamento de borda cruzado com o KEV pelo produto, reavaliação sem scan e alerta no próprio dia | Feito (ADR 0033). Testes com PostgreSQL real (permissões, P1 e alerta sem scan, decisões de pessoas respeitadas) e E2E nos contentores reais |
-| 4.2 | DNS e email: SPF, DMARC, DKIM (seletores conhecidos), MTA-STS, DNSSEC, CAA e subdomain takeover | Por fazer |
+| 4.2 | DNS e email: SPF, DMARC, DKIM (seletores conhecidos), MTA-STS, DNSSEC, CAA e subdomain takeover | Feito (ADR 0034). Testes com respostas DNS simuladas e com PostgreSQL real (novo, corrigido, reaberto, timeout não fecha) e E2E com o resolver do lab |
 | 4.3 | Segredos expostos: chaves em JavaScript, source maps e buckets públicos, sem nunca testar as chaves | Por fazer |
 | 4.4 | Proteção à frente do site: WAF e CDN detetados, origem acessível apesar do CDN | Por fazer |
 | 4.5 | Cada regra ligada à ISO/IEC 27001:2022 (Anexo A) e ao NIS2 (DL 125/2025) no relatório | Por fazer |

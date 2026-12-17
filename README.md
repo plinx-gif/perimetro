@@ -35,6 +35,9 @@ a gravidade. Cada achado traz uma explicação curta do porquê da prioridade.
    conhece, sem scan novo. Firewalls, VPN, Exchange e outro equipamento de borda
    identificados nos scans são cruzados com o KEV pelo produto: quando a CISA acrescenta
    uma CVE desse produto, o achado passa a P1 e o alerta sai no mesmo dia (ADR 0033).
+9. Em cada scan, o orquestrador lê também o DNS público do domínio: SPF, DMARC, DKIM,
+   MTA-STS, DNSSEC, CAA e CNAME esquecidos que permitem tomar um subdomínio. Ficam como
+   achados do domínio, com a correção concreta (ADR 0034).
 
 ## Segurança
 

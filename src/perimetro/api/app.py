@@ -165,7 +165,7 @@ class ChangeOut(StrictModel):
     rule: str | None
     tier: str
     hostname: str
-    port: int
+    port: int | None  # None: achado do domínio (DNS e email, ADR 0034)
 
 
 class ScanChangesOut(StrictModel):
@@ -772,12 +772,15 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
                 (scan_id,),
             ).fetchall()
             rows = conn.execute(
-                "SELECT e.kind, f.id AS finding_id, f.cve, f.rule, f.tier, a.hostname, s.port "
+                "SELECT e.kind, f.id AS finding_id, f.cve, f.rule, f.tier, "
+                "coalesce(a.hostname, f.hostname, dm.name) AS hostname, s.port "
                 "FROM perimetro.finding_events e "
                 "JOIN perimetro.findings f ON f.org_id = e.org_id AND f.id = e.finding_id "
-                "JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id "
-                "JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id "
-                "WHERE e.job_id = %s ORDER BY f.tier, f.score DESC, a.hostname, s.port LIMIT %s",
+                "LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id "
+                "LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id "
+                "LEFT JOIN perimetro.domains dm ON dm.org_id = f.org_id AND dm.id = f.domain_id "
+                "WHERE e.job_id = %s ORDER BY f.tier, f.score DESC, 6, s.port NULLS FIRST "
+                "LIMIT %s",
                 (scan_id, MAX_CHANGES),
             ).fetchall()
         n = {str(r["kind"]): int(str(r["n"])) for r in counts}

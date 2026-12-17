@@ -8,6 +8,10 @@ Para cada scan: o domínio tem de continuar verificado e o TXT é consultado out
 (no planeador); os nomes vêm da BD e são filtrados pelo âmbito; o plano assinado é
 gravado ANTES do despacho, para que o processador o possa verificar. Qualquer falha
 deixa o scan em "failed" com um motivo legível e, se o egress já foi aberto, revoga-o.
+
+Antes do despacho correm também as verificações de DNS e email do domínio (SPF, DMARC,
+DKIM, MTA-STS, DNSSEC, CAA e subdomain takeover, ADR 0034). Só consultas DNS pelo
+resolver fixado; uma falha aqui fica registada e não impede o scan.
 """
 
 from __future__ import annotations
@@ -33,6 +37,9 @@ from perimetro.core.netpolicy import IPNetwork, ScopePolicy
 from perimetro.core.queue import ACK_PREFIX, EGRESS_QUEUE, EgressMessage, encode
 from perimetro.core.verification import DnsTxtLookup, TxtLookup, VerificationChallenge
 from perimetro.db.session import Conn, Database
+from perimetro.dnscheck.checks import run_all
+from perimetro.dnscheck.lookup import DnsLookup, Lookup
+from perimetro.dnscheck.store import record
 from perimetro.orchestrator.dispatch import DispatchError, dispatch
 from perimetro.orchestrator.planner import PlannedJob, PlanningError, plan_job
 from perimetro.orchestrator.resolution import DnsResolver, Resolver
@@ -60,6 +67,7 @@ class Config:
     lab_networks: tuple[IPNetwork, ...] = ()
     ack_timeout: float = 30.0
     parameters: m.ScanParameters = field(default_factory=m.ScanParameters)
+    dns_lookup: Lookup | None = None  # verificações de DNS e email (ADR 0034)
 
     @property
     def lab_mode(self) -> bool:
@@ -121,8 +129,45 @@ def _plan(db: Database, cfg: Config, job: uuid.UUID, org: uuid.UUID) -> PlannedJ
         parameters=cfg.parameters,
     )
     if planned is None:
-        raise PlanningError("nenhum alvo autorizado (ver auditoria)")
+        raise NoTargetsError("nenhum alvo autorizado (ver auditoria)")
     return planned
+
+
+class NoTargetsError(PlanningError):
+    """O TXT é válido, mas nenhum nome resolveu para um alvo autorizado."""
+
+
+def dns_checks(db: Database, lookup: Lookup, job: uuid.UUID, org: uuid.UUID) -> None:
+    """Verificações de DNS e email do domínio do scan. Nunca levanta: o scan segue."""
+    try:
+        with db.tenant(org) as conn:
+            row = conn.execute(
+                "SELECT j.hostnames, d.id, d.name FROM perimetro.scan_jobs j "
+                "JOIN perimetro.domains d ON d.id = j.domain_id WHERE j.id = %s",
+                (job,),
+            ).fetchone()
+        if row is None:
+            return
+        hostnames = row["hostnames"] if isinstance(row["hostnames"], list) else []
+        report = run_all(str(row["name"]), [str(h) for h in hostnames], lookup)
+        with db.tenant(org) as conn:
+            stored = record(conn, org, job, uuid.UUID(str(row["id"])), report)
+            _audit(
+                conn,
+                org,
+                "scan.dns",
+                job,
+                {
+                    "verificado": sorted(report.conclusive),
+                    "abertos": stored.open,
+                    "novos": stored.new,
+                    "corrigidos": stored.fixed,
+                },
+            )
+    except Exception as exc:  # noqa: BLE001 - as verificações de DNS não param o scan
+        log.error(  # noqa: TRY400 - sem traceback: pode trazer valores do DNS
+            "verificações de DNS falharam", extra={"job_id": str(job), "erro": type(exc).__name__}
+        )
 
 
 def run_once(db: Database, broker: Broker, cfg: Config) -> uuid.UUID | None:
@@ -134,6 +179,10 @@ def run_once(db: Database, broker: Broker, cfg: Config) -> uuid.UUID | None:
     try:
         planned = _plan(db, cfg, job, org)
     except PlanningError as exc:
+        # Sem alvos com IP (por exemplo, só um CNAME pendente) o domínio continua
+        # verificado: o DNS ainda se analisa. Com o TXT inválido, nada corre.
+        if isinstance(exc, NoTargetsError) and cfg.dns_lookup is not None:
+            dns_checks(db, cfg.dns_lookup, job, org)
         _fail(db, org, job, str(exc))
         return job
     with db.tenant(org) as conn:
@@ -153,6 +202,10 @@ def run_once(db: Database, broker: Broker, cfg: Config) -> uuid.UUID | None:
                 ],
             },
         )
+    # Antes do despacho: os achados entram nas diferenças e nos alertas deste scan, que só
+    # fecha depois de todos os passos dos workers.
+    if cfg.dns_lookup is not None:
+        dns_checks(db, cfg.dns_lookup, job, org)
     try:
         sent = dispatch(broker, planned, job, ack_timeout=cfg.ack_timeout)
     except DispatchError as exc:
@@ -258,6 +311,7 @@ def main() -> None:  # pragma: no cover - processo de longa duração, testado n
         txt_lookup=DnsTxtLookup(nameservers=[resolver_ip]),
         resolver=DnsResolver([resolver_ip]),
         lab_networks=_lab_networks(),
+        dns_lookup=DnsLookup([resolver_ip]),
     )
     db = Database(db_dsn(), max_size=2)
     db.open()
