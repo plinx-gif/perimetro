@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import io
+from datetime import datetime
 
 from perimetro.core.sanitize import csv_safe
 from perimetro.reports.compliance import mapping
@@ -37,10 +38,12 @@ HEADER = (
     "ultima_detecao",
     "iso27001",  # controlos do Anexo A postos em causa (ADR 0037)
     "nis2",  # medidas do art. 21.º, n.º 2, da Diretiva NIS2 (DL 125/2025)
+    "prazo",  # data-limite pela prioridade, só em aberto (ADR 0039)
+    "fora_do_prazo",
 )
 
 
-def _fields(r: FindingRow) -> tuple[object, ...]:
+def _fields(r: FindingRow, now: datetime) -> tuple[object, ...]:
     return (
         r.tier,
         r.score,
@@ -62,6 +65,8 @@ def _fields(r: FindingRow) -> tuple[object, ...]:
         r.last_seen.isoformat(timespec="seconds"),
         (m := mapping(r.cve, r.rule, r.kev)).iso_text(),
         m.nis2_text(),
+        "" if r.due is None else r.due.isoformat(timespec="seconds"),
+        "sim" if r.due is not None and r.due < now else "nao",
     )
 
 
@@ -70,7 +75,7 @@ def render_csv(export: Export) -> bytes:
     writer = csv.writer(buffer, delimiter=";", quoting=csv.QUOTE_ALL, lineterminator="\r\n")
     writer.writerow([csv_safe(h) for h in HEADER])
     for row in export.rows:
-        writer.writerow([csv_safe(v) for v in _fields(row)])
+        writer.writerow([csv_safe(v) for v in _fields(row, export.generated_at)])
     if export.truncated:
         writer.writerow([csv_safe(f"# truncado: só as primeiras {len(export.rows)} linhas")])
     return ("\ufeff" + buffer.getvalue()).encode("utf-8")

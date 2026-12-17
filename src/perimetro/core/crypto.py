@@ -3,7 +3,8 @@
 Objetivo: um dump da base de dados, sozinho, não entrega as provas dos achados (pedidos,
 respostas, excertos) de nenhum cliente. Cada organização tem uma chave de dados (DEK)
 aleatória, guardada na BD apenas embrulhada pela chave mestra (KEK). A KEK vive fora da
-BD (ficheiro ou segredo do orquestrador) e nunca é escrita nela.
+BD e nunca é escrita nela: num ficheiro do serviço (``MasterKey``) ou num KMS
+(``perimetro.core.vault``, ADR 0041), onde nem o serviço a vê.
 
 Ligações criptográficas (AAD):
 
@@ -26,6 +27,7 @@ import stat
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -40,6 +42,25 @@ class CryptoError(Exception):
     """Falha de cifra ou decifra. Nunca inclui material de chave na mensagem."""
 
 
+class KmsUnavailableError(CryptoError):
+    """O KMS não respondeu (rede, timeout, 5xx). Vale a pena tentar de novo, ao
+    contrário de uma DEK que não autentica."""
+
+
+class Kek(Protocol):
+    """O que a cifra de envelope precisa de uma KEK: embrulhar e desembrulhar a DEK de
+    uma organização. ``for_id`` escolhe a KEK certa durante uma rotação."""
+
+    @property
+    def kek_id(self) -> str: ...
+
+    def for_id(self, kek_id: object) -> Kek | None: ...
+
+    def wrap(self, dek: bytes, org_id: uuid.UUID) -> bytes: ...
+
+    def unwrap(self, blob: bytes, org_id: uuid.UUID) -> bytes: ...
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class MasterKey:
     """KEK atual. ``previous`` só existe durante uma rotação: abre as DEK que ainda
@@ -47,7 +68,7 @@ class MasterKey:
 
     kek_id: str
     key: bytes
-    previous: MasterKey | None = None
+    previous: Kek | None = None
 
     def __post_init__(self) -> None:
         if len(self.key) != KEY_BYTES:
@@ -55,15 +76,23 @@ class MasterKey:
         if not 1 <= len(self.kek_id) <= 32 or not set(self.kek_id) <= _KEK_ID_ALLOWED:
             raise CryptoError("kek_id inválido")
         prev = self.previous
-        if prev is not None and (prev.previous is not None or prev.kek_id == self.kek_id):
+        if prev is not None and (
+            getattr(prev, "previous", None) is not None or prev.kek_id == self.kek_id
+        ):
             raise CryptoError("KEK anterior inválida")
 
-    def for_id(self, kek_id: object) -> MasterKey | None:
+    def for_id(self, kek_id: object) -> Kek | None:
         if kek_id == self.kek_id:
             return self
         if self.previous is not None and kek_id == self.previous.kek_id:
             return self.previous
         return None
+
+    def wrap(self, dek: bytes, org_id: uuid.UUID) -> bytes:
+        return _seal(self.key, dek, _dek_aad(self.kek_id, org_id))
+
+    def unwrap(self, blob: bytes, org_id: uuid.UUID) -> bytes:
+        return _open(self.key, blob, _dek_aad(self.kek_id, org_id))
 
     def __repr__(self) -> str:
         return f"MasterKey(kek_id={self.kek_id!r}, key=<oculta>)"
@@ -106,19 +135,19 @@ def _open(key: bytes, blob: bytes, aad: bytes) -> bytes:
         raise CryptoError("autenticação falhou") from exc
 
 
-def wrap_new_dek(master: MasterKey, org_id: uuid.UUID) -> bytes:
+def wrap_new_dek(master: Kek, org_id: uuid.UUID) -> bytes:
     """Gera uma DEK nova para a organização e devolve-a embrulhada pela KEK."""
-    return _seal(master.key, AESGCM.generate_key(bit_length=256), _dek_aad(master.kek_id, org_id))
+    return master.wrap(AESGCM.generate_key(bit_length=256), org_id)
 
 
-def rewrap_dek(old: MasterKey, new: MasterKey, org_id: uuid.UUID, wrapped: bytes) -> bytes:
+def rewrap_dek(old: Kek, new: Kek, org_id: uuid.UUID, wrapped: bytes) -> bytes:
     """Rotação: abre a DEK com a KEK antiga e embrulha a MESMA DEK com a nova. Os dados
     cifrados com a DEK não mudam. Confirma que o resultado abre antes de o devolver."""
-    dek = _open(old.key, wrapped, _dek_aad(old.kek_id, org_id))
+    dek = old.unwrap(wrapped, org_id)
     if len(dek) != KEY_BYTES:
         raise CryptoError("DEK inválida")
-    blob = _seal(new.key, dek, _dek_aad(new.kek_id, org_id))
-    if _open(new.key, blob, _dek_aad(new.kek_id, org_id)) != dek:
+    blob = new.wrap(dek, org_id)
+    if new.unwrap(blob, org_id) != dek:
         raise CryptoError("re-embrulho inconsistente")
     return blob
 
@@ -129,8 +158,8 @@ class TenantCipher:
     _dek: bytes
 
     @classmethod
-    def unwrap(cls, master: MasterKey, org_id: uuid.UUID, wrapped: bytes) -> TenantCipher:
-        dek = _open(master.key, wrapped, _dek_aad(master.kek_id, org_id))
+    def unwrap(cls, master: Kek, org_id: uuid.UUID, wrapped: bytes) -> TenantCipher:
+        dek = master.unwrap(wrapped, org_id)
         if len(dek) != KEY_BYTES:
             raise CryptoError("DEK inválida")
         return cls(org_id=org_id, _dek=dek)

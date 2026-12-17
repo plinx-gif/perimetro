@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import uuid
 
-from perimetro.core.crypto import MasterKey
+from perimetro.core.crypto import Kek
 from perimetro.db.keys import create_tenant_key
 from perimetro.db.session import Database
 
 
 def create_organization(
-    db: Database, master: MasterKey, name: str, admin_user_id: uuid.UUID
+    db: Database, master: Kek, name: str, admin_user_id: uuid.UUID
 ) -> uuid.UUID:
     """Cria a organização, a sua DEK e o primeiro administrador, numa só transação."""
     org_id = uuid.uuid4()

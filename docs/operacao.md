@@ -50,6 +50,49 @@ que estava em uso no dia do backup (ver rotação abaixo).
 4. Tirar a KEK anterior do processador. Guardar a antiga no cofre enquanto houver
    backups feitos com ela (90 dias).
 
+## KEK num KMS (OpenBao ou Vault)
+
+Opcional, recomendado em produção (ADR 0041). A KEK passa a viver no motor Transit do
+OpenBao (MPL-2.0) ou do HashiCorp Vault e nunca chega ao anfitrião do Perímetro.
+
+1. No KMS: ativar o Transit e criar a chave, derivada (a organização é o contexto):
+
+   ```bash
+   bao secrets enable transit
+   bao write -f transit/keys/perimetro type=aes256-gcm96 derived=true
+   ```
+
+2. Política só com o necessário, e um token para ela (de preferência emitido pelo agente
+   do OpenBao/Vault com AppRole, que o escreve e renova num ficheiro):
+
+   ```hcl
+   path "transit/encrypt/perimetro" { capabilities = ["update"] }
+   path "transit/decrypt/perimetro" { capabilities = ["update"] }
+   path "transit/rewrap/perimetro"  { capabilities = ["update"] }
+   ```
+
+3. Token em `secrets/kms_token.txt` (0640, grupo 10001) e a CA do certificado do KMS em
+   `secrets/kms_ca.pem` (se for de uma CA pública, a lista do sistema serve). Criar a
+   rede que liga o processador ao KMS (`docker network create perimetro-kms` e ligar o
+   KMS a ela) e definir `PERIMETRO_KMS_ADDR=https://...`.
+4. Passar as DEK da KEK local para o KMS, com a KEK antiga como anterior:
+
+   ```bash
+   docker compose -f compose.yaml -f compose.kms.yaml run --rm --no-deps \
+     -e PERIMETRO_KEK_PREVIOUS_FILE=/run/secrets/kek -e PERIMETRO_KEK_PREVIOUS_ID=kek-1 \
+     --entrypoint python processor -I -m perimetro.db.cli migrate-kms
+   ```
+
+   Corre como `perimetro_owner` (como o `rotate-kek`) e pode ser repetido. As provas
+   não são reescritas: só a DEK de cada organização muda de embrulho.
+5. Arrancar com o overlay: `docker compose -f compose.yaml -f compose.kms.yaml up -d`.
+   Guardar a KEK antiga no cofre enquanto houver backups feitos com ela (90 dias).
+
+Rotação: `bao write -f transit/keys/perimetro/rotate` e depois `perimetro.db.cli
+rewrap-kms` (mesmo comando do passo 4, sem as variáveis da KEK anterior). As DEK passam
+para a versão nova sem saírem do KMS. Com o KMS em baixo, o processador tenta de novo
+como faz com a BD; o resto do Perímetro continua a funcionar.
+
 ## Retenção
 
 Automática, de hora a hora, no orquestrador: provas de achados não vistos há 90 dias e
@@ -57,20 +100,33 @@ entregas de alertas terminadas há 90 dias. Nada a fazer.
 
 ## Verificar uma versão
 
-Cada versão no GHCR está assinada pelo digest com a chave do projeto e leva o SBOM
-CycloneDX como atestado (ADR 0023). Antes de instalar ou atualizar:
+Cada versão no GHCR está assinada pelo digest e leva o SBOM CycloneDX como atestado.
+Desde a v1.3.0 há duas assinaturas por imagem; basta uma, mas a primeira é a
+recomendada:
+
+1. Sem chave (ADR 0043): certificado do Sigstore emitido ao workflow `release.yml`
+   deste repositório, na tag da versão, com entrada no registo público Rekor. Não há
+   chave para roubar nem para distribuir; quem verifica fixa a identidade.
+2. Com a chave do projeto (ADR 0023): `cosign.pub` do repositório, sem Rekor. Serve
+   para verificar sem rede ou versões anteriores à v1.3.0.
 
 ```sh
-# cosign 3.x; cosign.pub vem do repositório (deploy/release/cosign.pub) ou da Release.
-IMG=ghcr.io/plinx-gif/perimetro-app@sha256:...   # digest de imagens.txt da Release
-cosign verify --key cosign.pub --insecure-ignore-tlog=true "$IMG"
-cosign verify-attestation --key cosign.pub --insecure-ignore-tlog=true --type cyclonedx "$IMG" \
+# cosign 3.x. Use sempre o digest (imagens.txt da Release), nunca só a tag.
+IMG=ghcr.io/plinx-gif/perimetro-app@sha256:...
+TAG=v1.3.0
+ID=(--certificate-identity "https://github.com/plinx-gif/perimetro/.github/workflows/release.yml@refs/tags/$TAG"
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com)
+cosign verify "${ID[@]}" "$IMG"
+cosign verify-attestation "${ID[@]}" --type cyclonedx "$IMG" \
   | jq -r '.payload' | base64 -d | jq '.predicate.components | length'
+
+# Alternativa com chave (sem Rekor, por isso --insecure-ignore-tlog):
+cosign verify --key cosign.pub --insecure-ignore-tlog=true "$IMG"
 ```
 
-`--insecure-ignore-tlog` é esperado: as assinaturas não vão para o registo público do
-Sigstore enquanto o repositório for privado. Use sempre o digest, nunca só a tag. Os
-SBOM, os digests e o `SHA256SUMS` estão anexados a cada Release.
+Para todas as imagens de uma vez, com o SBOM comparado ao da Release:
+`bash deploy/release/verify_keyless.sh imagens.txt pasta-dos-sbom v1.3.0`. Os SBOM, os
+digests e o `SHA256SUMS` estão anexados a cada Release.
 
 ## Limite de pedidos
 
@@ -101,6 +157,41 @@ docker inspect --format '{{.Name}} {{.HostConfig.Runtime}}' $(docker compose ps 
 
 As três linhas devem dizer `runsc`. Para validar no próprio anfitrião:
 `sudo PERIMETRO_RUNTIME=runsc bash deploy/tests/compromised_worker.sh`.
+
+## Contas em fugas de dados (Have I Been Pwned)
+
+Opcional (ADR 0040). Precisa de uma chave paga da API do HIBP e de verificar cada domínio
+do cliente no painel do HIBP (Domain search); o HIBP só responde por domínios
+verificados por quem pergunta.
+
+1. Pôr a chave em `secrets/hibp_key.txt` (uma linha) e reiniciar o serviço intel.
+   Instalações anteriores à v1.3: correr de novo `deploy/scripts/init_secrets.py`, que
+   cria o ficheiro vazio sem mexer nos outros segredos.
+2. O intel consulta uma vez por dia todos os domínios verificados no Perímetro, com uma
+   pausa entre pedidos (`PERIMETRO_HIBP_PAUSE_SECONDS`, 6,5 s por omissão, para o
+   limite da chave mais barata). Para consultar já:
+   `docker compose exec intel python -I -m perimetro.intel.service fugas`.
+3. Um domínio não verificado no HIBP aparece nos registos do intel ("HIBP sem resposta
+   útil", 403) e não impede os outros.
+
+Os endereços de email não ficam na BD: o achado diz quantas contas, em que fugas e
+quando. A lista de contas está no painel do HIBP.
+
+## IPv6 na zona de scan
+
+A bridge da zona de scan tem IPv6 (prefixo ULA `fd7a:5c2e:91b4:250::/64`, NAT66 do
+Docker à saída) e o egress abre pares por família (ADR 0042). Para testar alvos IPv6
+reais, o anfitrião precisa de:
+
+- IPv6 com rota para a Internet (`ip -6 route show default` não pode vir vazio);
+- `ip6tables` do Docker ligado (por omissão desde o Docker 27; não o desligar em
+  `/etc/docker/daemon.json`);
+- `net.bridge.bridge-nf-call-ip6tables=1`, que o `deploy/scripts/host_prereqs.sh` já
+  ativa e confirma.
+
+Sem IPv6 no anfitrião, apagar `PERIMETRO_WORKER_IPS6` do serviço `egress-controller`: os
+alvos IPv6 deixam de abrir egress e aparecem no registo como `ipv6_sem_rota`. O resto da
+política (bloqueio de redes privadas, anti-spoofing) continua ativo nas duas famílias.
 
 ## Anfitrião (CIS Docker, secções 1 a 3)
 

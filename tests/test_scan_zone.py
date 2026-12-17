@@ -42,6 +42,12 @@ W_NMAP, W_HTTPX, W_NUCLEI = "172.31.250.11", "172.31.250.12", "172.31.250.13"
 WORKERS = WorkerAddresses.parse(
     f"nmap={W_NMAP}, httpx={W_HTTPX},nuclei={W_NUCLEI},jsscan={W_NUCLEI}"
 )
+V6_TARGET = "2a01:4f8::10"
+W6_NMAP, W6_HTTPX, W6_NUCLEI = (f"fd7a:5c2e:91b4:250::{n}" for n in (11, 12, 13))
+WORKERS_DUAL = WorkerAddresses.parse(
+    f"nmap={W_NMAP},httpx={W_HTTPX},nuclei={W_NUCLEI},jsscan={W_NUCLEI}",
+    f"nmap={W6_NMAP},httpx={W6_HTTPX},nuclei={W6_NUCLEI},jsscan={W6_NUCLEI}",
+)
 
 
 def TXT_OK(name: str) -> list[bytes]:  # noqa: N802 - constante de teste
@@ -349,7 +355,7 @@ def test_egress_grant_and_batch() -> None:
         now=NOW + timedelta(minutes=10),
     )
     assert grant.timeout_seconds == 50 * 60
-    # Um par por ferramenta do alvo; a zona de scan é só IPv4, o alvo IPv6 fica de fora.
+    # Um par por ferramenta do alvo; sem IPv6 nos workers, o alvo IPv6 fica de fora.
     assert applied == [
         "add element inet perimetro_scan allowed_v4 { "
         f"{W_NMAP} . {OWNED} timeout 3000s, "
@@ -358,6 +364,93 @@ def test_egress_grant_and_batch() -> None:
     ]
     assert grant.targets == (OWNED,)
     assert grant.skipped_v6 == ("2a01:4f8::10",)
+
+
+def test_egress_ipv6_uses_the_worker_ipv6_address() -> None:
+    """ADR 0042: com IPv6 configurado, o alvo IPv6 abre pares com o IP IPv6 fixo do mesmo
+    worker, em @allowed_v6, na mesma transação que o IPv4."""
+    resolver = FakeResolver({"www.exemplo.pt": [[OWNED, V6_TARGET]]})
+    applied: list[str] = []
+    grant = handle_plan(
+        _plan(resolver, ["www.exemplo.pt"]),
+        KEYRING,
+        m.MemoryNonceStore(),
+        workers=WORKERS_DUAL,
+        apply=applied.append,
+        now=NOW + timedelta(minutes=10),
+    )
+    assert grant.skipped_v6 == ()
+    assert grant.targets == tuple(sorted((OWNED, V6_TARGET)))
+    # O alvo IPv6 não tem prova de propriedade (só o bloco IPv4 foi declarado): só httpx.
+    assert applied == [
+        "add element inet perimetro_scan allowed_v4 { "
+        f"{W_NMAP} . {OWNED} timeout 3000s, "
+        f"{W_HTTPX} . {OWNED} timeout 3000s, "
+        f"{W_NUCLEI} . {OWNED} timeout 3000s }}\n"
+        "add element inet perimetro_scan allowed_v6 { "
+        f"{W6_HTTPX} . {V6_TARGET} timeout 3000s }}\n"
+    ]
+    # Nunca um IP de origem de uma família com destino da outra.
+    for src, dst in grant.pairs:
+        assert (":" in src) == (":" in dst)
+
+
+def test_egress_ipv6_target_without_v4_still_opens_v6() -> None:
+    resolver = FakeResolver({"www.exemplo.pt": [[V6_TARGET]]})
+    grant = handle_plan(
+        _plan(resolver, ["www.exemplo.pt"]),
+        KEYRING,
+        m.MemoryNonceStore(),
+        workers=WORKERS_DUAL,
+        apply=lambda _: None,
+        now=NOW,
+    )
+    assert grant.pairs == ((W6_HTTPX, V6_TARGET),)
+    assert "allowed_v4" not in nft_batch(grant)
+
+
+def test_revoke_cuts_both_families() -> None:
+    resolver = FakeResolver({"www.exemplo.pt": [[OWNED, V6_TARGET]]})
+    applied: list[str] = []
+    revoke_plan(
+        _plan(resolver, ["www.exemplo.pt"]),
+        KEYRING,
+        workers=WORKERS_DUAL,
+        apply=applied.append,
+        mark_revoked=lambda n, t: None,
+        now=NOW,
+    )
+    assert applied == [
+        f"delete element inet perimetro_scan allowed_v4 {{ {w} . {OWNED} }}\n"
+        for w in (W_NMAP, W_HTTPX, W_NUCLEI)
+    ] + [
+        f"delete element inet perimetro_scan allowed_v6 {{ {w} . {V6_TARGET} }}\n"
+        for w in (W6_NMAP, W6_HTTPX, W6_NUCLEI)
+    ]
+
+
+@pytest.mark.parametrize(
+    "raw6",
+    [
+        "nmap",
+        "nmap=172.31.250.11,httpx=::2,nuclei=::3,jsscan=::3",  # IPv4 no lugar do IPv6
+        "nmap=fd00::11",  # não cobre as mesmas ferramentas que o IPv4
+        "nmap=fd00::11,httpx=fd00::12,nuclei=fd00::13,jsscan=fd00::13,subfinder=fd00::14",
+        "nmap=fd00::11,nmap=fd00::12,httpx=fd00::12,nuclei=fd00::13,jsscan=fd00::13",
+        "nmap=fd00::zz,httpx=fd00::12,nuclei=fd00::13,jsscan=fd00::13",
+    ],
+)
+def test_worker_ipv6_addresses_are_validated(raw6: str) -> None:
+    with pytest.raises(EgressError):
+        WorkerAddresses.parse(
+            f"nmap={W_NMAP},httpx={W_HTTPX},nuclei={W_NUCLEI},jsscan={W_NUCLEI}", raw6
+        )
+
+
+def test_worker_ipv6_is_optional() -> None:
+    assert not WORKERS.ipv6
+    assert WorkerAddresses.parse(f"nmap={W_NMAP}", "  ").by_tool_v6 == {}
+    assert WORKERS_DUAL.ipv6
 
 
 def test_egress_pairs_follow_the_tools_of_each_target() -> None:
@@ -479,7 +572,8 @@ def test_egress_refuses_forbidden_ip_even_if_signed() -> None:
     shutil.which("nft") is None or shutil.which("unshare") is None,
     reason="nft/unshare indisponíveis",
 )
-def test_egress_batch_loads_into_real_nftables(tmp_path: object) -> None:
+@pytest.mark.parametrize("dual", [False, True], ids=["so-ipv4", "ipv4-e-ipv6"])
+def test_egress_batch_loads_into_real_nftables(dual: bool) -> None:
     """Carrega a tabela base e o lote gerado num namespace de rede descartável."""
     resolver = FakeResolver({"www.exemplo.pt": [[OWNED, "2a01:4f8::10"]]})
     token = _plan(resolver, ["www.exemplo.pt"])
@@ -487,13 +581,14 @@ def test_egress_batch_loads_into_real_nftables(tmp_path: object) -> None:
         token,
         KEYRING,
         m.MemoryNonceStore(),
-        workers=WORKERS,
+        workers=WORKERS_DUAL if dual else WORKERS,
         apply=lambda _: None,
         now=NOW + timedelta(minutes=1),
     )
     script = (
         "nft -f deploy/nftables/scan-egress.nft && nft -f - && "
         "nft list set inet perimetro_scan allowed_v4 && "
+        "nft list set inet perimetro_scan allowed_v6 && "
         "nft list set inet perimetro_scan workers_v4"
     )
     proc = subprocess.run(  # noqa: S603
@@ -509,7 +604,9 @@ def test_egress_batch_loads_into_real_nftables(tmp_path: object) -> None:
     out = proc.stdout.decode()
     for worker in (W_NMAP, W_HTTPX, W_NUCLEI):
         assert f"{worker} . 81.92.200.10 timeout" in out
-    assert "2a01:4f8::10" not in out
+    assert (f"{W6_HTTPX} . 2a01:4f8::10 timeout" in out) is dual
+    if not dual:
+        assert "2a01:4f8::10" not in out
 
 
 # --- Nonces no Redis ---------------------------------------------------------------

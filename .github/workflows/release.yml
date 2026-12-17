@@ -1,6 +1,8 @@
 # Versão: imagens publicadas no GHCR, assinadas com a chave cosign do projeto, com o
 # SBOM CycloneDX de cada uma anexado como atestado, e uma Release com os SBOM, os
 # digests e as notas de versão (ADR 0023). Só corre com uma tag vX.Y.Z.
+# Desde a v1.3.0, cada imagem leva também uma assinatura sem chave (Sigstore: Fulcio e
+# Rekor) emitida à identidade deste workflow nesta tag (ADR 0043).
 #
 # Segredos necessários (Settings > Secrets and variables > Actions):
 #   COSIGN_PRIVATE_KEY  conteúdo de cosign-perimetro.key (cifrada)
@@ -26,7 +28,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write # criar a Release
-      packages: write # publicar as imagens no GHCR (privadas, como o repositório)
+      packages: write # publicar as imagens no GHCR
+      id-token: write # certificado do Fulcio para a assinatura sem chave (ADR 0043)
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -82,6 +85,13 @@ jobs:
           rm -f "$RUNNER_TEMP/cosign.key"
       - name: verificar com a chave pública do repositório
         run: COSIGN="$RUNNER_TEMP/cosign" bash deploy/release/verify.sh deploy/release/cosign.pub "$RUNNER_TEMP/sbom/imagens.txt" "$RUNNER_TEMP/sbom"
+      - name: assinar sem chave (identidade do workflow, registo público Rekor)
+        run: COSIGN="$RUNNER_TEMP/cosign" bash deploy/release/sign_keyless.sh "$RUNNER_TEMP/sbom/imagens.txt" "$RUNNER_TEMP/sbom"
+      - name: verificar a assinatura sem chave (identidade exata e entrada no Rekor)
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: COSIGN="$RUNNER_TEMP/cosign" bash deploy/release/verify_keyless.sh "$RUNNER_TEMP/sbom/imagens.txt" "$RUNNER_TEMP/sbom" "$TAG" "$REPO"
       - name: criar a Release (notas, SBOM e digests)
         env:
           GH_TOKEN: ${{ github.token }}

@@ -40,6 +40,7 @@ export interface Scan {
   status: string;
   reason: string;
   hostnames: string[];
+  retest_of?: string | null;
   steps: ScanStep[];
 }
 
@@ -92,6 +93,15 @@ export interface AlertChannelCreated extends AlertChannel {
   segredo: string | null;
 }
 
+export type RetestResult = "em_curso" | "corrigido" | "continua" | "inconclusivo";
+
+/** Último re-teste do achado (ADR 0038). */
+export interface Retest {
+  scan_id: string;
+  estado: string;
+  resultado: RetestResult;
+}
+
 export interface Finding {
   id: string;
   cve: string | null;
@@ -100,6 +110,14 @@ export interface Finding {
   score: number;
   confidence: string;
   status: string;
+  hostname: string;
+  port: number | null;
+  /** Desde quando conta o prazo (1.ª vez visto ou última reabertura). */
+  aberto_desde: string;
+  /** Data-limite pela prioridade (P1 3 dias, P2 7, P3 30, P4 90); só em aberto. */
+  prazo: string | null;
+  prazo_ultrapassado: boolean;
+  reteste?: Retest | null;
 }
 
 export class ApiError extends Error {
@@ -211,6 +229,8 @@ export const api = {
     requestEmpty("DELETE", `/api/v1/orgs/${safeId(org)}/alerts/${safeId(channel)}`),
   findings: (org: string) =>
     request<Finding[]>("GET", `/api/v1/orgs/${safeId(org)}/findings?limit=500`),
+  retest: (org: string, finding: string) =>
+    request<Scan>("POST", `/api/v1/orgs/${safeId(org)}/findings/${safeId(finding)}/retest`),
 };
 
 export const exportUrls = (org: string) => ({

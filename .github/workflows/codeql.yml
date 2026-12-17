@@ -1,7 +1,6 @@
-# CodeQL num repositório privado sem GitHub Advanced Security: não é possível enviar os
-# resultados para o separador Security. A análise corre na mesma, o SARIF fica no runner
-# e o job falha se houver algum resultado. Quando o repositório ficar público, mudar
-# "upload" para "always" e dar a permissão security-events: write.
+# O repositório é público: os resultados vão para o separador Security (code scanning),
+# onde ficam com histórico e estado. O job continua a falhar se houver algum resultado,
+# para que um PR com um alerta novo não passe só porque o alerta ficou registado.
 name: codeql
 
 on:
@@ -21,6 +20,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,7 @@ jobs:
           config-file: ./.github/codeql/codeql-config.yml
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          upload: never
+          upload: always
           upload-database: false
           output: ${{ runner.temp }}/codeql
       - name: falhar se houver resultados

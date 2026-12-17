@@ -107,6 +107,8 @@ code { word-break: break-all; background: var(--papel); padding: 0.05rem 0.3rem;
 .espaco { flex: 1; }
 .discreto { color: var(--meta); }
 .erro { color: var(--p1); }
+.atraso { color: var(--p1); }
+.resumo .total span.atraso { color: var(--p1); }
 
 nav {
   display: flex; gap: 1.5rem; margin-bottom: 1.75rem;

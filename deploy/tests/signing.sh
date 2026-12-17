@@ -4,7 +4,8 @@
 #   COSIGN=/caminho/cosign bash deploy/tests/signing.sh DIR_SBOM
 # Prova que: (1) sign.sh + verify.sh passam; (2) outra chave é recusada; (3) uma imagem
 # não assinada é recusada; (4) um SBOM diferente do atestado é recusado; (5) a chave
-# pública do repositório é uma chave cosign válida.
+# pública do repositório é uma chave cosign válida; (6) a verificação sem chave recusa
+# imagens só assinadas com chave e tags mal formadas (ADR 0043).
 set -euo pipefail
 SBOMS="$(cd "${1:?pasta dos SBOM}" && pwd)"
 HERE="$(cd "$(dirname "$0")/../release" && pwd)"
@@ -53,6 +54,19 @@ PY
 if bash "$HERE/verify.sh" "$work/teste.pub" "$work/digests.txt" "$work/alterado" >/dev/null 2>&1; then
   echo "FALHA: SBOM diferente do atestado aceite"; fail=1
 else echo "ok    SBOM diferente do atestado recusado"; fi
+
+# A assinatura sem chave só pode ser feita pelo workflow de release (token OIDC da tag);
+# aqui prova-se o lado da recusa: uma imagem só com assinatura de chave não passa.
+if bash "$HERE/verify_keyless.sh" "$work/digests.txt" "$SBOMS" v0.0.0 >/dev/null 2>&1; then
+  echo "FALHA: assinatura com chave aceite como sem chave"; fail=1
+else echo "ok    verificação sem chave recusa imagem só com chave"; fi
+if bash "$HERE/verify_keyless.sh" "$work/digests.txt" "$SBOMS" 'main' >/dev/null 2>&1; then
+  echo "FALHA: tag mal formada aceite"; fail=1
+else echo "ok    verificação sem chave recusa tag mal formada"; fi
+if env -u ACTIONS_ID_TOKEN_REQUEST_URL bash "$HERE/sign_keyless.sh" "$work/digests.txt" "$SBOMS" \
+    >/dev/null 2>&1; then
+  echo "FALHA: assinatura sem chave tentada sem token OIDC"; fail=1
+else echo "ok    assinatura sem chave exige o token OIDC do workflow"; fi
 
 if python3 -I - "$HERE/cosign.pub" <<'PY'
 import sys

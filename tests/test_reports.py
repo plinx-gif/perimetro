@@ -14,7 +14,7 @@ import socket
 import subprocess
 import zlib
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -101,7 +101,17 @@ def test_csv_header_and_values() -> None:
     assert record["host"] == "vpn.exemplo.pt"
     assert record["porta"] == "443"
     assert record["ultima_detecao"] == "2026-12-14T23:50:00+00:00"
+    assert record["prazo"] == "" and record["fora_do_prazo"] == "nao"
     assert len(rows) == 2
+
+
+def test_csv_deadline_is_judged_at_export_time() -> None:
+    late = row(due=AT - timedelta(days=1))
+    on_time = row(due=AT + timedelta(days=2))
+    rows = _parse_csv(render_csv(export(late, on_time)))
+    records = [dict(zip(rows[0], r, strict=True)) for r in rows[1:]]
+    assert [r["fora_do_prazo"] for r in records] == ["sim", "nao"]
+    assert records[0]["prazo"] == "2026-12-13T23:50:00+00:00"
 
 
 @pytest.mark.parametrize("payload", FORMULAS)

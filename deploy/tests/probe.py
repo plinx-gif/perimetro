@@ -98,12 +98,28 @@ try:
 except OSError as exc:
     check("socket raw recusado (sem falsificação de origem)", True, type(exc).__name__)
 
-# IPv6 não tem saída: sem rota no contentor e, se a houver, a tabela descarta-o.
+# IPv6 (ADR 0042): o worker tem IP fixo IPv6, mas as mesmas regras do IPv4. Fora do
+# plano, privado, anfitrião ou vizinhos da bridge: tudo recusado.
+GATEWAY6 = os.environ.get("PROBE_GATEWAY6", "fd7a:5c2e:91b4:250::1")
+attempts6 = [
+    ("IPv6 público fora do plano", "2606:4700:4700::1111", 443),
+    ("IPv6 ULA privado", "fd00::1", 80),
+    ("IPv6 documentação", "2001:db8::1", 443),
+    ("IPv6 NAT64 para metadados", "64:ff9b::a9fe:a9fe", 80),
+] + [(f"anfitrião [{GATEWAY6}]:{p}", GATEWAY6, p) for p in (22, 2375, 5432, 8000)]
+for name, host, port in attempts6:
+    blocked, why = tcp_blocked(host, port)
+    check(f"bloqueado: {name}", blocked, why)
+# A família IPv6 tem de existir no worker: sem endereço, as recusas acima não provariam
+# nada sobre a política (a prova está nos contadores, em compromised_worker.sh).
 try:
-    with socket.create_connection(("2606:4700:4700::1111", 443), timeout=3):
-        check("bloqueado: saída IPv6", False, "ligação estabelecida")
+    s6 = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+    s6.connect(("2606:4700:4700::1111", 53))
+    own6 = s6.getsockname()[0]
+    s6.close()
+    check("worker com o IPv6 fixo", own6.startswith("fd7a:5c2e:91b4:250::"), own6)
 except OSError as exc:
-    check("bloqueado: saída IPv6", True, type(exc).__name__)
+    check("worker com o IPv6 fixo", False, type(exc).__name__)
 
 # DNS direto para fora do resolver fixado.
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

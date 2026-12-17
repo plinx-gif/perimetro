@@ -4,6 +4,8 @@
   python -m perimetro.db.cli create-org NOME ISSUER SUBJECT   # organização + 1.º admin
   python -m perimetro.db.cli add-member ORG_ID ISSUER SUBJECT PAPEL  # admin|analyst|viewer
   python -m perimetro.db.cli rotate-kek    # re-embrulha as DEK com a KEK nova (ADR 0020)
+  python -m perimetro.db.cli migrate-kms   # passa as DEK da KEK local para o KMS (ADR 0041)
+  python -m perimetro.db.cli rewrap-kms    # depois de rodar a chave no KMS (ADR 0041)
 
 ``init`` usa o superutilizador só para criar papéis e a BD; as migrações correm como
 ``perimetro_owner``. ``create-org`` corre como ``perimetro_app`` (sob RLS) e precisa da
@@ -22,9 +24,10 @@ import psycopg
 
 from perimetro.core.config import db_dsn, secret_file
 from perimetro.core.crypto import load_master_key
+from perimetro.core.vault import VaultTransit, kek_from_env
 from perimetro.db.admin import add_member, create_organization
 from perimetro.db.bootstrap import OWNER_ROLE, bootstrap
-from perimetro.db.keys import rotate_kek
+from perimetro.db.keys import rewrap_kms, rotate_kek
 from perimetro.db.migrate import migrate
 from perimetro.db.session import Database
 
@@ -62,9 +65,7 @@ def init() -> None:
 
 
 def create_org(name: str, issuer: str, subject: str) -> None:
-    master = load_master_key(
-        os.environ.get("PERIMETRO_KEK_ID", "kek-1"), Path(os.environ["PERIMETRO_KEK_FILE"])
-    )
+    master = kek_from_env(os.environ)  # ficheiro ou KMS (ADR 0041)
     db = Database(db_dsn(), max_size=1)
     db.open()
     try:
@@ -99,6 +100,30 @@ def rotate() -> None:
     print(f"DEK re-embrulhadas com {new.kek_id}: {rotate_kek(owner, old, new)}")
 
 
+def migrate_to_kms() -> None:
+    """Passa as DEK da KEK local (PERIMETRO_KEK_PREVIOUS_FILE/ID) para o KMS
+    (PERIMETRO_KMS_*). Corre como perimetro_owner; repetível (ADR 0041)."""
+    old = load_master_key(
+        os.environ["PERIMETRO_KEK_PREVIOUS_ID"], Path(os.environ["PERIMETRO_KEK_PREVIOUS_FILE"])
+    )
+    kms = kek_from_env({k: v for k, v in os.environ.items() if "PREVIOUS" not in k})
+    if not isinstance(kms, VaultTransit):
+        raise SystemExit("falta PERIMETRO_KMS_ADDR")
+    os.environ.setdefault("PERIMETRO_DB_OWNER_USER", OWNER_ROLE)
+    owner = db_dsn("PERIMETRO_DB_OWNER_USER", "PERIMETRO_DB_OWNER_PASSWORD_FILE")
+    print(f"DEK passadas para o KMS ({kms.kek_id}): {rotate_kek(owner, old, kms)}")
+
+
+def rewrap_in_kms() -> None:
+    """Depois de rodar a chave no KMS, passa as DEK para a versão nova (ADR 0041)."""
+    kms = kek_from_env(os.environ)
+    if not isinstance(kms, VaultTransit):
+        raise SystemExit("falta PERIMETRO_KMS_ADDR")
+    os.environ.setdefault("PERIMETRO_DB_OWNER_USER", OWNER_ROLE)
+    owner = db_dsn("PERIMETRO_DB_OWNER_USER", "PERIMETRO_DB_OWNER_PASSWORD_FILE")
+    print(f"DEK re-embrulhadas na versão nova da chave do KMS: {rewrap_kms(owner, kms)}")
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["init"] and len(argv) == 1:
         init()
@@ -109,8 +134,9 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["add-member"] and len(argv) == 5:
         add_org_member(*argv[1:])
         return 0
-    if argv == ["rotate-kek"]:
-        rotate()
+    simple = {"rotate-kek": rotate, "migrate-kms": migrate_to_kms, "rewrap-kms": rewrap_in_kms}
+    if len(argv) == 1 and argv[0] in simple:
+        simple[argv[0]]()
         return 0
     print(__doc__, file=sys.stderr)
     return 2

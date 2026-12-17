@@ -104,48 +104,73 @@ def test_networks() -> None:
     assert nets["scan-broker"]["internal"] is True
     assert nets["scan"]["driver_opts"]["com.docker.network.bridge.name"] == "br-perim-scan"
     assert nets["scan"]["ipam"]["config"][0]["subnet"] == "172.31.250.0/24"
+    assert nets["scan"]["enable_ipv6"] is True
+    assert nets["scan"]["ipam"]["config"][1]["subnet"] == "fd7a:5c2e:91b4:250::/64"
 
 
-def test_worker_ips_match_nftables_and_egress() -> None:
-    """IP fixo por worker, igual no Compose, no conjunto workers_v4 e no mapa do egress."""
+@pytest.mark.parametrize("version", [4, 6])
+def test_worker_ips_match_nftables_and_egress(version: int) -> None:
+    """IP fixo por worker e por família, igual no Compose, no conjunto workers_v4/v6 e no
+    mapa do egress (ADR 0021, ADR 0042)."""
     import ipaddress
     import re
 
     from perimetro.egress.controller import WorkerAddresses
     from perimetro.worker.execute import ROLE_TOOLS, WorkerRole
 
-    scan = SPEC["networks"]["scan"]["ipam"]["config"][0]
+    scan = SPEC["networks"]["scan"]["ipam"]["config"][0 if version == 4 else 1]
+    subnet = ipaddress.ip_network(scan["subnet"])
+    assert subnet.version == version
     dynamic = ipaddress.ip_network(scan["ip_range"])
-    # A sonda e a regra "to-host" contam com o anfitrião em .1.
-    assert scan["gateway"] == "172.31.250.1"
+    # A sonda e a regra "to-host" contam com o anfitrião no 1.º endereço.
+    assert ipaddress.ip_address(scan["gateway"]) == subnet.network_address + 1
+    key = "ipv4_address" if version == 4 else "ipv6_address"
     fixed: dict[str, str] = {}
     for name in WORKERS:
-        ip = SERVICES[name]["networks"]["scan"]["ipv4_address"]
-        assert ipaddress.ip_address(ip) in ipaddress.ip_network(scan["subnet"])
+        ip = SERVICES[name]["networks"]["scan"][key]
+        assert ipaddress.ip_address(ip) in subnet
         # Fora do intervalo dinâmico: nenhum outro contentor pode receber este IP.
         assert ipaddress.ip_address(ip) not in dynamic
-        fixed[name] = ip
+        fixed[name] = str(ipaddress.ip_address(ip))
     assert len(set(fixed.values())) == len(WORKERS)
 
-    egress = SERVICES["egress-controller"]["environment"]["PERIMETRO_WORKER_IPS"]
-    workers = WorkerAddresses.parse(egress)
+    env = SERVICES["egress-controller"]["environment"]
+    workers = WorkerAddresses.parse(env["PERIMETRO_WORKER_IPS"], env["PERIMETRO_WORKER_IPS6"])
     expected = {
         tool: fixed[name]
         for name in WORKERS
         for tool in ROLE_TOOLS[WorkerRole(SERVICES[name]["environment"]["PERIMETRO_ROLE"])]
     }
-    assert dict(workers.by_tool) == expected
+    assert dict(workers.by_tool if version == 4 else workers.by_tool_v6) == expected
 
     nft = (COMPOSE.parent / "nftables" / "scan-egress.nft").read_text()
-    found = re.search(r"set workers_v4 \{[^}]*elements = \{([^}]*)\}", nft)
+    found = re.search(rf"set workers_v{version} \{{[^}}]*elements = \{{([^}}]*)\}}", nft)
     assert found is not None
     assert {e.strip() for e in found.group(1).split(",")} == set(fixed.values())
     # Origem fora dos workers é descartada antes de qualquer accept para fora.
-    spoof = nft.index("ip saddr != @workers_v4")
-    assert spoof < nft.index("ip saddr . ip daddr @allowed_v4 accept")
+    ip = "ip" if version == 4 else "ip6"
+    spoof = nft.index(f"{ip} saddr != @workers_v{version}")
+    assert spoof < nft.index(f"{ip} saddr . {ip} daddr @allowed_v{version} accept")
     assert spoof < nft.index("ip daddr 172.31.250.53 udp dport 53 accept")
-    assert "meta nfproto ipv6" in nft
-    assert "allowed_v6" not in nft
+    assert nft.index(f"{ip} daddr @blocked_v{version}") < nft.index(
+        f"{ip} saddr . {ip} daddr @allowed_v{version} accept"
+    )
+
+
+def test_ipv6_exceptions_are_only_link_local_ndp() -> None:
+    """Sem plano, o IPv6 só deixa passar descoberta de vizinhos com hop limit 255 (nunca
+    encaminhada por um router): nada de ICMPv6 genérico nem RA."""
+    nft = (COMPOSE.parent / "nftables" / "scan-egress.nft").read_text()
+    rules = [
+        ln.strip() for ln in nft.splitlines() if "icmpv6" in ln and not ln.strip().startswith("#")
+    ]
+    assert len(rules) == 2
+    for rule in rules:
+        assert (
+            "icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } ip6 hoplimit 255 accept"
+            in rule
+        )
+    assert nft.index(rules[1]) < nft.index("ip6 saddr != @workers_v6")
 
 
 def test_nftables_matches_compose() -> None:
@@ -209,7 +234,7 @@ def test_lab_overlay_only_adds_lab_switches() -> None:
         if name == "orchestrator":
             assert svc["environment"] == {
                 "PERIMETRO_ALLOW_LAB": "1",
-                "PERIMETRO_LAB_NETWORKS": "172.31.250.100/32",
+                "PERIMETRO_LAB_NETWORKS": "172.31.250.100/32,fd7a:5c2e:91b4:250::100/128",
             }
             continue
         assert set(svc) == {"environment"}, name
@@ -289,12 +314,13 @@ def test_each_secret_only_where_needed() -> None:
     assert holders["alert_key"] == {"notifier"}
     assert holders["alert_public_key"] == {"api"}
     assert holders["smtp_password"] == {"notifier"}
+    assert holders["hibp_key"] == {"intel"}
     assert set(SERVICES["notifier"]["secrets"]) == {"postgres_app", "alert_key", "smtp_password"}
     assert SERVICES["notifier"]["environment"]["PERIMETRO_DB_USER"] == "perimetro_app"
     assert holders["postgres_bff"] == {"db-init", "bff"}
     # Só o intel (e o db-init, que cria o papel) tem a palavra-passe do papel dos feeds.
     assert holders["postgres_intel"] == {"db-init", "intel"}
-    assert SERVICES["intel"]["secrets"] == ["postgres_intel"]
+    assert SERVICES["intel"]["secrets"] == ["postgres_intel", "hibp_key"]
     assert SERVICES["intel"]["environment"]["PERIMETRO_DB_USER"] == "perimetro_intel"
     assert holders["bff_key"] == {"bff"}
     assert holders["oidc_client_secret"] == {"bff"}
@@ -352,3 +378,16 @@ def test_gvisor_overlay_only_changes_the_worker_runtime() -> None:
     broker_ip = SPEC["services"]["broker-scan"]["networks"]["scan-broker"]["ipv4_address"]
     expected = {"runtime": "runsc", "extra_hosts": [f"broker-scan:{broker_ip}"]}
     assert all(svc == expected for svc in overlay["services"].values())
+
+
+def test_kms_overlay_only_reaches_the_processor() -> None:
+    """O overlay do KMS (ADR 0041) dá o token e a rede do KMS só ao processador."""
+    overlay = yaml.safe_load((COMPOSE.parent / "compose.kms.yaml").read_text())
+    assert set(overlay["services"]) == {"processor"}
+    proc = overlay["services"]["processor"]
+    assert proc["networks"] == ["perimetro-kms"]
+    assert overlay["networks"]["perimetro-kms"] == {"external": True}
+    assert set(proc["secrets"]) == {"kms_token", "kms_ca"}
+    env = proc["environment"]
+    assert env["PERIMETRO_KMS_ADDR"].startswith("${PERIMETRO_KMS_ADDR:?")  # obrigatório
+    assert "PERIMETRO_KMS_ALLOW_HTTP" not in env and "PERIMETRO_ALLOW_LAB" not in env

@@ -84,6 +84,10 @@ _BY_PREFIX: tuple[tuple[str, Mapping], ...] = (
     ("dns-caa-", Mapping(("A.8.24", "A.8.9"), ("h",))),
     ("dns-subdominio-", Mapping(("A.8.9", "A.5.23", "A.8.21"), ("i", "g"))),
     ("dns-cname-", Mapping(("A.8.9", "A.5.23", "A.8.21"), ("i", "g"))),
+    # Domínios parecidos (ADR 0040): ameaça externa contra o email e os clientes.
+    ("dns-parecido-", Mapping(("A.5.7", "A.5.14"), ("g", "a"))),
+    # Contas da empresa em fugas de dados públicas (ADR 0040): a MFA é a mitigação.
+    ("fuga-credenciais", Mapping(("A.5.17", "A.5.7"), ("j", "i", "g"))),
     ("tls-", Mapping(("A.8.24",), ("h",))),
     ("http-", Mapping(("A.8.9",), ("g",))),
 )

@@ -6,10 +6,12 @@ ao broker da API nem ao socket Docker.
 
 Recebe planos assinados e verifica-os por conta própria (não confia em quem os entrega).
 Para cada par (worker, IP do alvo) do plano acrescenta um elemento ``origem . destino``
-a ``@allowed_v4``, com expiração igual ao fim da validade do plano: cada worker só chega
-aos IP das ferramentas que executa (o nmap não abre caminho ao nuclei e vice-versa), e
-quando o plano expira o kernel retira a permissão sozinho, mesmo que o controlador tenha
-morrido (ADR 0021). A zona de scan é só IPv4: alvos IPv6 não abrem egress.
+a ``@allowed_v4`` ou ``@allowed_v6``, conforme a família do alvo, com expiração igual ao
+fim da validade do plano: cada worker só chega aos IP das ferramentas que executa (o nmap
+não abre caminho ao nuclei e vice-versa), e quando o plano expira o kernel retira a
+permissão sozinho, mesmo que o controlador tenha morrido (ADR 0021). Um alvo IPv6 usa o
+endereço IPv6 fixo do mesmo worker (ADR 0042); sem endereços IPv6 configurados, os alvos
+IPv6 não abrem egress e ficam contados em ``skipped_v6``.
 
 O lote nftables é gerado a partir de objetos ``ipaddress`` já validados e aplicado por
 ``nft -f -`` sem shell, numa transação atómica: ou entram todos os IP, ou nenhum.
@@ -52,34 +54,57 @@ class CooldownStore(Protocol):
     def claim(self, nonce: str, ttl_seconds: int) -> bool: ...
 
 
+def _parse_addresses(raw: str, version: int, var: str) -> dict[Tool, str]:
+    out: dict[Tool, str] = {}
+    for item in raw.split(","):
+        name, sep, value = item.strip().partition("=")
+        if not sep:
+            raise EgressError(f"{var} mal formado")
+        try:
+            tool = Tool(name.strip())
+        except ValueError:
+            raise EgressError(f"ferramenta desconhecida em {var}") from None
+        try:
+            ip = parse_ip(value)
+        except InvalidTargetError:
+            raise EgressError(f"IP inválido em {var}") from None
+        if ip.version != version or tool in out:
+            raise EgressError(f"{var} inválido")
+        out[tool] = str(ip)
+    if not out:
+        raise EgressError(f"{var} vazio")
+    return out
+
+
 @dataclass(frozen=True, slots=True)
 class WorkerAddresses:
-    """IP fixo (na bridge da zona de scan) do worker que executa cada ferramenta."""
+    """IP fixos (na bridge da zona de scan) do worker que executa cada ferramenta, um por
+    família. ``by_tool_v6`` vazio desliga o IPv6 na zona de scan."""
 
     by_tool: Mapping[Tool, str] = field(default_factory=dict)
+    by_tool_v6: Mapping[Tool, str] = field(default_factory=dict)
 
     @classmethod
-    def parse(cls, raw: str) -> WorkerAddresses:
-        """Formato ``nmap=172.31.250.11,httpx=172.31.250.12,nuclei=172.31.250.13,...``."""
-        out: dict[Tool, str] = {}
-        for item in raw.split(","):
-            name, sep, value = item.strip().partition("=")
-            if not sep:
-                raise EgressError("PERIMETRO_WORKER_IPS mal formado")
-            try:
-                tool = Tool(name.strip())
-            except ValueError:
-                raise EgressError("ferramenta desconhecida em PERIMETRO_WORKER_IPS") from None
-            try:
-                ip = parse_ip(value)
-            except InvalidTargetError:
-                raise EgressError("IP inválido em PERIMETRO_WORKER_IPS") from None
-            if ip.version != 4 or tool in out:
-                raise EgressError("PERIMETRO_WORKER_IPS inválido")
-            out[tool] = str(ip)
-        if not out:
-            raise EgressError("PERIMETRO_WORKER_IPS vazio")
-        return cls(out)
+    def parse(cls, raw: str, raw_v6: str = "") -> WorkerAddresses:
+        """Formato ``nmap=172.31.250.11,httpx=172.31.250.12,nuclei=172.31.250.13,...``;
+        o IPv6 tem o mesmo formato e tem de cobrir exatamente as mesmas ferramentas."""
+        v4 = _parse_addresses(raw, 4, "PERIMETRO_WORKER_IPS")
+        if not raw_v6.strip():
+            return cls(v4)
+        v6 = _parse_addresses(raw_v6, 6, "PERIMETRO_WORKER_IPS6")
+        if set(v6) != set(v4):
+            raise EgressError("PERIMETRO_WORKER_IPS6 não cobre as mesmas ferramentas")
+        return cls(v4, v6)
+
+    @property
+    def ipv6(self) -> bool:
+        return bool(self.by_tool_v6)
+
+    def source(self, tool: Tool, version: int) -> str:
+        return (self.by_tool if version == 4 else self.by_tool_v6)[tool]
+
+    def sources(self, version: int) -> list[str]:
+        return sorted(set((self.by_tool if version == 4 else self.by_tool_v6).values()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +162,7 @@ def grant_for(  # noqa: PLR0913 - argumentos só por nome
         if is_forbidden_ip(ip) and not manifest.lab_mode:
             raise EgressError("plano contém IP proibido")
         dst = str(ip)
-        if ip.version != 4:
+        if ip.version == 6 and not workers.ipv6:
             if dst not in skipped_v6:
                 skipped_v6.append(dst)
             continue
@@ -154,7 +179,7 @@ def grant_for(  # noqa: PLR0913 - argumentos só por nome
             continue
         if active:
             claimed.add(dst)
-        pairs.update((workers.by_tool[tool], dst) for tool in target.tools)
+        pairs.update((workers.source(tool, ip.version), dst) for tool in target.tools)
     return Grant(
         job_id=manifest.job_id,
         pairs=tuple(sorted(pairs)),
@@ -168,21 +193,32 @@ def nft_revoke_batches(manifest: Manifest, workers: WorkerAddresses) -> list[str
     """Um lote por par: ``delete`` de um elemento ausente falha, e um par já expirado não
     pode impedir a remoção dos outros. Retira os pares de TODOS os workers para cada IP
     do plano: em caso de dúvida, cortar."""
-    dsts = sorted({str(ip) for t in manifest.targets if (ip := parse_ip(t.ip)).version == 4})
-    srcs = sorted(set(workers.by_tool.values()))
-    return [
-        f"delete element {TABLE} allowed_v4 {{ {src} . {dst} }}\n" for dst in dsts for src in srcs
-    ]
+    batches: list[str] = []
+    for version in (4, 6) if workers.ipv6 else (4,):
+        dsts = sorted(
+            {str(ip) for t in manifest.targets if (ip := parse_ip(t.ip)).version == version}
+        )
+        batches += [
+            f"delete element {TABLE} allowed_v{version} {{ {src} . {dst} }}\n"
+            for dst in dsts
+            for src in workers.sources(version)
+        ]
+    return batches
 
 
 def nft_batch(grant: Grant) -> str:
-    """Lote nftables. Os IP vêm de ``ipaddress`` (forma canónica), nunca de texto livre."""
-    if not grant.pairs:
-        return ""
-    elements = ", ".join(
-        f"{src} . {dst} timeout {grant.timeout_seconds}s" for src, dst in grant.pairs
-    )
-    return f"add element {TABLE} allowed_v4 {{ {elements} }}\n"
+    """Lote nftables. Os IP vêm de ``ipaddress`` (forma canónica), nunca de texto livre.
+    Um só lote para as duas famílias: ``nft -f`` aplica-o numa transação."""
+    lines = []
+    for version in (4, 6):
+        elements = ", ".join(
+            f"{src} . {dst} timeout {grant.timeout_seconds}s"
+            for src, dst in grant.pairs
+            if parse_ip(dst).version == version
+        )
+        if elements:
+            lines.append(f"add element {TABLE} allowed_v{version} {{ {elements} }}\n")
+    return "".join(lines)
 
 
 def apply_batch(batch: str) -> None:

@@ -46,6 +46,13 @@ a gravidade. Cada achado traz uma explicação curta do porquê da prioridade.
     quem lá chegar contorna a proteção (ADR 0036).
 12. Cada achado indica os controlos da ISO/IEC 27001:2022 (Anexo A) e as medidas do NIS2
     (DL 125/2025) que põe em causa, no CSV, na API e no relatório executivo (ADR 0037).
+13. Depois de corrigir, o cliente re-testa só aquele achado e vê "corrigido", "continua"
+    ou "inconclusivo" no próprio achado (ADR 0038). Cada achado tem prazo pela
+    prioridade (P1 3 dias, P2 7, P3 30, P4 90) e cada canal de alerta recebe um resumo
+    mensal (ADR 0039).
+14. Domínios parecidos com o do cliente já registados (só DNS) e contas do domínio em
+    fugas de dados, pelo Have I Been Pwned, sem guardar emails (ADR 0040).
+15. A zona de scan fala IPv4 e IPv6 com as mesmas regras (ADR 0042).
 
 ## Segurança
 
@@ -55,7 +62,9 @@ princípio de que alguma peça pode ser comprometida e limita o estrago:
 - Nenhum scanner escolhe o próprio alvo. Um worker comprometido não consegue chegar à
   base de dados, à API nem a IP fora do plano (testado no CI com contentores reais).
 - Cada organização só vê os seus dados. O PostgreSQL aplica Row Level Security forçada e
-  as provas recolhidas são cifradas com uma chave por organização (AES-GCM).
+  as provas recolhidas são cifradas com uma chave por organização (AES-GCM). A chave
+  que protege essas chaves pode ficar no OpenBao ou no Vault, sem nunca sair do KMS
+  (ADR 0041).
 - O login é feito por OIDC com MFA obrigatório. O browser nunca recebe tokens: o BFF
   guarda-os cifrados e o painel usa apenas um cookie de sessão `__Host-` com
   `SameSite=Strict`.
@@ -65,7 +74,8 @@ princípio de que alguma peça pode ser comprometida e limita o estrago:
 - Os workers podem correr no gVisor (opcional), que põe um kernel em espaço de
   utilizador entre as ferramentas de scan e o kernel do anfitrião.
 - Cada versão sai com SBOM CycloneDX das imagens e do painel, e as imagens são
-  assinadas com cosign. A verificação está em [docs/operacao.md](docs/operacao.md).
+  assinadas com cosign, com a chave do projeto e sem chave (Sigstore, com registo
+  público no Rekor). A verificação está em [docs/operacao.md](docs/operacao.md).
 - O CI corre testes unitários e de integração, análise estática (ruff, mypy, bandit,
   Semgrep, CodeQL), procura de segredos (gitleaks), auditoria de dependências, Trivy às
   imagens e o ZAP (passivo ao painel e ativo e autenticado à API). Também ataca o

@@ -43,3 +43,9 @@ substitui-se por outra que a declare obsoleta.
 | [0035](0035-segredos-no-codigo-publico.md) | jsscan: chaves de API e source maps no JavaScript do próprio site, sem nunca guardar nem testar o segredo | Aceite |
 | [0036](0036-waf-cdn-e-origem-exposta.md) | WAF e CDN detetados pelo httpx e origem do site acessível sem eles | Aceite |
 | [0037](0037-iso-27001-e-nis2.md) | Cada achado ligado aos controlos da ISO 27001:2022 e às medidas do NIS2 (DL 125/2025), no CSV e na API | Aceite |
+| [0038](0038-reteste-de-um-achado.md) | Re-testar um achado só: um scan normal ao nome do achado, com o resultado ligado ao achado | Aceite |
+| [0039](0039-prazos-e-resumo-mensal.md) | Prazos por prioridade visíveis em cada achado e resumo mensal pelos canais de alerta | Aceite |
+| [0040](0040-dominios-parecidos-e-fugas.md) | Domínios parecidos registados (só DNS) e contas em fugas de dados pelo HIBP, sem guardar emails | Aceite |
+| [0041](0041-kek-num-kms.md) | KEK no motor Transit do OpenBao ou do Vault, com passagem e rotação sem reescrever as provas | Aceite |
+| [0042](0042-ipv6-na-zona-de-scan.md) | IPv6 na zona de scan: prefixo ULA fixo, pares de egress por família e as mesmas regras do IPv4 | Aceite |
+| [0043](0043-assinatura-sem-chave.md) | Assinatura das imagens sem chave (Sigstore, Fulcio e Rekor) com identidade exata do workflow, além da chave do projeto | Aceite |

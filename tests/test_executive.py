@@ -172,6 +172,7 @@ def test_report_content() -> None:
     assert "P1\nUrgente\n1\nP2\nAlta\n0\nP3\nMédia\n1\nP4\nBaixa\n0" in text
     assert "1 problema está na lista KEV da CISA" in text
     assert "Nos últimos 30 dias foram corrigidos 3 problemas." in text
+    assert "o prazo da prioridade" not in text
     assert "1\nP1\nAtualizar PAN-OS" in text
     assert "2\nP3\nBloquear o acesso a /.git" in text
     assert "Onde: vpn.exemplo.pt:443" in text
@@ -325,3 +326,10 @@ def test_iso_and_nis2_section() -> None:
     assert "NIS2 21.º(2)(e)" in text
     assert "não é uma" in text  # nunca uma declaração de conformidade
     assert "Nenhum controlo posto em causa" in _text(render_executive(report()))
+
+
+def test_overdue_findings_are_counted() -> None:
+    text = _text(render_executive(report(finding(overdue=True), finding(overdue=True), finding())))
+    assert "2 problemas passaram o prazo da prioridade (P1 3 dias, P2 7, P3 30, P4 90)." in text
+    text = _text(render_executive(report(finding(overdue=True))))
+    assert "1 problema passou o prazo da prioridade" in text

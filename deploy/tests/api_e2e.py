@@ -151,12 +151,15 @@ def changes_test(c: httpx.Client, org: str, domain_id: str, first_scan: str, che
     )
     set_git_exposed(False)
     try:
-        r = c.post(
-            f"/v1/orgs/{org}/scans",
-            json={"domain_id": domain_id, "hostnames": ["alvo.example.com"]},
-            headers=auth("admin-a"),
+        # O 2.º scan é o re-teste do próprio achado (ADR 0038): mesmo nome, mesmas regras.
+        before = c.get(f"/v1/orgs/{org}/findings", headers=auth("admin-a")).json()
+        git = next(f for f in before if f["rule"] == "git-config")
+        r = c.post(f"/v1/orgs/{org}/findings/{git['id']}/retest", headers=auth("admin-a"))
+        check(r.status_code == 202, f"re-teste do git-config pedido ({r.status_code})")
+        check(
+            r.json()["hostnames"] == ["alvo.example.com"] and r.json()["retest_of"] == git["id"],
+            f"re-teste limitado ao nome do achado ({r.json()['hostnames']})",
         )
-        check(r.status_code == 202, f"2.º scan pedido ({r.status_code})")
         state = wait_scan(c, org, r.json())
         check(state["status"] == "done", f"2.º scan terminou com sucesso ({state['status']})")
         second = c.get(
@@ -173,6 +176,12 @@ def changes_test(c: httpx.Client, org: str, domain_id: str, first_scan: str, che
         check(
             all(f["status"] == "corrigido" for f in findings if f["rule"] == "git-config"),
             "achado git-config com estado corrigido",
+        )
+        detail = c.get(f"/v1/orgs/{org}/findings/{git['id']}", headers=auth("admin-a")).json()
+        check(
+            detail["reteste"]
+            == {"scan_id": state["id"], "estado": "done", "resultado": "corrigido"},
+            f"re-teste: resultado corrigido no próprio achado ({detail['reteste']})",
         )
     finally:
         set_git_exposed(True)
@@ -390,6 +399,15 @@ def main() -> int:
         and "dns-subdominio-takeover" not in web
         and "dns-spf-em-falta" not in web,
         f"DNS e email do domínio ({sorted(r for r in web if r.startswith('dns-'))})",
+    )
+    lookalikes = [
+        f
+        for f in c.get(f"/v1/orgs/{org}/findings?limit=500", headers=auth("admin-a")).json()
+        if f["rule"] == "dns-parecido-com-email"
+    ]
+    check(
+        any(f["hostname"] == "exarnple.com" and f["tier"] == "P2" for f in lookalikes),
+        f"domínio parecido com email encontrado só por DNS ({[f['hostname'] for f in lookalikes]})",
     )
     check(
         c.get(f"/v1/orgs/{other}/findings", headers=auth("admin-b")).json() == [],
