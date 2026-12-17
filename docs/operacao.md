@@ -102,6 +102,25 @@ docker inspect --format '{{.Name}} {{.HostConfig.Runtime}}' $(docker compose ps 
 As três linhas devem dizer `runsc`. Para validar no próprio anfitrião:
 `sudo PERIMETRO_RUNTIME=runsc bash deploy/tests/compromised_worker.sh`.
 
+## Contas em fugas de dados (Have I Been Pwned)
+
+Opcional (ADR 0040). Precisa de uma chave paga da API do HIBP e de verificar cada domínio
+do cliente no painel do HIBP (Domain search); o HIBP só responde por domínios
+verificados por quem pergunta.
+
+1. Pôr a chave em `secrets/hibp_key.txt` (uma linha) e reiniciar o serviço intel.
+   Instalações anteriores à v1.3: correr de novo `deploy/scripts/init_secrets.py`, que
+   cria o ficheiro vazio sem mexer nos outros segredos.
+2. O intel consulta uma vez por dia todos os domínios verificados no Perímetro, com uma
+   pausa entre pedidos (`PERIMETRO_HIBP_PAUSE_SECONDS`, 6,5 s por omissão, para o
+   limite da chave mais barata). Para consultar já:
+   `docker compose exec intel python -I -m perimetro.intel.service fugas`.
+3. Um domínio não verificado no HIBP aparece nos registos do intel ("HIBP sem resposta
+   útil", 403) e não impede os outros.
+
+Os endereços de email não ficam na BD: o achado diz quantas contas, em que fugas e
+quando. A lista de contas está no painel do HIBP.
+
 ## Anfitrião (CIS Docker, secções 1 a 3)
 
 O CI verifica as imagens e os contentores (secções 4 e 5 do CIS Docker Benchmark). A

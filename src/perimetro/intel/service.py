@@ -6,11 +6,15 @@ Uso:
     python -m perimetro.intel.service importar-kev F  importa um ficheiro KEV (sem rede)
     python -m perimetro.intel.service importar-epss F importa um CSV do EPSS (.csv ou .gz)
     python -m perimetro.intel.service reavaliar       só reavalia, com o que está na BD
+    python -m perimetro.intel.service fugas           consulta o HIBP uma vez (ADR 0040)
 
 A importação de ficheiros serve instalações sem saída para a Internet: o operador
 descarrega os feeds noutra máquina e copia-os. Passam pelas mesmas validações. Com
 ``PERIMETRO_INTEL_OFFLINE=1`` o ciclo contínuo não descarrega nada e só reavalia (é
 assim no laboratório, para os resultados não dependerem da Internet).
+
+Com ``PERIMETRO_HIBP_KEY_FILE`` (chave da API do Have I Been Pwned), consulta também,
+uma vez por dia, as contas dos domínios verificados que aparecem em fugas de dados.
 
 Corre com o papel ``perimetro_intel`` (o único que escreve os feeds), na rede core e numa
 rede de saída só sua ("feeds"). Não tem a KEK, nem o broker, nem acesso aos workers.
@@ -18,21 +22,24 @@ rede de saída só sua ("feeds"). Não tem a KEK, nem o broker, nem acesso aos w
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import ssl
 import sys
 import time
+import urllib.parse
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from perimetro.core.config import db_dsn
 from perimetro.core.errors import FeedValidationError
 from perimetro.core.logs import setup_logging
-from perimetro.db.session import Database
+from perimetro.db.session import Conn, Database
+from perimetro.intel import hibp
 from perimetro.intel.feeds import (
     epss_score_date,
     gunzip_limited,
@@ -127,6 +134,84 @@ def run_once(db: Database, get: Fetcher, sources: Sources) -> Outcome:
     return reevaluate_all(db)
 
 
+_LEAK_UPSERT = """
+INSERT INTO perimetro.findings AS f (org_id, domain_id, dedup_key, rule, confidence, tier,
+    score, rationale, source_tool)
+VALUES (%(org)s, %(domain)s, %(dedup)s, %(rule)s, 'detetado', %(tier)s, %(score)s,
+    %(why)s, 'hibp')
+ON CONFLICT (org_id, dedup_key) DO UPDATE SET
+    last_seen = now(), tier = EXCLUDED.tier, score = EXCLUDED.score,
+    rationale = EXCLUDED.rationale
+RETURNING (xmax = 0) AS created
+"""
+
+
+def store_leak(
+    conn: Conn, org: uuid.UUID, domain_id: uuid.UUID, name: str, leak: hibp.Leak
+) -> bool:
+    """Um achado por domínio, atualizado a cada consulta. Devolve True se é novo."""
+    row = conn.execute(
+        _LEAK_UPSERT,
+        {
+            "org": org,
+            "domain": domain_id,
+            "dedup": hibp.dedup_key(org, domain_id),
+            "rule": hibp.RULE,
+            "tier": leak.tier,
+            "score": hibp.SCORE[leak.tier],
+            "why": json.dumps(hibp.rationale(name, leak), ensure_ascii=False),
+        },
+    ).fetchone()
+    return bool(row and row["created"])
+
+
+def check_leaks(
+    db: Database,
+    get_domain: Fetcher,
+    catalog_raw: bytes,
+    today: date,
+    pause: float = 0.0,
+) -> int:
+    """Pergunta ao HIBP por cada domínio verificado. Um domínio que falha (por exemplo,
+    não verificado na conta HIBP do operador) não impede os outros. Devolve quantos
+    domínios têm contas em fugas."""
+    catalog = hibp.parse_breaches(catalog_raw)
+    with db.identity() as conn:
+        domains = conn.execute("SELECT org_id, domain_id, name FROM perimetro.hibp_domains()")
+        rows = domains.fetchall()
+    found = 0
+    for i, r in enumerate(rows):
+        if i and pause:
+            time.sleep(pause)  # limite de pedidos da chave do HIBP
+        name = str(r["name"])
+        try:
+            leak = hibp.assess(hibp.parse_domain(get_domain(name)), catalog, today)
+        except FeedValidationError as exc:
+            log.warning("HIBP sem resposta útil", extra={"dominio": name, "motivo": str(exc)[:200]})
+            continue
+        if leak is None:
+            continue
+        org = uuid.UUID(str(r["org_id"]))
+        with db.tenant(org) as conn:
+            created = store_leak(conn, org, uuid.UUID(str(r["domain_id"])), name, leak)
+            conn.execute(
+                "INSERT INTO perimetro.audit_log (org_id, action, target, details) "
+                "VALUES (%s, 'intel.fugas', %s, %s)",
+                (
+                    org,
+                    name,
+                    json.dumps({"contas": leak.accounts, "prioridade": leak.tier, "novo": created}),
+                ),
+            )
+        found += 1
+    log.info("consulta ao HIBP concluída", extra={"dominios": len(rows), "com_fugas": found})
+    return found
+
+
+def hibp_domain_url(name: str) -> str:
+    return f"{hibp.API}/breacheddomain/{urllib.parse.quote(name, safe='.-')}"
+
+
 def _db() -> Database:
     db = Database(db_dsn(), max_size=2)
     db.open()  # recusa arrancar se o papel ou o esquema violarem a ADR 0005
@@ -146,7 +231,7 @@ def main(argv: list[str]) -> int:  # pragma: no cover - testado no Compose
     if argv == ["reavaliar"]:
         reevaluate_all(_db())
         return 0
-    if argv not in ([], ["uma-vez"]):
+    if argv not in ([], ["uma-vez"], ["fugas"]):
         print(__doc__, file=sys.stderr)
         return 2
     sources = Sources(
@@ -158,17 +243,47 @@ def main(argv: list[str]) -> int:  # pragma: no cover - testado no Compose
     def get(url: str) -> bytes:
         return fetch(url, tls=tls)
 
+    key_file = os.environ.get("PERIMETRO_HIBP_KEY_FILE")
+    key = Path(key_file).read_text().strip() if key_file else ""
+    pause = float(os.environ.get("PERIMETRO_HIBP_PAUSE_SECONDS", "6.5"))
+
+    def leaks(db: Database) -> None:
+        def domain(name: str) -> bytes:
+            return fetch(
+                hibp_domain_url(name),
+                tls=tls,
+                headers={"hibp-api-key": key},
+                limit=hibp.MAX_DOMAIN_BYTES,
+                missing_ok=True,
+            )
+
+        try:
+            catalog = fetch(f"{hibp.API}/breaches", tls=tls, limit=hibp.MAX_BREACHES_BYTES)
+            check_leaks(db, domain, catalog, datetime.now(UTC).date(), pause)
+        except FeedValidationError as exc:
+            log.warning("HIBP indisponível", extra={"motivo": str(exc)[:200]})
+
     db = _db()
+    if argv == ["fugas"]:
+        if not key:
+            print("falta PERIMETRO_HIBP_KEY_FILE", file=sys.stderr)
+            return 2
+        leaks(db)
+        return 0
     interval = float(os.environ.get("PERIMETRO_INTEL_INTERVAL_HOURS", "6")) * 3600
     offline = os.environ.get("PERIMETRO_INTEL_OFFLINE") == "1"
     log.info(
         "serviço intel pronto", extra={"intervalo_horas": interval / 3600, "sem_rede": offline}
     )
+    next_leaks = 0.0
     while True:
         if offline:
             reevaluate_all(db)
         else:
             run_once(db, get, sources)
+            if key and time.monotonic() >= next_leaks:
+                leaks(db)
+                next_leaks = time.monotonic() + 24 * 3600
         if argv == ["uma-vez"]:
             return 0
         time.sleep(interval)

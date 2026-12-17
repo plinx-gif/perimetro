@@ -12,7 +12,7 @@
 #   core-dns     interna: orquestrador e API consultam o resolver (TXT e planeamento).
 #   edge         Caddy (único serviço publicado), BFF e saída da API e do BFF para o IdP.
 #   alerts       saída do serviço de alertas (webhooks em https:443 e SMTP); só ele lá está.
-#   feeds        saída do serviço intel (KEV da CISA e EPSS em https:443); só ele lá está.
+#   feeds        saída do serviço intel (KEV da CISA, EPSS e, com chave, HIBP, em https:443); só ele lá está.
 #                O Caddy só encaminha para o BFF; a API não é exposta.
 #
 # Nenhum serviço monta o socket Docker. Segredos via Docker secrets (ficheiros 0600).
@@ -385,7 +385,9 @@ services:
       PERIMETRO_DB_USER: perimetro_intel
       PERIMETRO_DB_PASSWORD_FILE: /run/secrets/postgres_intel
       PERIMETRO_INTEL_INTERVAL_HOURS: ${PERIMETRO_INTEL_INTERVAL_HOURS:-6}
-    secrets: [postgres_intel]
+      # Have I Been Pwned (ADR 0040): ficheiro vazio = desligado.
+      PERIMETRO_HIBP_KEY_FILE: /run/secrets/hibp_key
+    secrets: [postgres_intel, hibp_key]
     depends_on:
       db-init: {condition: service_completed_successfully}
     networks: [core, feeds]
@@ -448,3 +450,4 @@ secrets:
   alert_key: {file: ../secrets/alert-key.pem}
   alert_public_key: {file: ../secrets/alert-pub.pem}
   smtp_password: {file: ../secrets/smtp_password.txt}
+  hibp_key: {file: ../secrets/hibp_key.txt}

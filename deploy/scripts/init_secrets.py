@@ -39,6 +39,7 @@ SERVICE_GID = {
     "alert-key.pem": 10001,  # chave privada dos alertas: só no serviço de alertas
     "alert-pub.pem": 10001,  # chave pública dos alertas: só na API
     "smtp_password.txt": 10001,  # serviço de alertas; vazio = SMTP sem autenticação
+    "hibp_key.txt": 10001,  # serviço intel; vazio = sem consulta ao HIBP (ADR 0040)
     "scan-broker.acl": 1000,  # redis:alpine
     "broker_worker-ports.txt": 10001,
     "broker_worker-web.txt": 10001,
@@ -152,6 +153,8 @@ def main(target: Path) -> None:
         print(f"ATENÇÃO: guarde {backup_key} fora deste servidor e apague-o daqui.")
     # Preencher com a palavra-passe do servidor SMTP, se o envio de email a exigir.
     _write(target / "smtp_password.txt", b"")
+    # Chave da API do Have I Been Pwned (paga), se quiser as contas em fugas de dados.
+    _write(target / "hibp_key.txt", b"")
     acl = (HERE.parent / "redis" / "scan-broker.acl.template").read_text()
     for role in ROLES:
         path = target / f"broker_{role}.txt"

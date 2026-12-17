@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 
 from perimetro.core.domain import _psl, normalize_hostname
 from perimetro.core.errors import InvalidDomainError
+from perimetro.dnscheck import lookalike
 from perimetro.dnscheck.lookup import Answer, Lookup, Status
 
 SPF_MAX_LOOKUPS = 10  # RFC 7208, 4.6.4
@@ -427,6 +428,46 @@ def check_takeover(hostnames: Iterable[str], lookup: Lookup, report: Report) -> 
         report.conclusive.add("takeover")
 
 
+# ------------------------------------------------------------- domínios parecidos
+
+
+def check_lookalikes(domain: str, lookup: Lookup, report: Report) -> None:
+    """Domínios parecidos registados por terceiros (ADR 0040). Só DNS, nunca uma ligação."""
+    found, conclusive = lookalike.registered(lookup, lookalike.candidates(domain))
+    for name, has_mx in sorted(found.items()):
+        if has_mx:
+            report.issues.append(
+                DnsIssue(
+                    "dns-parecido-com-email",
+                    "P2",
+                    "Domínio parecido registado, com email",
+                    f"{name} existe, parece-se com {domain} e aceita email (MX). É o "
+                    "cenário típico de phishing e de fraude por email em nome da empresa "
+                    "(faturas falsas, pedidos de transferência).",
+                    f"Confirmar se {name} é da empresa. Se não for: avisar a equipa e os "
+                    "clientes, bloquear o domínio no filtro de email (Microsoft 365: "
+                    "Defender, Tenant Allow/Block List) e pedir a suspensão ao registo "
+                    "(.pt: DNS.PT; outros: o registar indicado no WHOIS).",
+                    hostname=name,
+                )
+            )
+        else:
+            report.issues.append(
+                DnsIssue(
+                    "dns-parecido-registado",
+                    "P3",
+                    "Domínio parecido registado",
+                    f"{name} existe e parece-se com {domain}. Pode ser legítimo, estar "
+                    "parado ou ser preparação de phishing.",
+                    f"Confirmar se {name} é da empresa; se não for, vigiar e bloquear no "
+                    "filtro de email e na web.",
+                    hostname=name,
+                )
+            )
+    if conclusive:
+        report.conclusive.add("parecido")
+
+
 FAMILY = {
     "dns-spf-": "spf",
     "dns-dmarc-": "dmarc",
@@ -436,6 +477,7 @@ FAMILY = {
     "dns-caa-": "caa",
     "dns-subdominio-": "takeover",
     "dns-cname-": "takeover",
+    "dns-parecido-": "parecido",
 }
 
 
@@ -454,4 +496,5 @@ def run_all(domain: str, hostnames: Iterable[str], lookup: Lookup) -> Report:
     check_dnssec(domain, lookup, report)
     check_caa(domain, lookup, report)
     check_takeover(hostnames, lookup, report)
+    check_lookalikes(domain, lookup, report)
     return report

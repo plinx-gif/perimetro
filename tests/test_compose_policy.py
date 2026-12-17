@@ -289,12 +289,13 @@ def test_each_secret_only_where_needed() -> None:
     assert holders["alert_key"] == {"notifier"}
     assert holders["alert_public_key"] == {"api"}
     assert holders["smtp_password"] == {"notifier"}
+    assert holders["hibp_key"] == {"intel"}
     assert set(SERVICES["notifier"]["secrets"]) == {"postgres_app", "alert_key", "smtp_password"}
     assert SERVICES["notifier"]["environment"]["PERIMETRO_DB_USER"] == "perimetro_app"
     assert holders["postgres_bff"] == {"db-init", "bff"}
     # Só o intel (e o db-init, que cria o papel) tem a palavra-passe do papel dos feeds.
     assert holders["postgres_intel"] == {"db-init", "intel"}
-    assert SERVICES["intel"]["secrets"] == ["postgres_intel"]
+    assert SERVICES["intel"]["secrets"] == ["postgres_intel", "hibp_key"]
     assert SERVICES["intel"]["environment"]["PERIMETRO_DB_USER"] == "perimetro_intel"
     assert holders["bff_key"] == {"bff"}
     assert holders["oidc_client_secret"] == {"bff"}

@@ -400,6 +400,15 @@ def main() -> int:
         and "dns-spf-em-falta" not in web,
         f"DNS e email do domínio ({sorted(r for r in web if r.startswith('dns-'))})",
     )
+    lookalikes = [
+        f
+        for f in c.get(f"/v1/orgs/{org}/findings?limit=500", headers=auth("admin-a")).json()
+        if f["rule"] == "dns-parecido-com-email"
+    ]
+    check(
+        any(f["hostname"] == "exarnple.com" and f["tier"] == "P2" for f in lookalikes),
+        f"domínio parecido com email encontrado só por DNS ({[f['hostname'] for f in lookalikes]})",
+    )
     check(
         c.get(f"/v1/orgs/{other}/findings", headers=auth("admin-b")).json() == [],
         "outra organização não vê achados",

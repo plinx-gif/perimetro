@@ -86,6 +86,12 @@ RULE_ACTIONS = {
     "source-map-exposto": "Deixar de publicar os source maps (.map) em produção",
     "origem-exposta": "Fechar a origem do site a tudo o que não seja o CDN/WAF e mudar o IP "
     "se já foi público",
+    # Ameaças externas (ADR 0040).
+    "dns-parecido-com-email": "Bloquear no email os domínios parecidos com o da empresa e "
+    "avisar a equipa",
+    "dns-parecido-registado": "Confirmar de quem são os domínios parecidos e vigiá-los",
+    "fuga-credenciais": "Mudar as palavras-passe das contas que apareceram em fugas e "
+    "ativar MFA em todas",
 }
 
 _OPEN_QUERY = """

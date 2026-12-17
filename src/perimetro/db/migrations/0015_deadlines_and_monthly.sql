@@ -39,13 +39,18 @@ ALTER TABLE perimetro.alert_deliveries
 
 -- Organizações com canais ativos (só os ids), para o serviço de alertas pôr o resumo do
 -- mês na caixa de saída de cada uma, dentro da transação RLS dessa organização.
+-- A política só vale enquanto a função corre (liga e desliga perimetro.owner_lookup).
 CREATE POLICY owner_monthly_orgs ON perimetro.alert_channels FOR SELECT TO perimetro_owner
-    USING (enabled);
+    USING (enabled AND current_setting('perimetro.owner_lookup', true) = 'monthly_orgs');
 CREATE FUNCTION perimetro.monthly_orgs() RETURNS TABLE (org_id uuid)
-    LANGUAGE sql STABLE SECURITY DEFINER
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER
     SET search_path = pg_catalog, pg_temp
 AS $$
-    SELECT DISTINCT c.org_id FROM perimetro.alert_channels c WHERE c.enabled
+BEGIN
+    PERFORM set_config('perimetro.owner_lookup', 'monthly_orgs', true);
+    RETURN QUERY SELECT DISTINCT c.org_id FROM perimetro.alert_channels c WHERE c.enabled;
+    PERFORM set_config('perimetro.owner_lookup', '', true);
+END
 $$;
 REVOKE ALL ON FUNCTION perimetro.monthly_orgs() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION perimetro.monthly_orgs() TO perimetro_app;

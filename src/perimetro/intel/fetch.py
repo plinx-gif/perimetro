@@ -13,6 +13,7 @@ A integridade do conteúdo é verificada depois, pelos validadores de ``feeds.py
 from __future__ import annotations
 
 import ssl
+from collections.abc import Mapping
 
 import httpx
 
@@ -39,7 +40,11 @@ def fetch(  # noqa: PLR0913
     limit: int = MAX_FEED_BYTES,
     lab_networks: tuple[IPNetwork, ...] = (),
     transport: httpx.BaseTransport | None = None,
+    headers: Mapping[str, str] | None = None,
+    missing_ok: bool = False,
 ) -> bytes:
+    """Descarrega ``url``. ``headers`` junta cabeçalhos (por exemplo a chave de uma API;
+    nunca entram nas mensagens de erro). Com ``missing_ok``, um 404 é "sem dados"."""
     try:
         dest = validate_webhook_url(url, lab=bool(lab_networks))
         ip = resolve_pinned(dest.hostname, resolve=resolve, allowed_networks=lab_networks)
@@ -62,6 +67,7 @@ def fetch(  # noqa: PLR0913
                 # Sem compressão negociada: o teto aplica-se aos bytes reais (o EPSS
                 # já vem em .gz e é descomprimido com limite em feeds.gunzip_limited).
                 headers={
+                    **(headers or {}),
                     "Host": dest.hostname,
                     "User-Agent": USER_AGENT,
                     "Accept-Encoding": "identity",
@@ -69,6 +75,8 @@ def fetch(  # noqa: PLR0913
                 extensions={"sni_hostname": dest.hostname},
             ) as response,
         ):
+            if missing_ok and response.status_code == 404:
+                return b""
             if response.status_code != 200:
                 raise FeedValidationError(f"a origem do feed respondeu {response.status_code}")
             for chunk in response.iter_raw():
