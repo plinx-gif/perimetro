@@ -233,6 +233,8 @@ jobs:
         run: docker compose -f deploy/compose.yaml -f deploy/compose.idp.yaml config -q
       - name: Keycloak real com o realm gerado (ADR 0044)
         run: sudo env "PATH=$PATH" "PYTHON=$(command -v python)" bash deploy/tests/idp_incluido.sh
+      - name: receitas de correção com Caddy, nginx e Apache reais (ADR 0046)
+        run: PYTHON="$(command -v python)" bash deploy/tests/correcoes.sh
 
   scan-zone:
     name: contentores, zona de scan e ponta a ponta (Hadolint, Trivy, SBOM, assinatura, worker comprometido, lab)

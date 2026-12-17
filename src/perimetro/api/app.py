@@ -58,6 +58,7 @@ from perimetro.reports.csv_export import render_csv
 from perimetro.reports.data import MAX_EXPORT_ROWS, Export, load_export
 from perimetro.reports.executive import load_executive, render_executive
 from perimetro.reports.pdf import MAX_PDF_ROWS, render_pdf
+from perimetro.reports.remediation import remedy_for
 
 
 class Role(IntEnum):
@@ -215,9 +216,23 @@ class FindingOut(StrictModel):
     decisao: DecisionOut | None = None
 
 
+class RecipeOut(StrictModel):
+    plataforma: str  # caddy | nginx | apache | dns | geral
+    texto: str
+    comando: bool  # linha de comandos (certbot...), não configuração
+
+
+class CorrectionOut(StrictModel):
+    titulo: str
+    receitas: list[RecipeOut]
+    nota: str
+
+
 class FindingDetailOut(FindingOut):
     first_seen: datetime.datetime
     last_seen: datetime.datetime
+    # Como corrigir (ADR 0046); None quando não há receita para a regra.
+    correcao: CorrectionOut | None = None
 
 
 class ControlOut(StrictModel):
@@ -520,7 +535,7 @@ def _enqueue_scan(  # noqa: PLR0913, PLR0917 - os campos do pedido e da auditori
 # fixo de propósito: nenhuma consulta é montada a partir de pedaços.
 _FINDINGS_LIST = """
 SELECT f.id, f.cve, f.rule, f.tier, f.score, f.confidence, f.status, f.first_seen,
-       f.last_seen, s.port, coalesce(a.hostname, f.hostname, d.name) AS hostname,
+       f.last_seen, f.kev_version, s.port, coalesce(a.hostname, f.hostname, d.name) AS hostname,
        coalesce(a.domain_id, f.domain_id) AS domain_id, d.name AS domain, d.status AS dstatus,
        op.aberto_desde,
        CASE WHEN f.status IN ('aberto', 'reaberto')
@@ -602,7 +617,7 @@ def _decision_out(row: dict[str, Any]) -> DecisionOut | None:
 # (achado de domínio, ADR 0034).
 _FINDING_SUBJECT = """
 SELECT f.id, f.cve, f.rule, f.tier, f.score, f.confidence, f.status, f.first_seen,
-       f.last_seen, s.port, coalesce(a.hostname, f.hostname, d.name) AS hostname,
+       f.last_seen, f.kev_version, s.port, coalesce(a.hostname, f.hostname, d.name) AS hostname,
        coalesce(a.domain_id, f.domain_id) AS domain_id, d.name AS domain, d.status AS dstatus,
        op.aberto_desde,
        CASE WHEN f.status IN ('aberto', 'reaberto')
@@ -1093,8 +1108,30 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
             row = conn.execute(_FINDING_SUBJECT, (finding_id,)).fetchone()
             if row is None:
                 raise _NOT_FOUND
+        fix = remedy_for(
+            None if row["rule"] is None else str(row["rule"]),
+            None if row["cve"] is None else str(row["cve"]),
+            kev=row["kev_version"] is not None,
+            host=str(row["hostname"]),
+            dominio=str(row["domain"]),
+        )
+        correction = (
+            None
+            if fix is None
+            else CorrectionOut(
+                titulo=fix.titulo,
+                receitas=[
+                    RecipeOut(plataforma=r.plataforma, texto=r.texto, comando=r.comando)
+                    for r in fix.receitas
+                ],
+                nota=fix.nota,
+            )
+        )
         return FindingDetailOut.model_validate(
-            _finding_fields(FindingDetailOut, row, datetime.datetime.now(datetime.UTC))
+            {
+                **_finding_fields(FindingDetailOut, row, datetime.datetime.now(datetime.UTC)),
+                "correcao": correction,
+            }
         )
 
     @app.post(

@@ -4,6 +4,7 @@ import {
   ApiError,
   api,
   exportUrls,
+  type Correction,
   type DecisionKind,
   type Finding,
   type Organization,
@@ -131,6 +132,62 @@ const RESULTADO: Record<Retest["resultado"], string> = {
   inconclusivo: "re-teste inconclusivo",
 };
 
+const PLATAFORMA: Record<Correction["receitas"][number]["plataforma"], string> = {
+  caddy: "Caddy",
+  nginx: "nginx",
+  apache: "Apache",
+  dns: "DNS (zona)",
+  geral: "Passos",
+};
+
+/** A correção pronta: o que fazer e a configuração por servidor, para copiar. */
+export function Correcao({ correction, onClose }: { correction: Correction | null; onClose: () => void }) {
+  const [copied, setCopied] = useState<number | null>(null);
+
+  async function copy(i: number, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(i);
+    } catch {
+      setCopied(null);
+    }
+  }
+
+  if (correction === null) {
+    return (
+      <div className="correcao">
+        <p>Ainda não há receita para este achado: veja a evidência no relatório técnico.</p>
+        <button type="button" className="texto" onClick={onClose}>
+          Fechar
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="correcao">
+      <h3>{correction.titulo}</h3>
+      {correction.receitas.map((r, i) => (
+        <div key={r.plataforma}>
+          <p className="linha">
+            <strong>{PLATAFORMA[r.plataforma]}</strong>
+            <span className="discreto">{r.comando ? "comandos" : r.plataforma === "geral" ? "" : "configuração"}</span>
+            {r.plataforma !== "geral" && (
+              <button type="button" className="texto" onClick={() => void copy(i, r.texto)}>
+                {copied === i ? "Copiado" : "Copiar"}
+              </button>
+            )}
+          </p>
+          {r.plataforma === "geral" ? <p className="passos-texto">{r.texto}</p> : <pre>{r.texto}</pre>}
+        </div>
+      ))}
+      {correction.nota && <p className="discreto">{correction.nota}</p>}
+      <button type="button" className="texto" onClick={onClose}>
+        Fechar
+      </button>
+    </div>
+  );
+}
+
 interface DecisionFormProps {
   finding: Finding;
   agora: number;
@@ -216,6 +273,7 @@ export function Findings({ org, onUnauthorized }: Props) {
   const canRetest = org.role === "analyst" || org.role === "admin";
   const canDecide = org.role === "admin";
   const [deciding, setDeciding] = useState<string | null>(null);
+  const [fix, setFix] = useState<{ id: string; correction: Correction | null } | null>(null);
   const [agora] = useState(() => Date.now());
   const [message, setMessage] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -257,6 +315,16 @@ export function Findings({ org, onUnauthorized }: Props) {
     }
   }
 
+  async function showFix(f: Finding) {
+    setFailure(null);
+    try {
+      const detail = await api.finding(org.id, f.id);
+      setFix({ id: f.id, correction: detail.correcao });
+    } catch (e) {
+      handle(e);
+    }
+  }
+
   async function revoke(f: Finding) {
     setMessage(null);
     setFailure(null);
@@ -269,7 +337,7 @@ export function Findings({ org, onUnauthorized }: Props) {
     }
   }
 
-  const colunas = canRetest ? 8 : 7;
+  const colunas = 8;
 
   return (
     <section aria-labelledby="titulo-achados">
@@ -310,7 +378,7 @@ export function Findings({ org, onUnauthorized }: Props) {
             <th>Confiança</th>
             <th>Estado</th>
             <th>Prazo</th>
-            {canRetest && <th>Ações</th>}
+            <th>Ações</th>
           </tr>
         </thead>
         <tbody>
@@ -345,8 +413,11 @@ export function Findings({ org, onUnauthorized }: Props) {
                 )}
               </td>
               <td className={f.prazo_ultrapassado ? "atraso" : undefined}>{prazoTexto(f, agora)}</td>
-              {canRetest && (
-                <td>
+              <td>
+                <button type="button" className="texto" onClick={() => void showFix(f)}>
+                  Como corrigir
+                </button>
+                {canRetest && (
                   <button
                     type="button"
                     className="texto"
@@ -355,6 +426,7 @@ export function Findings({ org, onUnauthorized }: Props) {
                   >
                     Re-testar
                   </button>
+                )}
                   {canDecide && ABERTOS.has(f.status) && !f.decisao && (
                     <button type="button" className="texto" onClick={() => { setDeciding(f.id); }}>
                       Decidir
@@ -366,8 +438,19 @@ export function Findings({ org, onUnauthorized }: Props) {
                     </button>
                   )}
                 </td>
-              )}
             </tr>
+            {fix?.id === f.id && (
+              <tr>
+                <td colSpan={colunas}>
+                  <Correcao
+                    correction={fix.correction}
+                    onClose={() => {
+                      setFix(null);
+                    }}
+                  />
+                </td>
+              </tr>
+            )}
             {deciding === f.id && (
               <tr>
                 <td colSpan={colunas}>

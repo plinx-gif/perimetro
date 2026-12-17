@@ -124,6 +124,19 @@ export interface Asset {
   pior_prioridade: string | null;
 }
 
+/** Receita de correção para uma plataforma (ADR 0046). */
+export interface Recipe {
+  plataforma: "caddy" | "nginx" | "apache" | "dns" | "geral";
+  texto: string;
+  comando: boolean;
+}
+
+export interface Correction {
+  titulo: string;
+  receitas: Recipe[];
+  nota: string;
+}
+
 export interface Finding {
   id: string;
   cve: string | null;
@@ -258,6 +271,11 @@ export const api = {
     request<Finding[]>("GET", `/api/v1/orgs/${safeId(org)}/findings?limit=500`),
   retest: (org: string, finding: string) =>
     request<Scan>("POST", `/api/v1/orgs/${safeId(org)}/findings/${safeId(finding)}/retest`),
+  finding: (org: string, finding: string) =>
+    request<Finding & { correcao: Correction | null }>(
+      "GET",
+      `/api/v1/orgs/${safeId(org)}/findings/${safeId(finding)}`,
+    ),
   decide: (org: string, finding: string, tipo: DecisionKind, justificacao: string, expiraEm: string | null) =>
     request<Decision>("POST", `/api/v1/orgs/${safeId(org)}/findings/${safeId(finding)}/decision`, {
       tipo,

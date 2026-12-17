@@ -51,3 +51,4 @@ substitui-se por outra que a declare obsoleta.
 | [0043](0043-assinatura-sem-chave.md) | Assinatura das imagens sem chave (Sigstore, Fulcio e Rekor) com identidade exata do workflow, além da chave do projeto | Aceite |
 | [0044](0044-instalacao-rapida-e-idp-incluido.md) | Instalação rápida num comando, Keycloak incluído com OTP obrigatório e assistente do primeiro scan | Aceite |
 | [0045](0045-criticidade-dono-e-decisoes-com-prazo.md) | Criticidade e dono por ativo ajustam a prioridade; risco aceite e falso positivo com justificação, aprovador e prazo | Aceite |
+| [0046](0046-correcoes-prontas-e-resumo-semanal.md) | Correção pronta por achado (Caddy, nginx, Apache, DNS) validada com servidores reais; resumo semanal com três ações | Aceite |

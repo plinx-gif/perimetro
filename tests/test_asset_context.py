@@ -316,3 +316,17 @@ def test_csv_carries_context_and_decision(ctx: dict[str, Any]) -> None:
     # A justificação é texto livre: nunca chega ao Excel como fórmula.
     assert row["justificacao"].startswith("'=HYPERLINK")
     assert row["aceite_ate"].startswith(soon)
+
+
+def test_detail_carries_the_fix(ctx: dict[str, Any]) -> None:
+    """O detalhe do achado traz a correção pronta, já com os nomes (ADR 0046)."""
+    client, db, org = ctx["client"], ctx["db"], ctx["org"]
+    domain = _domain(db, org, "correcao.pt")
+    spf = _domain_finding(db, org, domain, "dns-spf-em-falta", None)
+    got = _get(client, org, spf)
+    assert got["correcao"]["titulo"] == "Publicar um registo SPF em correcao.pt"
+    (dns_recipe,) = got["correcao"]["receitas"]
+    assert dns_recipe["plataforma"] == "dns" and dns_recipe["comando"] is False
+    assert 'correcao.pt. 3600 IN TXT "v=spf1 -all"' in dns_recipe["texto"]
+    other = _finding(db, org, domain, "www.correcao.pt", "P3")  # regra sem receita
+    assert _get(client, org, other)["correcao"] is None

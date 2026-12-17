@@ -201,4 +201,43 @@ describe("Findings", () => {
       { tipo: "falso_positivo", justificacao: "Banner falso, versão real é a 2.4.62.", expira_em: null },
     ]);
   });
+
+  it("quem só vê abre a correção pronta e copia a configuração", async () => {
+    const id = "0b9c2f9e-6a4b-4c51-9a8f-000000000005";
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        const body = url.endsWith(id)
+          ? {
+              ...finding(id, "P3", "aberto"),
+              correcao: {
+                titulo: "Ativar HSTS em www.exemplo.pt",
+                nota: "Comece com max-age=300.",
+                receitas: [
+                  { plataforma: "nginx", texto: "add_header Strict-Transport-Security \"max-age=31536000\" always;", comando: false },
+                  { plataforma: "geral", texto: "1. Teste.\n2. Aplique.", comando: false },
+                ],
+              },
+            }
+          : [finding(id, "P3", "aberto")];
+        return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+      }),
+    );
+    render(<Findings org={ORG} onUnauthorized={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Como corrigir" }));
+    expect(await screen.findByRole("heading", { name: "Ativar HSTS em www.exemplo.pt" })).toBeTruthy();
+    expect(screen.getByText("Comece com max-age=300.")).toBeTruthy();
+    // Os passos gerais não têm botão de copiar; a configuração do nginx tem.
+    const copy = screen.getAllByRole("button", { name: "Copiar" });
+    expect(copy).toHaveLength(1);
+    const [button] = copy;
+    if (button === undefined) throw new Error("sem botão");
+    fireEvent.click(button);
+    expect(await screen.findByRole("button", { name: "Copiado" })).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith('add_header Strict-Transport-Security "max-age=31536000" always;');
+    fireEvent.click(screen.getByRole("button", { name: "Fechar" }));
+    expect(screen.queryByRole("heading", { name: "Ativar HSTS em www.exemplo.pt" })).toBeNull();
+  });
 });
