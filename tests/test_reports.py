@@ -24,7 +24,15 @@ import pytest
 from perimetro.reports import ttf
 from perimetro.reports.csv_export import HEADER, render_csv
 from perimetro.reports.data import Export, FindingRow
-from perimetro.reports.pdf import COLUMNS, FONTS, fit, pdf_string, render_pdf, to_winansi
+from perimetro.reports.pdf import (
+    COLUMNS,
+    FONTS,
+    fit,
+    fit_width,
+    pdf_string,
+    render_pdf,
+    to_winansi,
+)
 
 AT = datetime(2026, 12, 14, 23, 50, tzinfo=UTC)
 SRC = Path(__file__).resolve().parents[1] / "src" / "perimetro" / "reports"
@@ -139,6 +147,12 @@ def test_fit_truncates_to_exact_width() -> None:
     assert fit("curto", 10) == "curto"
     cut = fit("x" * 50, 10)
     assert len(cut) == 10 and cut.endswith("…")
+
+
+def test_fit_width_uses_the_real_font_width() -> None:
+    assert fit_width("curto", "F1", 8, 100) == "curto"
+    cut = fit_width("m" * 80, "F1", 8, 60)
+    assert cut.endswith("…") and FONTS["F1"].width(to_winansi(cut), 8) <= 60
 
 
 def _streams(pdf: bytes) -> list[bytes]:
@@ -281,12 +295,12 @@ def test_pdf_structure_xref_and_no_active_content() -> None:
     skeleton = _without_streams(pdf)
     for name in FORBIDDEN_NAMES:
         assert name not in skeleton, name
-    # Só as três fontes fixadas, TrueType, embutidas byte a byte como no ficheiro original.
-    assert skeleton.count(b"/Type /Font ") == 3
-    assert skeleton.count(b"/Subtype /TrueType") == 3
-    assert skeleton.count(b"/FontFile2 ") == 3
+    # Só as quatro fontes fixadas, TrueType, embutidas byte a byte como no original.
+    assert skeleton.count(b"/Type /Font ") == 4
+    assert skeleton.count(b"/Subtype /TrueType") == 4
+    assert skeleton.count(b"/FontFile2 ") == 4
     # Não simbólicas (32); a monoespaçada tem também FixedPitch (1).
-    assert skeleton.count(b"/Flags 32 ") == 2 and skeleton.count(b"/Flags 33 ") == 1
+    assert skeleton.count(b"/Flags 32 ") == 3 and skeleton.count(b"/Flags 33 ") == 1
     embedded = {hashlib.sha256(f).hexdigest() for f in _font_streams(pdf)}
     assert embedded == {digest for _, digest in ttf.PINNED.values()}
 
@@ -302,16 +316,37 @@ def test_pdf_paginates_and_counts_pages() -> None:
     assert b"P\xe1gina %d de %d" % (count, count) in texts
 
 
+def _placed(pdf: bytes) -> list[tuple[str, float, float, float, bytes]]:
+    """(fonte, tamanho, x, y, texto) de cada Tj, por ordem."""
+    pattern = rb"BT /(F\d) ([0-9.]+) Tf [0-9. ]+ rg (-?[0-9.]+) (-?[0-9.]+) Td \("
+    out = []
+    for stream in _streams(pdf):
+        strings = _tokens(stream)[1]
+        heads = re.findall(pattern, stream)
+        assert len(heads) == len(strings)
+        for (font, size, x, y), text in zip(heads, strings, strict=True):
+            out.append((font.decode(), float(size), float(x), float(y), text))
+    return out
+
+
 def test_pdf_columns_fit_the_page() -> None:
     long = "a" * 400
     pdf = render_pdf(export(row(hostname=long, product=long, version=long, ip="2001:db8::1")))
-    width = sum(w for _, w in COLUMNS) + 2 * (len(COLUMNS) - 1)
-    mono = FONTS["F3"]
-    assert mono.fixed_pitch and set(mono.widths) == {600}  # a truncação conta com isto
-    assert width * 7.5 * 0.6 <= 842 - 2 * 36
-    texts = [t for s in _streams(pdf) for t in _tokens(s)[1]]
-    assert all(len(t) <= width for t in texts if t.startswith(b"P1 "))
-    assert any(b"[2001:db8::1]:443/tcp" in t for t in texts)
+    assert sum(width for _, _, width, _ in COLUMNS) <= 842 - 2 * 36
+    starts = [36.0]
+    for _, _, width, _ in COLUMNS:
+        starts.append(starts[-1] + width)
+    placed = _placed(pdf)
+    header_y = next(p[3] for p in placed if p[4] == b"Host")
+    cells = [p for p in placed if p[3] <= header_y and p[1] <= 7.5 and p[3] > 40]
+    for font, size, x, _, text in cells:
+        column = max(i for i, start in enumerate(starts[:-1]) if start <= x + 0.01)
+        width = FONTS[font].width(text, size)
+        # Nenhuma célula invade a coluna seguinte (o texto longo é cortado com "…").
+        assert x + width <= starts[column + 1], (text, column)
+    texts = [c[4] for c in cells]
+    assert any(t.endswith(b"\x85") and t.startswith(b"aaa") for t in texts)
+    assert b"[2001:db8::1]:443/tcp" in texts
 
 
 def test_pdf_empty_and_truncated_notes() -> None:
@@ -347,7 +382,7 @@ def test_pdf_is_readable_by_poppler(tmp_path: Path) -> None:
     )
     assert b"Syntax Error" not in result.stderr and b"Error" not in result.stderr
     text = result.stdout.decode("utf-8")
-    assert "Organização: Organização Ótima, Lda." in text
+    assert re.search(r"Organização\s+Organização Ótima, Lda\.", text)
     assert "Relatório de exposição externa" in text
     assert "h119.exemplo.pt" in text
     assert re.search(r"Página 1 de \d+", text)
@@ -410,19 +445,21 @@ def test_report_modules_import_nothing_that_can_reach_the_network() -> None:
 
 def test_preformatted_rows_keep_alignment_but_never_controls() -> None:
     assert to_winansi("a\nb\x85c  d\u0000", collapse=False) == b"a b c  d "
+
+
+def test_cells_of_the_same_column_are_aligned() -> None:
     pdf = render_pdf(export(row(), row(hostname="outro.exemplo.pt", tier="P2")))
-    texts = [t for s in _streams(pdf) for t in _tokens(s)[1]]
-    header = next(t for t in texts if t.startswith(b"Prio "))
-    column = header.index(b"Host")
-    rows = [t for t in texts if t[:2] in (b"P1", b"P2") and b"exemplo.pt" in t]
-    assert len(rows) == 2
-    assert {r.index(b"vpn.exemplo.pt") if b"vpn" in r else r.index(b"outro") for r in rows} == {
-        column
-    }
+    placed = _placed(pdf)
+    header = next(p for p in placed if p[4] == b"Host")
+    hosts = [p for p in placed if p[4] in (b"vpn.exemplo.pt", b"outro.exemplo.pt")]
+    assert len(hosts) == 2
+    assert {p[2] for p in hosts} == {header[2]}
+    tiers = [p for p in placed if p[4] in (b"P1", b"P2") and p[2] < header[2]]
+    assert len({p[2] for p in tiers}) == 1
 
 
 def test_long_organization_name_is_truncated() -> None:
     pdf = render_pdf(export(row(), org="W" * 200))
     texts = [t for s in _streams(pdf) for t in _tokens(s)[1]]
-    line = next(t for t in texts if t.startswith(b"Organiza"))
-    assert line.startswith("Organização: ".encode("cp1252") + b"W" * 79 + b"\x85 |")
+    assert b"W" * 79 + b"\x85" in texts  # ficha do título
+    assert all(len(t) < 120 for t in texts if t.count(b"W") > 10)

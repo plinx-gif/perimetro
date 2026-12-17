@@ -74,7 +74,7 @@ describe("App", () => {
   it("mostra dados da API como texto, nunca como HTML", async () => {
     mockFetch(signedIn);
     const { container } = render(<App />);
-    await screen.findByText("97.5");
+    await screen.findByText("97,5");
     expect(screen.getAllByText(XSS).length).toBeGreaterThanOrEqual(2);
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector("script")).toBeNull();
