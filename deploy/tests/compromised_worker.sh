@@ -30,7 +30,22 @@ esac
 nft delete table inet perimetro_scan 2>/dev/null || true
 nft -f nftables/scan-egress.nft
 
-cleanup() { docker compose down -v --remove-orphans >/dev/null 2>&1 || true; }
+# Sem rota IPv6 por omissão no anfitrião (caso dos runners do CI), o encaminhamento
+# falha ANTES do hook forward e o worker recebe "sem rota": a recusa não provaria nada
+# sobre a política. Nesse caso, rota por omissão para uma interface dummy (tudo o que lá
+# chegar é descartado), só durante o teste, para os pacotes IPv6 chegarem às regras.
+DUMMY6=""
+if [ -z "$(ip -6 route show default)" ]; then
+  DUMMY6=perim-dummy6
+  ip link add "$DUMMY6" type dummy
+  ip link set "$DUMMY6" up
+  ip -6 route add default dev "$DUMMY6" metric 4096
+fi
+
+cleanup() {
+  docker compose down -v --remove-orphans >/dev/null 2>&1 || true
+  [ -z "$DUMMY6" ] || ip link del "$DUMMY6" 2>/dev/null || true
+}
 trap cleanup EXIT
 
 docker compose up -d --no-build broker-scan resolver worker-ports egress-controller
