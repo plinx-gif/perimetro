@@ -86,7 +86,7 @@ um passo, uma ADR, testes, CI e CodeQL verdes.
 | Passo | Conteúdo | Como se prova |
 | --- | --- | --- |
 | 6.1 | Instalação num comando, com IdP incluído (Keycloak com OTP obrigatório, em `/idp/` no mesmo nome) e assistente do primeiro scan no painel; KEK em ficheiro no modo simples, com o compromisso explicado | Feito (ADR 0044). Realm e instalador testados; Keycloak real no CI com login completo (troca de palavra-passe, OTP, token com `mfa`) |
-| 6.2 | Criticidade e dono por ativo; aceitação de risco com justificação, aprovador e data de expiração, refletidas na prioridade | Testes com BD real (papéis, expiração, isolamento) e do painel |
+| 6.2 | Criticidade e dono por ativo; aceitação de risco com justificação, aprovador e data de expiração, refletidas na prioridade | Feito (ADR 0045). Testes com BD real (papéis, expiração, imutabilidade, isolamento, CSV) e do painel |
 | 6.3 | Comando de correção pronto por achado (Caddy, nginx, Apache, DNS) e resumo semanal com três ações | Testes das receitas e do resumo |
 | 6.4 | Expiração do domínio (RDAP) e do certificado com aviso antecipado; software em fim de vida (dados do endoflife.date, offline) | Testes com respostas RDAP simuladas e catálogo fixo |
 | 6.5 | Corpus de regressão das deteções no CI; teste que falha se uma tabela não tiver RLS; templates do nuclei fixos por hash do conteúdo | Corpus com achados esperados; catálogo do PostgreSQL verificado |

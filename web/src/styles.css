@@ -204,3 +204,10 @@ input, select {
 .registo { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; margin: 0.8rem 0; }
 .registo dt { color: var(--meta); }
 .registo dd { margin: 0; overflow-wrap: anywhere; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.contexto { font-weight: 600; }
+.decisao { display: grid; gap: 0.5rem; padding: 0.6rem 0; }
+.decisao fieldset { border: 0; padding: 0; margin: 0; }
+.decisao legend { color: var(--meta); padding: 0; margin-right: 0.6rem; float: left; }
+.decisao textarea { width: 100%; max-width: 48rem; font: inherit; }
+td button.texto + button.texto { margin-left: 0.6rem; }

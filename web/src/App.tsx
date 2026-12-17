@@ -3,18 +3,20 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, safeLogoutUrl, type Me, type Organization } from "./api";
 import { Marca } from "./Marca";
 import { Alerts } from "./views/Alerts";
+import { Ativos } from "./views/Ativos";
 import { Domains } from "./views/Domains";
 import { Findings } from "./views/Findings";
 import { PrimeiroScan } from "./views/PrimeiroScan";
 import { Scans } from "./views/Scans";
 
-type Tab = "inicio" | "dominios" | "scans" | "achados" | "alertas";
+type Tab = "inicio" | "dominios" | "scans" | "achados" | "ativos" | "alertas";
 
 const TABS: { id: Tab; label: string; adminOnly?: boolean }[] = [
   { id: "inicio", label: "Início" },
   { id: "dominios", label: "Domínios" },
   { id: "scans", label: "Scans" },
   { id: "achados", label: "Achados" },
+  { id: "ativos", label: "Ativos" },
   { id: "alertas", label: "Alertas", adminOnly: true },
 ];
 
@@ -186,6 +188,7 @@ export function App() {
           )}
           {tab === "scans" && <Scans org={org} onUnauthorized={onUnauthorized} />}
           {tab === "achados" && <Findings org={org} onUnauthorized={onUnauthorized} />}
+          {tab === "ativos" && <Ativos org={org} onUnauthorized={onUnauthorized} />}
           {tab === "alertas" && org.role === "admin" && (
             <Alerts org={org} onUnauthorized={onUnauthorized} />
           )}

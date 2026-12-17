@@ -1,6 +1,14 @@
-import { useCallback, useState } from "react";
+import { Fragment, type SyntheticEvent, useCallback, useState } from "react";
 
-import { ApiError, api, exportUrls, type Finding, type Organization, type Retest } from "../api";
+import {
+  ApiError,
+  api,
+  exportUrls,
+  type DecisionKind,
+  type Finding,
+  type Organization,
+  type Retest,
+} from "../api";
 import { errorMessage, useLoad } from "./useLoad";
 
 const TIERS = [
@@ -25,6 +33,38 @@ function prazoTexto(f: Finding, agora: number): string {
   }
   const dias = Math.max(1, Math.floor((agora - limite.getTime()) / 86_400_000));
   return `${String(dias)} ${dias === 1 ? "dia" : "dias"} de atraso`;
+}
+
+const diaAno = new Intl.DateTimeFormat("pt-PT", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/** Data ISO (aaaa-mm-dd) a N dias de hoje, para os limites do campo de prazo. */
+export function isoDate(agora: number, dias: number): string {
+  return new Date(agora + dias * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Porque é que a prioridade difere da do motor (criticidade do ativo, ADR 0045). */
+function contexto(f: Finding): string | null {
+  if (f.tier_base === undefined || f.tier_base === f.tier) {
+    return null;
+  }
+  const subiu = f.tier < f.tier_base;
+  return `${subiu ? "Subiu" : "Desceu"} de ${f.tier_base}: ativo de criticidade ${f.criticidade ?? "?"}`;
+}
+
+/** Decisão em vigor em texto curto: tipo, prazo e quem aprovou. */
+function decisaoTexto(f: Finding): string | null {
+  const d = f.decisao;
+  if (!d) {
+    return null;
+  }
+  const prazo = d.expira_em === null ? "" : ` até ${diaAno.format(new Date(d.expira_em))}`;
+  const quem = d.decidido_por === null ? "" : ` · ${d.decidido_por}`;
+  return `${d.tipo === "risco_aceite" ? "aceite" : "falso positivo"}${prazo}${quem}`;
 }
 
 const decimal = new Intl.NumberFormat("pt-PT", {
@@ -91,6 +131,79 @@ const RESULTADO: Record<Retest["resultado"], string> = {
   inconclusivo: "re-teste inconclusivo",
 };
 
+interface DecisionFormProps {
+  finding: Finding;
+  agora: number;
+  onSubmit: (tipo: DecisionKind, justificacao: string, expiraEm: string | null) => Promise<void>;
+  onCancel: () => void;
+}
+
+/** Aceitar o risco (com prazo, até 1 ano) ou marcar falso positivo, sempre com justificação. */
+export function DecisionForm({ finding, agora, onSubmit, onCancel }: DecisionFormProps) {
+  const [tipo, setTipo] = useState<DecisionKind>("risco_aceite");
+  const [justificacao, setJustificacao] = useState("");
+  const [expira, setExpira] = useState(() => isoDate(agora, 90));
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: SyntheticEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await onSubmit(tipo, justificacao.trim(), tipo === "risco_aceite" ? expira : null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="decisao" onSubmit={(e) => void submit(e)} aria-label={`Decisão sobre ${finding.cve ?? finding.rule ?? "achado"}`}>
+      <fieldset className="linha">
+        <legend>Decisão</legend>
+        <label>
+          <input type="radio" name="tipo" checked={tipo === "risco_aceite"} onChange={() => { setTipo("risco_aceite"); }} />
+          Aceitar o risco
+        </label>
+        <label>
+          <input type="radio" name="tipo" checked={tipo === "falso_positivo"} onChange={() => { setTipo("falso_positivo"); }} />
+          Falso positivo
+        </label>
+        {tipo === "risco_aceite" && (
+          <label>
+            Volta a abrir em
+            <input
+              type="date"
+              required
+              min={isoDate(agora, 1)}
+              max={isoDate(agora, 365)}
+              value={expira}
+              onChange={(e) => { setExpira(e.target.value); }}
+            />
+          </label>
+        )}
+      </fieldset>
+      <label>
+        Justificação (fica no registo de auditoria)
+        <textarea
+          required
+          minLength={10}
+          maxLength={2000}
+          rows={2}
+          value={justificacao}
+          onChange={(e) => { setJustificacao(e.target.value); }}
+        />
+      </label>
+      <div className="linha">
+        <button type="submit" disabled={busy || justificacao.trim().length < 10}>
+          Registar decisão
+        </button>
+        <button type="button" className="texto" onClick={onCancel}>
+          Cancelar
+        </button>
+      </div>
+    </form>
+  );
+}
+
 interface Props {
   org: Organization;
   onUnauthorized: () => void;
@@ -101,6 +214,8 @@ export function Findings({ org, onUnauthorized }: Props) {
   const { data, error, reload } = useLoad(load, onUnauthorized);
   const urls = exportUrls(org.id);
   const canRetest = org.role === "analyst" || org.role === "admin";
+  const canDecide = org.role === "admin";
+  const [deciding, setDeciding] = useState<string | null>(null);
   const [agora] = useState(() => Date.now());
   const [message, setMessage] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -120,6 +235,41 @@ export function Findings({ org, onUnauthorized }: Props) {
       setFailure(errorMessage(e));
     }
   }
+
+  function handle(e: unknown) {
+    if (e instanceof ApiError && e.status === 401) {
+      onUnauthorized();
+      return;
+    }
+    setFailure(errorMessage(e));
+  }
+
+  async function decide(f: Finding, tipo: DecisionKind, justificacao: string, expiraEm: string | null) {
+    setMessage(null);
+    setFailure(null);
+    try {
+      await api.decide(org.id, f.id, tipo, justificacao, expiraEm);
+      setDeciding(null);
+      setMessage(tipo === "risco_aceite" ? "Risco aceite e registado." : "Marcado como falso positivo.");
+      reload();
+    } catch (e) {
+      handle(e);
+    }
+  }
+
+  async function revoke(f: Finding) {
+    setMessage(null);
+    setFailure(null);
+    try {
+      await api.revokeDecision(org.id, f.id);
+      setMessage("Decisão revogada: o achado voltou a estar em aberto.");
+      reload();
+    } catch (e) {
+      handle(e);
+    }
+  }
+
+  const colunas = canRetest ? 8 : 7;
 
   return (
     <section aria-labelledby="titulo-achados">
@@ -165,17 +315,34 @@ export function Findings({ org, onUnauthorized }: Props) {
         </thead>
         <tbody>
           {data?.map((f) => (
-            <tr key={f.id}>
+            <Fragment key={f.id}>
+            <tr>
               <td>
                 <span className={`prio prio-${f.tier.toLowerCase()}`}>{f.tier}</span>
+                {contexto(f) && (
+                  <span className="discreto contexto" title={contexto(f) ?? undefined}>
+                    {" "}
+                    {f.tier < (f.tier_base ?? f.tier) ? "↑" : "↓"}
+                    <span className="sr">{contexto(f)}</span>
+                  </span>
+                )}
               </td>
               <td className="num mono">{decimal.format(f.score)}</td>
               <td className="mono">{f.cve ?? f.rule ?? "—"}</td>
-              <td className="mono">{f.port === null ? f.hostname : `${f.hostname}:${String(f.port)}`}</td>
+              <td>
+                <span className="mono">{f.port === null ? f.hostname : `${f.hostname}:${String(f.port)}`}</span>
+                {f.dono && <span className="discreto"> · {f.dono}</span>}
+              </td>
               <td>{f.confidence}</td>
               <td>
                 {f.status.replace("_", " ")}
                 {f.reteste && <span className="discreto"> · {RESULTADO[f.reteste.resultado]}</span>}
+                {f.decisao && (
+                  <span className="discreto" title={f.decisao.justificacao}>
+                    {" "}
+                    · {decisaoTexto(f)}
+                  </span>
+                )}
               </td>
               <td className={f.prazo_ultrapassado ? "atraso" : undefined}>{prazoTexto(f, agora)}</td>
               {canRetest && (
@@ -188,13 +355,36 @@ export function Findings({ org, onUnauthorized }: Props) {
                   >
                     Re-testar
                   </button>
+                  {canDecide && ABERTOS.has(f.status) && !f.decisao && (
+                    <button type="button" className="texto" onClick={() => { setDeciding(f.id); }}>
+                      Decidir
+                    </button>
+                  )}
+                  {canDecide && f.decisao && (
+                    <button type="button" className="texto" onClick={() => void revoke(f)}>
+                      Revogar decisão
+                    </button>
+                  )}
                 </td>
               )}
             </tr>
+            {deciding === f.id && (
+              <tr>
+                <td colSpan={colunas}>
+                  <DecisionForm
+                    finding={f}
+                    agora={agora}
+                    onSubmit={(tipo, justificacao, expiraEm) => decide(f, tipo, justificacao, expiraEm)}
+                    onCancel={() => { setDeciding(null); }}
+                  />
+                </td>
+              </tr>
+            )}
+            </Fragment>
           ))}
           {data?.length === 0 && (
             <tr>
-              <td colSpan={canRetest ? 8 : 7}>Sem achados.</td>
+              <td colSpan={colunas}>Sem achados.</td>
             </tr>
           )}
         </tbody>
