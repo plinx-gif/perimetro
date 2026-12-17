@@ -39,7 +39,7 @@ def write_txt(value: str) -> None:
 
 
 # Dono dos ficheiros de chave montados em cada contentor do laboratório.
-TLS_OWNERS = {"idp": 10001, "site": 10004, "webhook": 10001, "kms": 100}
+TLS_OWNERS = {"idp": 10001, "site": 10004, "webhook": 10001, "kms": 100, "hibp": 10001}
 
 
 def _private_file(path: Path, data: bytes, uid: int) -> None:
@@ -91,6 +91,7 @@ def make_tls() -> None:
         ("site", "perimetro.lab.invalid"),
         ("webhook", "recetor.lab.invalid"),
         ("kms", "kms.lab.invalid"),  # OpenBao do laboratório (utilizador 100)
+        ("hibp", "hibp.lab.invalid"),  # simulador da API do HIBP
     ):
         key = ec.generate_private_key(ec.SECP256R1())
         cert = (
@@ -157,6 +158,19 @@ def prepare() -> None:
     make_tls()
     make_keycloak()
     set_rebind_ip("172.31.250.100")
+    set_hibp_mode("normal")
+
+
+def set_hibp_mode(mode: str, key: str | None = None) -> None:
+    """Modo do simulador do HIBP (normal, 429, grande, lixo) e a chave que ele aceita."""
+    d = LAB / "hibp"
+    d.mkdir(exist_ok=True)
+    d.chmod(0o755)
+    (d / "modo").write_text(mode + "\n")
+    (d / "modo").chmod(0o644)
+    if key is not None:
+        (d / "chave").write_text(key + "\n")
+        (d / "chave").chmod(0o644)  # chave falsa, só do laboratório
 
 
 def set_rebind_ip(ip: str) -> None:

@@ -62,6 +62,9 @@ phase "6. DNS rebinding de ponta a ponta (servidor DNS atacante real)"
 python3 -I tests/rebinding_e2e.py || rc=1
 "${COMPOSE[@]}" logs --no-color --no-log-prefix lab-rebind | tail -15
 
+phase "7. Fugas de credenciais com o simulador da API do HIBP"
+bash tests/hibp_e2e.sh || rc=1
+
 # Por último: a KEK passa para o KMS e não volta ao ficheiro nesta corrida.
 phase "5. KEK num OpenBao real (modo servidor, TLS), na stack completa"
 bash tests/kms_e2e.sh || rc=1
