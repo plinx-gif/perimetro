@@ -901,6 +901,19 @@ class FakeQueueClient:
     def blpop(self, keys: list[str], timeout: int) -> tuple[bytes, bytes] | None:
         return (b"q", self.items.pop(0)) if self.items else None
 
+    # Fila durável (ADR 0050): a lista em curso é só registada.
+    def blmove(self, src: str, dst: str, timeout: float, a: str, b: str) -> bytes | None:
+        return self.items.pop(0) if self.items else None
+
+    def lrange(self, name: str, start: int, end: int) -> list[bytes]:
+        return []
+
+    def lrem(self, name: str, count: int, value: bytes) -> int:
+        return 1
+
+    def get(self, name: str) -> None:
+        return None
+
     def rpush(self, name: str, value: bytes) -> int:
         self.pushed.append(value)
         return len(self.pushed)

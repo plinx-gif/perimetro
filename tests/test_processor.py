@@ -342,7 +342,7 @@ def test_service_retries_when_db_is_down(db: Database) -> None:
     original = service.process_result
     service.process_result = flaky  # type: ignore[assignment]
     try:
-        assert service.handle_message(db, KEYRING, MASTER, raw, sleep=lambda _s: None) == "erro"
+        assert service.handle_message(db, KEYRING, MASTER, raw, sleep=lambda _s: None) == "adiado"
     finally:
         service.process_result = original
     assert len(calls) == service.RETRIES

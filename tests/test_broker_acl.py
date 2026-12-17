@@ -11,12 +11,14 @@ import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 import redis
 
 from perimetro.core.manifest import Target, Tool
 from perimetro.core.netpolicy import AuthorizationState as S
+from perimetro.core.reliable import ReliableQueue
 from perimetro.orchestrator.dispatch import DispatchError, dispatch
 from perimetro.orchestrator.planner import PlannedJob
 
@@ -85,6 +87,11 @@ def client(broker: tuple[int, Path], role: str) -> redis.Redis:
     )
 
 
+def take(c: redis.Redis, queue: str, consumer: str) -> bytes | None:
+    """Como os consumidores reais (ADR 0050): da fila para a lista em curso."""
+    return ReliableQueue(c, queue, consumer).take(timeout=1)
+
+
 def test_default_user_is_disabled(broker: tuple[int, Path]) -> None:
     with pytest.raises((redis.AuthenticationError, redis.ResponseError)):
         redis.Redis(port=broker[0], socket_timeout=5).ping()
@@ -122,17 +129,19 @@ def test_worker_only_reads_its_own_queue(broker: tuple[int, Path]) -> None:
     orch = client(broker, "orchestrator")
     orch.rpush("perimetro:q:vuln", b"x")
     ports = client(broker, "worker-ports")
-    assert ports.blpop(["perimetro:q:ports"], timeout=1) is None
+    assert take(ports, "perimetro:q:ports", "worker-ports") is None
     with pytest.raises(redis.exceptions.NoPermissionError):
-        ports.blpop(["perimetro:q:vuln"], timeout=1)
+        take(ports, "perimetro:q:vuln", "worker-ports")
     with pytest.raises(redis.exceptions.NoPermissionError):
-        ports.blpop(["perimetro:results"], timeout=1)  # não lê resultados de outros
+        take(ports, "perimetro:results", "worker-ports")  # não lê resultados de outros
+    with pytest.raises(redis.exceptions.NoPermissionError):
+        ports.blpop(["perimetro:q:ports"], timeout=1)  # só a forma durável
     with pytest.raises(redis.exceptions.NoPermissionError):
         ports.rpush("perimetro:q:egress", b"plano forjado")  # não fala com o egress
     with pytest.raises(redis.exceptions.NoPermissionError):
         ports.set("perimetro:egress:ack:x", "1")  # não forja confirmações de egress
     assert ports.rpush("perimetro:results", b"{}")
-    assert client(broker, "worker-vuln").blpop(["perimetro:q:vuln"], timeout=1) is not None
+    assert take(client(broker, "worker-vuln"), "perimetro:q:vuln", "worker-vuln") is not None
 
 
 def test_egress_role_is_narrow(broker: tuple[int, Path]) -> None:
@@ -161,8 +170,8 @@ def test_dispatch_waits_for_egress_ack(broker: tuple[int, Path]) -> None:
     assert eg.blpop(["perimetro:q:egress"], timeout=1) is not None
     eg.set(f"perimetro:egress:ack:{job}", "1", ex=60)
     assert dispatch(orch, _planned(), job) == [Tool.NMAP, Tool.HTTPX]
-    assert client(broker, "worker-ports").blpop(["perimetro:q:ports"], timeout=1) is not None
-    assert client(broker, "worker-web").blpop(["perimetro:q:web"], timeout=1) is not None
+    assert take(client(broker, "worker-ports"), "perimetro:q:ports", "worker-ports") is not None
+    assert take(client(broker, "worker-web"), "perimetro:q:web", "worker-web") is not None
 
 
 def test_revocation_keys(broker: tuple[int, Path]) -> None:
@@ -180,7 +189,7 @@ def test_revocation_keys(broker: tuple[int, Path]) -> None:
 def test_processor_only_consumes_results(broker: tuple[int, Path]) -> None:
     proc = client(broker, "processor")
     client(broker, "worker-web").rpush("perimetro:results", b"{}")
-    assert proc.blpop(["perimetro:results"], timeout=1) is not None
+    assert take(proc, "perimetro:results", "processor") is not None
     for queue in ("perimetro:q:egress", "perimetro:q:ports"):
         with pytest.raises(redis.exceptions.NoPermissionError):
             proc.rpush(queue, b"x")  # não despacha nem abre egress
@@ -193,3 +202,134 @@ def test_processor_only_consumes_results(broker: tuple[int, Path]) -> None:
 def test_orchestrator_no_longer_reads_results(broker: tuple[int, Path]) -> None:
     with pytest.raises(redis.exceptions.NoPermissionError):
         client(broker, "orchestrator").blpop(["perimetro:results"], timeout=1)
+
+
+def test_in_flight_lists_are_private(broker: tuple[int, Path]) -> None:
+    """O que está numa lista em curso é retomado sem nova verificação de replay, por isso
+    só o próprio consumidor lá escreve (ADR 0050)."""
+    orch = client(broker, "orchestrator")
+    for key in ("perimetro:em-curso:q:ports:worker-ports", "perimetro:em-curso:results:processor"):
+        with pytest.raises(redis.exceptions.NoPermissionError):
+            orch.rpush(key, b"passo forjado")
+    web = client(broker, "worker-web")
+    with pytest.raises(redis.exceptions.NoPermissionError):
+        web.lrange("perimetro:em-curso:q:ports:worker-ports", 0, -1)
+    with pytest.raises(redis.exceptions.NoPermissionError):
+        web.rpush("perimetro:em-curso:q:web:worker-web", b"x")  # nem na sua: só BLMOVE
+    with pytest.raises(redis.exceptions.NoPermissionError):
+        web.rpush("perimetro:q:web", b"x")  # o RPUSH é só para os resultados
+    proc = client(broker, "processor")
+    with pytest.raises(redis.exceptions.NoPermissionError):
+        proc.lrange("perimetro:em-curso:q:web:worker-web", 0, -1)
+
+
+def test_consumer_killed_mid_way_gets_the_message_back(broker: tuple[int, Path]) -> None:
+    """Um worker morre depois de retirar a mensagem e antes de a tratar: o processo
+    seguinte encontra-a na lista em curso; uma tratada não volta."""
+    vuln = client(broker, "worker-vuln")
+    while vuln.blmove("perimetro:q:vuln", "perimetro:em-curso:q:vuln:lixo", 0.1) is not None:
+        pass  # restos de outros testes
+    orch = client(broker, "orchestrator")
+    orch.rpush("perimetro:q:vuln", b"passo-1", b"passo-2")
+    first = ReliableQueue(vuln, "perimetro:q:vuln", "teste-morte")
+    assert first.take(timeout=1) == b"passo-1"
+    del first  # morreu sem done()
+    second = ReliableQueue(client(broker, "worker-vuln"), "perimetro:q:vuln", "teste-morte")
+    assert second.pending() == [b"passo-1"]
+    second.done(b"passo-1")
+    assert second.take(timeout=1) == b"passo-2"
+    second.done(b"passo-2")
+    assert second.pending() == []
+    assert second.take(timeout=0.2) is None
+
+
+def test_processor_gives_back_what_it_cannot_handle(broker: tuple[int, Path]) -> None:
+    proc = client(broker, "processor")
+    while proc.blmove("perimetro:results", "perimetro:em-curso:results:lixo", 0.1) is not None:
+        pass  # restos de outros testes
+    client(broker, "worker-web").rpush("perimetro:results", b"r1", b"r2")
+    q = ReliableQueue(proc, "perimetro:results", "teste-devolve")
+    assert q.take(timeout=1) == b"r1"
+    assert q.give_back() == 1  # BD em baixo: volta à cabeça, pela mesma ordem
+    assert q.pending() == []
+    assert q.take(timeout=1) == b"r1"
+    q.done(b"r1")
+    assert q.take(timeout=1) == b"r2"
+    q.done(b"r2")
+
+
+def test_worker_killed_mid_step_resumes_it_and_nobody_else_can(
+    broker: tuple[int, Path],
+) -> None:
+    """Fila durável de ponta a ponta com o worker real (ADR 0050): o processo morre a
+    meio do nmap; o seguinte, com o mesmo nome, retoma o passo e entrega o resultado. O
+    mesmo passo reenviado a outro consumidor continua a ser recusado (replay)."""
+    from datetime import UTC, datetime
+
+    from perimetro.core.queue import ResultMessage, StepMessage, decode, encode
+    from perimetro.orchestrator.planner import plan_job
+    from perimetro.worker.execute import WorkerRole
+    from perimetro.worker.service import serve
+
+    from .test_scan_zone import (
+        CHALLENGE,
+        KEY,
+        KEYRING,
+        OWNED,
+        POLICY,
+        TXT_OK,
+        FakeResolver,
+        RecordingRunner,
+    )
+
+    ports = client(broker, "worker-ports")
+    proc = client(broker, "processor")
+    for c, queue in ((ports, "perimetro:q:ports"), (proc, "perimetro:results")):
+        while c.blmove(queue, f"perimetro:em-curso:{queue[10:]}:lixo", 0.1) is not None:
+            pass  # restos de outros testes
+    resolver = FakeResolver({"www.exemplo.pt": [[OWNED]]})
+    job = uuid.uuid4()
+    planned = plan_job(
+        challenge=CHALLENGE,
+        txt_lookup=TXT_OK,
+        policy=POLICY,
+        hostnames=["www.exemplo.pt"],
+        resolver=resolver,
+        key=KEY,
+        job_id=job,
+        org_id=uuid.uuid4(),
+        now=datetime.now(UTC),
+    )
+    assert planned is not None
+    step = encode(StepMessage(token=planned.token, tool=Tool.NMAP))
+    client(broker, "orchestrator").rpush("perimetro:q:ports", step)
+
+    def killed(_command: object) -> object:
+        raise KeyboardInterrupt  # SIGKILL/OOM a meio do nmap
+
+    common: dict[str, Any] = {
+        "role": WorkerRole.PORTS,
+        "keyring": KEYRING,
+        "resolver": resolver,
+        "wait": 0.5,
+    }
+    with pytest.raises(KeyboardInterrupt):
+        serve(ports, runner=killed, consumer="teste-kill", idle_polls=1, **common)
+    results = ReliableQueue(proc, "perimetro:results", "teste-kill")
+    assert results.take(timeout=0.2) is None  # nada entregue
+
+    runner = RecordingRunner()
+    assert serve(ports, runner=runner, consumer="teste-kill", idle_polls=1, **common) == 1
+    assert len(runner.commands) == 1
+    raw = results.take(timeout=1)
+    assert raw is not None
+    assert decode(raw, ResultMessage).job_id == str(job)
+    results.done(raw)
+    assert ReliableQueue(ports, "perimetro:q:ports", "teste-kill").pending() == []
+
+    # O orquestrador (ou um atacante com acesso à fila) reenvia o mesmo passo.
+    client(broker, "orchestrator").rpush("perimetro:q:ports", step)
+    other = RecordingRunner()
+    assert serve(ports, runner=other, consumer="outro", idle_polls=1, **common) == 1
+    assert other.commands == []
+    assert results.take(timeout=0.2) is None

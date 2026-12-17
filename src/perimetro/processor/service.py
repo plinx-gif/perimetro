@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from perimetro.core.keys import load_keyring
 from perimetro.core.logs import setup_logging
 from perimetro.core.manifest import Keyring
 from perimetro.core.queue import RESULTS_QUEUE, ResultMessage, decode
+from perimetro.core.reliable import ReliableQueue
 from perimetro.core.vault import kek_from_env
 from perimetro.db.session import Database
 from perimetro.intel.store import DbIntel
@@ -42,7 +44,8 @@ def handle_message(  # noqa: PLR0913 - argumentos só por nome
     intel: Intel | None = None,
     sleep: Any = time.sleep,
 ) -> str:
-    """Trata uma mensagem. Devolve o estado do passo, "invalida" ou "erro"."""
+    """Trata uma mensagem. Devolve o estado do passo, "invalida", "erro" ou "adiado"
+    (BD ou KMS indisponíveis: a mensagem volta à fila, ADR 0050)."""
     try:
         message = decode(raw, ResultMessage)
     except (ValidationError, ValueError):
@@ -88,8 +91,8 @@ def handle_message(  # noqa: PLR0913 - argumentos só por nome
             },
         )
         return outcome.status
-    log.error("resultado perdido: BD ou KMS indisponível", extra={"job_id": message.job_id})
-    return "erro"
+    log.error("BD ou KMS indisponível: resultado adiado", extra={"job_id": message.job_id})
+    return "adiado"
 
 
 def main() -> None:  # pragma: no cover - processo de longa duração, testado no Compose
@@ -107,10 +110,40 @@ def main() -> None:  # pragma: no cover - processo de longa duração, testado n
     # prioridade usa só CVSS e regras, como antes.
     intel = DbIntel(db.identity)
     log.info("processador pronto")
-    while True:
-        item = client.blpop([RESULTS_QUEUE], timeout=30)
-        if item is not None:
-            handle_message(db, keyring, master, item[1], intel=intel)
+    serve(
+        ReliableQueue(client, RESULTS_QUEUE, os.environ.get("PERIMETRO_CONSUMER") or "processor"),
+        lambda raw: handle_message(db, keyring, master, raw, intel=intel),
+    )
+
+
+def serve(
+    queue: ReliableQueue,
+    handle: Callable[[bytes], str],
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+    iterations: int | None = None,
+) -> None:
+    """Retoma o que ficou a meio e consome a fila (ADR 0050). Repetições não fazem mal:
+    um passo já gravado é rejeitado (``scan_steps`` UNIQUE)."""
+    for raw in queue.pending():
+        log.warning("a retomar resultado interrompido")
+        if handle(raw) == "adiado":
+            queue.give_back()
+            sleep(30)
+            break
+        queue.done(raw)
+    done = 0
+    while iterations is None or done < iterations:
+        done += 1
+        item = queue.take(timeout=30)
+        if item is None:
+            continue
+        if handle(item) == "adiado":
+            # Volta à cabeça da fila e espera: a BD ou o KMS ainda não respondem.
+            queue.give_back()
+            sleep(30)
+            continue
+        queue.done(item)
 
 
 if __name__ == "__main__":  # pragma: no cover
