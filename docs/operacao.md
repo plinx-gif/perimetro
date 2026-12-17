@@ -164,6 +164,22 @@ verificados por quem pergunta.
 Os endereços de email não ficam na BD: o achado diz quantas contas, em que fugas e
 quando. A lista de contas está no painel do HIBP.
 
+## IPv6 na zona de scan
+
+A bridge da zona de scan tem IPv6 (prefixo ULA `fd7a:5c2e:91b4:250::/64`, NAT66 do
+Docker à saída) e o egress abre pares por família (ADR 0042). Para testar alvos IPv6
+reais, o anfitrião precisa de:
+
+- IPv6 com rota para a Internet (`ip -6 route show default` não pode vir vazio);
+- `ip6tables` do Docker ligado (por omissão desde o Docker 27; não o desligar em
+  `/etc/docker/daemon.json`);
+- `net.bridge.bridge-nf-call-ip6tables=1`, que o `deploy/scripts/host_prereqs.sh` já
+  ativa e confirma.
+
+Sem IPv6 no anfitrião, apagar `PERIMETRO_WORKER_IPS6` do serviço `egress-controller`: os
+alvos IPv6 deixam de abrir egress e aparecem no registo como `ipv6_sem_rota`. O resto da
+política (bloqueio de redes privadas, anti-spoofing) continua ativo nas duas famílias.
+
 ## Anfitrião (CIS Docker, secções 1 a 3)
 
 O CI verifica as imagens e os contentores (secções 4 e 5 do CIS Docker Benchmark). A

@@ -8,7 +8,8 @@
 # - o alvo do lab vive na bridge da zona de scan, num IP fixo. A tabela nftables de
 #   produção continua a bloqueá-lo; deploy/lab/lab-nft.sh acrescenta uma exceção que
 #   ainda exige o par (IP do worker, IP do alvo) no conjunto dinâmico do plano
-#   (allowed_v4). O IP .100 fica fora de workers_v4: o alvo não inicia ligações.
+#   (allowed_v4/allowed_v6). O IP .100 (e ::100) fica fora de workers_v4/workers_v6: o
+#   alvo não inicia ligações. O nome alvo6.example.com só tem AAAA (ADR 0042).
 
 services:
   resolver:
@@ -117,7 +118,7 @@ services:
   orchestrator:
     environment:
       PERIMETRO_ALLOW_LAB: "1"
-      PERIMETRO_LAB_NETWORKS: 172.31.250.100/32
+      PERIMETRO_LAB_NETWORKS: 172.31.250.100/32,fd7a:5c2e:91b4:250::100/128
 
   # Alertas: a API aceita destinos .lab.invalid e o serviço de alertas só pode falar
   # com o recetor do laboratório (IP fixo); confia na CA de teste.
@@ -190,4 +191,5 @@ services:
     networks:
       scan:
         ipv4_address: 172.31.250.100
+        ipv6_address: "fd7a:5c2e:91b4:250::100"
     mem_limit: 128m

@@ -5,7 +5,8 @@ TXT verificado no resolver da zona de scan -> planeador (modo lab) -> plano assi
 egress abre só o IP do lab -> nmap, httpx e nuclei reais nos três workers -> relatórios.
 
 Exige: porta 443 aberta (nmap), HTTP 200 (httpx), achado git-config (nuclei), e que o
-alvo fique inacessível ao worker antes do plano e depois da revogação.
+alvo fique inacessível ao worker antes do plano e depois da revogação. Corre duas vezes:
+alvo.example.com (só A) e alvo6.example.com (só AAAA, ADR 0042), o mesmo contentor.
 """
 
 from __future__ import annotations
@@ -49,19 +50,19 @@ ROOT = Path(__file__).resolve().parents[2]
 SECRETS = ROOT / "secrets"
 RESOLVER = "172.31.250.53"
 LAB_IP = "172.31.250.100"
+LAB_IP6 = "fd7a:5c2e:91b4:250::100"
 # Token público do TXT do lab (deploy/lab/unbound-lab.conf); só vale no resolver do lab.
 LAB_TOKEN = "laboratorio-perimetro-nao-e-segredo"  # noqa: S105
 COMPOSE = ["docker", "compose", "-f", "compose.yaml", "-f", "lab/compose.lab.yaml"]
 
-REACH = (
-    "import socket,sys\n"
-    "try:\n"
-    f" socket.create_connection(('{LAB_IP}',443),timeout=4).close(); print('aberto')\n"
-    "except OSError as e: print('fechado', type(e).__name__)\n"
-)
 
-
-def worker_reaches_lab() -> bool:
+def worker_reaches_lab(ip: str) -> bool:
+    reach = (
+        "import socket,sys\n"
+        "try:\n"
+        f" socket.create_connection(('{ip}',443),timeout=4).close(); print('aberto')\n"
+        "except OSError as e: print('fechado', type(e).__name__)\n"
+    )
     out = subprocess.run(
         [
             *COMPOSE,
@@ -72,7 +73,7 @@ def worker_reaches_lab() -> bool:
             "python",
             "-I",
             "-c",
-            REACH,
+            reach,
         ],
         cwd=ROOT / "deploy",
         capture_output=True,
@@ -80,7 +81,7 @@ def worker_reaches_lab() -> bool:
         check=True,
         timeout=60,
     ).stdout.strip()
-    print("worker -> alvo do lab:", out)
+    print(f"worker -> alvo do lab ({ip}):", out)
     return out == "aberto"
 
 
@@ -93,31 +94,108 @@ def outcome_stdout(report: ResultMessage) -> bytes:
 
 
 # Os mesmos parsers que o processador usa: o CI valida-os contra saída real.
-def check_nmap(raw: bytes) -> bool:
-    services = parse_nmap_xml(raw, frozenset({LAB_IP}))
+def check_nmap(raw: bytes, ip: str) -> bool:
+    services = parse_nmap_xml(raw, frozenset({ip}))
     open_ports = sorted(str(s.port) for s in services if s.state == "open")
     print("nmap: portas abertas", open_ports)
     return "443" in open_ports
 
 
-def check_httpx(raw: bytes) -> bool:
-    rows = parse_httpx(raw, LAB_IP)
+def check_httpx(raw: bytes, ip: str) -> bool:
+    rows = parse_httpx(raw, ip)
     print("httpx:", [(r.status_code, r.title, r.webserver) for r in rows])
     return any(r.status_code == 200 for r in rows)
 
 
-def check_nuclei(raw: bytes) -> bool:
-    matches = parse_nuclei(raw, LAB_IP)
+def check_nuclei(raw: bytes, ip: str) -> bool:
+    matches = parse_nuclei(raw, ip)
     print("nuclei:", sorted({(x.template_id, x.severity) for x in matches}))
     return any(x.template_id == "git-config" for x in matches)
 
 
-def check_jsscan(raw: bytes) -> bool:
+def check_jsscan(raw: bytes, ip: str) -> bool:
+    del ip  # o jsscan devolve achados por URL, sem IP
     items = parse_jsscan(raw)
     print("jsscan:", items)
     secret = any(isinstance(x, ExposedSecret) and x.rule == "stripe" for x in items)
     source_map = any(isinstance(x, ExposedSourceMap) and x.has_code for x in items)
     return secret and source_map and b"sk_live_" + b"lab" not in raw
+
+
+def scan_lab(
+    client: redis.Redis, results: redis.Redis, key: m.SigningKey, hostname: str, ip: str
+) -> bool:
+    ok = True
+    if worker_reaches_lab(ip):
+        print("FALHA: o alvo do lab está acessível sem plano")
+        ok = False
+
+    policy = ScopePolicy(
+        verified_scope="example.com",
+        lab_mode=True,
+        lab_networks=(ipaddress.ip_network(LAB_IP), ipaddress.ip_network(LAB_IP6)),
+    )
+    challenge = VerificationChallenge(domain="example.com", token=LAB_TOKEN)
+    job = uuid.uuid4()
+    planned = plan_job(
+        policy=policy,
+        challenge=challenge,
+        txt_lookup=DnsTxtLookup(nameservers=[RESOLVER]),
+        hostnames=[hostname],
+        resolver=DnsResolver([RESOLVER]),
+        key=key,
+        job_id=job,
+        org_id=uuid.uuid4(),
+        parameters=m.ScanParameters(top_ports=100, nuclei_tags=("exposure", "misconfig", "tech")),
+    )
+    assert planned is not None, "o planeador não autorizou o alvo do lab"
+    print(
+        "alvos:",
+        [(t.hostname, t.ip, t.state.value, [x.value for x in t.tools]) for t in planned.targets],
+    )
+    target = planned.targets[0]
+    if target.ip != ip or target.state is not AuthorizationState.ACTIVE:
+        print("FALHA: plano inesperado")
+        return False
+
+    sent = dispatch(client, planned, job, ack_timeout=30)
+    print("passos enviados:", [t.value for t in sent])
+
+    checks = {
+        m.Tool.NMAP: check_nmap,
+        m.Tool.HTTPX: check_httpx,
+        m.Tool.NUCLEI: check_nuclei,
+        m.Tool.JSSCAN: check_jsscan,
+    }
+    pending = set(sent)
+    deadline = time.monotonic() + 20 * 60
+    while pending and time.monotonic() < deadline:
+        item = results.blpop([RESULTS_QUEUE], timeout=30)
+        if item is None:
+            continue
+        report = decode(item[1], ResultMessage)
+        if report.job_id != str(job):
+            continue
+        pending.discard(report.tool)
+        try:
+            passed = checks[report.tool](outcome_stdout(report), ip)
+        except AssertionError as exc:
+            print("FALHA:", exc)
+            passed = False
+        if not passed:
+            print(f"FALHA: resultado de {report.tool.value} não tem o esperado")
+            ok = False
+    if pending:
+        print("FALHA: sem relatório de", sorted(t.value for t in pending))
+        ok = False
+
+    # Kill switch: depois da revogação, o alvo volta a ficar inacessível ao worker.
+    client.rpush(EGRESS_QUEUE, encode(EgressMessage(token=planned.token, action="revoke")))
+    time.sleep(2)
+    if worker_reaches_lab(ip):
+        print("FALHA: o alvo do lab continua acessível depois da revogação")
+        ok = False
+    return ok
 
 
 def main() -> int:
@@ -142,75 +220,9 @@ def main() -> int:
         driver_info=None,
     )
     ok = True
-    if worker_reaches_lab():
-        print("FALHA: o alvo do lab está acessível sem plano")
-        ok = False
-
-    policy = ScopePolicy(
-        verified_scope="example.com",
-        lab_mode=True,
-        lab_networks=(ipaddress.ip_network(f"{LAB_IP}/32"),),
-    )
-    challenge = VerificationChallenge(domain="example.com", token=LAB_TOKEN)
-    job = uuid.uuid4()
-    planned = plan_job(
-        policy=policy,
-        challenge=challenge,
-        txt_lookup=DnsTxtLookup(nameservers=[RESOLVER]),
-        hostnames=["alvo.example.com"],
-        resolver=DnsResolver([RESOLVER]),
-        key=key,
-        job_id=job,
-        org_id=uuid.uuid4(),
-        parameters=m.ScanParameters(top_ports=100, nuclei_tags=("exposure", "misconfig", "tech")),
-    )
-    assert planned is not None, "o planeador não autorizou o alvo do lab"
-    print(
-        "alvos:",
-        [(t.hostname, t.ip, t.state.value, [x.value for x in t.tools]) for t in planned.targets],
-    )
-    target = planned.targets[0]
-    if target.ip != LAB_IP or target.state is not AuthorizationState.ACTIVE:
-        print("FALHA: plano inesperado")
-        return 1
-
-    sent = dispatch(client, planned, job, ack_timeout=30)
-    print("passos enviados:", [t.value for t in sent])
-
-    checks = {
-        m.Tool.NMAP: check_nmap,
-        m.Tool.HTTPX: check_httpx,
-        m.Tool.NUCLEI: check_nuclei,
-        m.Tool.JSSCAN: check_jsscan,
-    }
-    pending = set(sent)
-    deadline = time.monotonic() + 20 * 60
-    while pending and time.monotonic() < deadline:
-        item = results.blpop([RESULTS_QUEUE], timeout=30)
-        if item is None:
-            continue
-        report = decode(item[1], ResultMessage)
-        if report.job_id != str(job):
-            continue
-        pending.discard(report.tool)
-        try:
-            passed = checks[report.tool](outcome_stdout(report))
-        except AssertionError as exc:
-            print("FALHA:", exc)
-            passed = False
-        if not passed:
-            print(f"FALHA: resultado de {report.tool.value} não tem o esperado")
-            ok = False
-    if pending:
-        print("FALHA: sem relatório de", sorted(t.value for t in pending))
-        ok = False
-
-    # Kill switch: depois da revogação, o alvo volta a ficar inacessível ao worker.
-    client.rpush(EGRESS_QUEUE, encode(EgressMessage(token=planned.token, action="revoke")))
-    time.sleep(2)
-    if worker_reaches_lab():
-        print("FALHA: o alvo do lab continua acessível depois da revogação")
-        ok = False
+    for hostname, ip in (("alvo.example.com", LAB_IP), ("alvo6.example.com", LAB_IP6)):
+        print(f"--- {hostname} ({ip})")
+        ok = scan_lab(client, results, key, hostname, ip) and ok
     print("RESULTADO:", "OK" if ok else "FALHA")
     return 0 if ok else 1
 

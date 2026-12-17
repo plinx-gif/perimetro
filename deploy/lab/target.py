@@ -11,6 +11,7 @@ import functools
 import http.server
 import json
 import os
+import socket
 import ssl
 import subprocess
 import tempfile
@@ -73,6 +74,12 @@ class TlsServer(http.server.ThreadingHTTPServer):
 
     daemon_threads = True
     request_queue_size = 128
+    # Duplo: IPv4 e IPv6 no mesmo socket (alvo.example.com e alvo6.example.com).
+    address_family = socket.AF_INET6
+
+    def server_bind(self) -> None:
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        super().server_bind()
 
     def __init__(self, address: tuple[str, int], handler: object, ctx: ssl.SSLContext) -> None:
         super().__init__(address, handler)  # type: ignore[arg-type]
@@ -109,7 +116,7 @@ def main() -> None:
             "-subj",
             "/CN=alvo.example.com",
             "-addext",
-            "subjectAltName=DNS:alvo.example.com",
+            "subjectAltName=DNS:alvo.example.com,DNS:alvo6.example.com",
             "-keyout",
             str(key),
             "-out",
@@ -121,7 +128,11 @@ def main() -> None:
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert, key)
     handler = functools.partial(Handler, directory=str(WWW))
-    server = TlsServer(("0.0.0.0", 443), handler, ctx)  # noqa: S104
+    try:
+        server = TlsServer(("::", 443), handler, ctx)
+    except OSError:  # anfitrião sem IPv6: o lab continua a servir em IPv4
+        TlsServer.address_family = socket.AF_INET
+        server = TlsServer(("0.0.0.0", 443), handler, ctx)  # noqa: S104
     print("alvo do laboratório pronto em 443", flush=True)
     server.serve_forever()
 

@@ -110,7 +110,7 @@ services:
     # IP fixo por worker: o nftables só deixa sair o par (IP do worker, alvo) que o
     # plano dessa ferramenta autoriza. Qualquer outro IP de origem é descartado.
     networks:
-      scan: {ipv4_address: 172.31.250.11}
+      scan: {ipv4_address: 172.31.250.11, ipv6_address: "fd7a:5c2e:91b4:250::11"}
       scan-broker: {}
     mem_limit: 512m
     cpu_shares: 256
@@ -124,7 +124,7 @@ services:
       PERIMETRO_BROKER_PASSWORD_FILE: /run/secrets/broker_worker-web
     secrets: [broker_worker-web]
     networks:
-      scan: {ipv4_address: 172.31.250.12}
+      scan: {ipv4_address: 172.31.250.12, ipv6_address: "fd7a:5c2e:91b4:250::12"}
       scan-broker: {}
 
   worker-vuln:
@@ -136,7 +136,7 @@ services:
       PERIMETRO_BROKER_PASSWORD_FILE: /run/secrets/broker_worker-vuln
     secrets: [broker_worker-vuln]
     networks:
-      scan: {ipv4_address: 172.31.250.13}
+      scan: {ipv4_address: 172.31.250.13, ipv6_address: "fd7a:5c2e:91b4:250::13"}
       scan-broker: {}
     # O nuclei carrega ~1500 templates em memória: com 512 MB é morto por OOM (rc 137,
     # medido no laboratório). 2 GB dá margem; o limite continua a conter abusos.
@@ -162,8 +162,10 @@ services:
       PERIMETRO_BROKER_URL: redis://egress@172.31.252.10:6379/0
       PERIMETRO_BROKER_PASSWORD_FILE: /run/secrets/broker_egress
       PERIMETRO_KEYRING_DIR: /etc/perimetro/keyring
-      # Tem de coincidir com os IP fixos dos workers e com o conjunto workers_v4.
+      # Têm de coincidir com os IP fixos dos workers e com os conjuntos workers_v4 e
+      # workers_v6. Sem PERIMETRO_WORKER_IPS6, os alvos IPv6 não abrem egress (ADR 0042).
       PERIMETRO_WORKER_IPS: nmap=172.31.250.11,httpx=172.31.250.12,nuclei=172.31.250.13,jsscan=172.31.250.13
+      PERIMETRO_WORKER_IPS6: nmap=fd7a:5c2e:91b4:250::11,httpx=fd7a:5c2e:91b4:250::12,nuclei=fd7a:5c2e:91b4:250::13,jsscan=fd7a:5c2e:91b4:250::13
     secrets: [broker_egress]
     volumes:
       - ../secrets/keyring:/etc/perimetro/keyring:ro
@@ -400,11 +402,20 @@ networks:
   scan:
     driver_opts:
       com.docker.network.bridge.name: br-perim-scan
+    # IPv6 com prefixo ULA (RFC 4193) e NAT66 do Docker à saída, como o IPv4 (ADR 0042).
+    # O anfitrião precisa de IPv6 com rota para a Internet para os alvos IPv6 reais.
+    enable_ipv6: true
     ipam:
       # Os endereços dinâmicos saem de .128/25; os fixos (.11-.13, .53) ficam fora
       # desse intervalo e nenhum outro contentor os pode ocupar.
       # Gateway explícito: sem ele, o Docker escolhe o 1.º IP do ip_range (.129).
-      config: [{subnet: 172.31.250.0/24, ip_range: 172.31.250.128/25, gateway: 172.31.250.1}]
+      config:
+        - {subnet: 172.31.250.0/24, ip_range: 172.31.250.128/25, gateway: 172.31.250.1}
+        # Mesmo esquema em IPv6: fixos em ::11-::13 e ::100 (lab), dinâmicos na metade
+        # de cima do /64, gateway em ::1.
+        - subnet: "fd7a:5c2e:91b4:250::/64"
+          ip_range: "fd7a:5c2e:91b4:250:8000::/65"
+          gateway: "fd7a:5c2e:91b4:250::1"
   dns-upstream: {}
   core:
     internal: true

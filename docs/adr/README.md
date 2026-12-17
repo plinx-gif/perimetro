@@ -47,3 +47,4 @@ substitui-se por outra que a declare obsoleta.
 | [0039](0039-prazos-e-resumo-mensal.md) | Prazos por prioridade visíveis em cada achado e resumo mensal pelos canais de alerta | Aceite |
 | [0040](0040-dominios-parecidos-e-fugas.md) | Domínios parecidos registados (só DNS) e contas em fugas de dados pelo HIBP, sem guardar emails | Aceite |
 | [0041](0041-kek-num-kms.md) | KEK no motor Transit do OpenBao ou do Vault, com passagem e rotação sem reescrever as provas | Aceite |
+| [0042](0042-ipv6-na-zona-de-scan.md) | IPv6 na zona de scan: prefixo ULA fixo, pares de egress por família e as mesmas regras do IPv4 | Aceite |

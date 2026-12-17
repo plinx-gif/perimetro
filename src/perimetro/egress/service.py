@@ -38,8 +38,10 @@ def main() -> None:  # pragma: no cover - processo de longa duração, testado n
     # Prefixo próprio: os workers não conseguem pré-ocupar o limite por IP.
     cooldown = RedisNonceStore(client, prefix="perimetro:cooldown:")
     allow_lab = os.environ.get("PERIMETRO_ALLOW_LAB") == "1"
-    workers = WorkerAddresses.parse(os.environ["PERIMETRO_WORKER_IPS"])
-    log.info("controlador de egress pronto", extra={"lab": allow_lab})
+    workers = WorkerAddresses.parse(
+        os.environ["PERIMETRO_WORKER_IPS"], os.environ.get("PERIMETRO_WORKER_IPS6", "")
+    )
+    log.info("controlador de egress pronto", extra={"lab": allow_lab, "ipv6": workers.ipv6})
     while True:
         item = client.blpop([EGRESS_QUEUE], timeout=30)
         if item is not None:
