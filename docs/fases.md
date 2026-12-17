@@ -74,7 +74,7 @@ regra das fases anteriores: um passo, uma ADR, testes, CI e CodeQL verdes.
 | 5.3 | Domínios parecidos registados (typosquatting, só DNS) e contas em fugas de dados (Have I Been Pwned, com chave do operador) | Feito (ADR 0040). Testes com DNS simulado, respostas HIBP falsas e BD real; domínio parecido com MX na zona do lab |
 | 5.4 | KEK fora do anfitrião: Transit do OpenBao ou do Vault (a chave nunca sai do KMS), passagem e rotação sem reescrever as provas | Feito (ADR 0041). Testes com Transit falso e BD real (passagem, rotação, KMS em baixo) e contra um OpenBao real no CI |
 | 5.5 | IPv6 na zona de scan: resolução AAAA, política de rede e egress por família | Feito (ADR 0042). Pares de egress por família testados num nftables real; scan real a um alvo só IPv6 no lab; worker comprometido e intruso também em IPv6 (runc e runsc) |
-| 5.6 | Assinatura das imagens sem chave (Sigstore, Rekor) agora que o repositório é público; pacote de pentest externo atualizado | Verificação no workflow de release; docs/pentest.md |
+| 5.6 | Assinatura das imagens sem chave (Sigstore, Rekor) agora que o repositório é público; pacote de pentest externo atualizado | Feito (ADR 0043). Identidade exata do workflow e Rekor obrigatório, verificados no próprio workflow de release; recusas testadas no CI; docs/pentest.md com a superfície do nível 3 |
 
 ## Rastreabilidade das 8 lacunas da revisão red team
 

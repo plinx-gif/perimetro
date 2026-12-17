@@ -48,3 +48,4 @@ substitui-se por outra que a declare obsoleta.
 | [0040](0040-dominios-parecidos-e-fugas.md) | Domínios parecidos registados (só DNS) e contas em fugas de dados pelo HIBP, sem guardar emails | Aceite |
 | [0041](0041-kek-num-kms.md) | KEK no motor Transit do OpenBao ou do Vault, com passagem e rotação sem reescrever as provas | Aceite |
 | [0042](0042-ipv6-na-zona-de-scan.md) | IPv6 na zona de scan: prefixo ULA fixo, pares de egress por família e as mesmas regras do IPv4 | Aceite |
+| [0043](0043-assinatura-sem-chave.md) | Assinatura das imagens sem chave (Sigstore, Fulcio e Rekor) com identidade exata do workflow, além da chave do projeto | Aceite |

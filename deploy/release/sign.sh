@@ -4,7 +4,8 @@
 #       CHAVE_PRIVADA PREFIXO TAG DIR_SBOM SAIDA_DIGESTS
 # PREFIXO: por exemplo ghcr.io/plinx-gif/perimetro (fica PREFIXO-app:TAG).
 # A assinatura é feita com chave própria e sem registo de transparência público
-# (signing-config vazio): o repositório é privado e o nome não deve ir para o Rekor.
+# (signing-config vazio): continua a servir quem verifica offline com cosign.pub. A
+# assinatura que vai para o Rekor é a sem chave, de sign_keyless.sh (ADR 0043).
 # Assina-se sempre o digest, nunca a tag.
 set -euo pipefail
 KEY="${1:?chave privada}"

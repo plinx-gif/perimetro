@@ -100,20 +100,33 @@ entregas de alertas terminadas há 90 dias. Nada a fazer.
 
 ## Verificar uma versão
 
-Cada versão no GHCR está assinada pelo digest com a chave do projeto e leva o SBOM
-CycloneDX como atestado (ADR 0023). Antes de instalar ou atualizar:
+Cada versão no GHCR está assinada pelo digest e leva o SBOM CycloneDX como atestado.
+Desde a v1.3.0 há duas assinaturas por imagem; basta uma, mas a primeira é a
+recomendada:
+
+1. Sem chave (ADR 0043): certificado do Sigstore emitido ao workflow `release.yml`
+   deste repositório, na tag da versão, com entrada no registo público Rekor. Não há
+   chave para roubar nem para distribuir; quem verifica fixa a identidade.
+2. Com a chave do projeto (ADR 0023): `cosign.pub` do repositório, sem Rekor. Serve
+   para verificar sem rede ou versões anteriores à v1.3.0.
 
 ```sh
-# cosign 3.x; cosign.pub vem do repositório (deploy/release/cosign.pub) ou da Release.
-IMG=ghcr.io/plinx-gif/perimetro-app@sha256:...   # digest de imagens.txt da Release
-cosign verify --key cosign.pub --insecure-ignore-tlog=true "$IMG"
-cosign verify-attestation --key cosign.pub --insecure-ignore-tlog=true --type cyclonedx "$IMG" \
+# cosign 3.x. Use sempre o digest (imagens.txt da Release), nunca só a tag.
+IMG=ghcr.io/plinx-gif/perimetro-app@sha256:...
+TAG=v1.3.0
+ID=(--certificate-identity "https://github.com/plinx-gif/perimetro/.github/workflows/release.yml@refs/tags/$TAG"
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com)
+cosign verify "${ID[@]}" "$IMG"
+cosign verify-attestation "${ID[@]}" --type cyclonedx "$IMG" \
   | jq -r '.payload' | base64 -d | jq '.predicate.components | length'
+
+# Alternativa com chave (sem Rekor, por isso --insecure-ignore-tlog):
+cosign verify --key cosign.pub --insecure-ignore-tlog=true "$IMG"
 ```
 
-`--insecure-ignore-tlog` é esperado: as assinaturas não vão para o registo público do
-Sigstore enquanto o repositório for privado. Use sempre o digest, nunca só a tag. Os
-SBOM, os digests e o `SHA256SUMS` estão anexados a cada Release.
+Para todas as imagens de uma vez, com o SBOM comparado ao da Release:
+`bash deploy/release/verify_keyless.sh imagens.txt pasta-dos-sbom v1.3.0`. Os SBOM, os
+digests e o `SHA256SUMS` estão anexados a cada Release.
 
 ## Limite de pedidos
 
