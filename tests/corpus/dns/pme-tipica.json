@@ -1,0 +1,46 @@
+{
+ "descricao": "PME típica: SPF ~all, DMARC p=none sem relatórios, sem DKIM, MTA-STS, DNSSEC nem CAA.",
+ "dominio": "exemplo.pt",
+ "nomes": [
+  "www.exemplo.pt"
+ ],
+ "registos": [
+  [
+   "exemplo.pt",
+   "TXT",
+   [
+    "v=spf1 include:spf.protection.outlook.com ~all"
+   ]
+  ],
+  [
+   "spf.protection.outlook.com",
+   "TXT",
+   [
+    "v=spf1 ip4:40.92.0.0/15 -all"
+   ]
+  ],
+  [
+   "_dmarc.exemplo.pt",
+   "TXT",
+   [
+    "v=DMARC1; p=none"
+   ]
+  ],
+  [
+   "exemplo.pt",
+   "MX",
+   [
+    "exemplo-pt.mail.protection.outlook.com"
+   ]
+  ],
+  [
+   "www.exemplo.pt",
+   "A",
+   [
+    "81.92.200.10"
+   ]
+  ]
+ ],
+ "sem_dados": [],
+ "erro": []
+}

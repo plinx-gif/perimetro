@@ -1,0 +1,51 @@
+[
+ {
+  "rule": "http-csp-em-falta",
+  "cve": null,
+  "tier": "P4",
+  "confidence": "validado",
+  "status": "aberto"
+ },
+ {
+  "rule": "http-hsts-em-falta",
+  "cve": null,
+  "tier": "P4",
+  "confidence": "validado",
+  "status": "aberto"
+ },
+ {
+  "rule": "software-fim-de-vida",
+  "cve": null,
+  "tier": "P2",
+  "confidence": "potencial",
+  "status": "aberto"
+ },
+ {
+  "rule": "software-fim-de-vida",
+  "cve": null,
+  "tier": "P2",
+  "confidence": "potencial",
+  "status": "aberto"
+ },
+ {
+  "rule": "software-fim-de-vida",
+  "cve": null,
+  "tier": "P2",
+  "confidence": "potencial",
+  "status": "aberto"
+ },
+ {
+  "rule": "tls-certificado-expirado",
+  "cve": null,
+  "tier": "P2",
+  "confidence": "validado",
+  "status": "aberto"
+ },
+ {
+  "rule": "tls-versao-antiga",
+  "cve": null,
+  "tier": "P3",
+  "confidence": "validado",
+  "status": "aberto"
+ }
+]

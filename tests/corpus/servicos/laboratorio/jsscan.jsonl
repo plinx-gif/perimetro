@@ -1,0 +1,2 @@
+{"tipo": "segredo", "porta": 443, "url": "/app.js", "regra": "stripe", "impressao": "0123456789abcdef", "amostra": "sk_live_\u2026(32)"}
+{"tipo": "sourcemap", "porta": 443, "url": "/app.js.map", "fontes": 12, "codigo": true}
