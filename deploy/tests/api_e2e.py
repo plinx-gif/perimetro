@@ -371,6 +371,14 @@ def main() -> int:
         web.get("segredo-stripe") == "P1" and web.get("source-map-exposto") == "P3",
         "chave no JavaScript (P1) e source map com código (P3) pelo jsscan real",
     )
+    controls = c.get(f"/v1/orgs/{org}/compliance", headers=auth("admin-a")).json()
+    by_control = {x["controlo"]: x for x in controls}
+    check(
+        by_control.get("A.8.4", {}).get("pior_prioridade") == "P1"
+        and by_control.get("A.5.14", {}).get("achados_abertos", 0) >= 2
+        and "21.º(2)(e)" in by_control,
+        f"mapeamento ISO 27001 e NIS2 ({len(controls)} controlos)",
+    )
     expected_dns = {
         "dns-spf-permissivo": "P2",
         "dns-dmarc-sem-protecao": "P3",

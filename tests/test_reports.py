@@ -390,6 +390,7 @@ ALLOWED_IMPORTS = {
     "perimetro.reports",
     "perimetro.reports.data",
     "perimetro.reports.pdf",
+    "perimetro.reports.compliance",
 }
 
 

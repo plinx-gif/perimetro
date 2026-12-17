@@ -53,6 +53,7 @@ from perimetro.core.verification import (
 from perimetro.db.session import Conn, Database
 from perimetro.notifier.guard import UnsafeDestinationError, validate_webhook_url
 from perimetro.notifier.send import valid_email
+from perimetro.reports.compliance import summarize
 from perimetro.reports.csv_export import render_csv
 from perimetro.reports.data import MAX_EXPORT_ROWS, Export, load_export
 from perimetro.reports.executive import load_executive, render_executive
@@ -156,6 +157,14 @@ class FindingOut(StrictModel):
     score: float
     confidence: str
     status: str
+
+
+class ControlOut(StrictModel):
+    referencial: str  # "ISO 27001" | "NIS2"
+    controlo: str
+    titulo: str
+    achados_abertos: int
+    pior_prioridade: str
 
 
 class ChangeOut(StrictModel):
@@ -806,6 +815,35 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
                 (limit,),
             ).fetchall()
         return [FindingOut.model_validate(r) for r in rows]
+
+    @app.get("/v1/orgs/{org_id}/compliance")
+    def compliance_summary(org_id: OrgId, actor: ActorDep, request: Request) -> list[ControlOut]:
+        """Achados em aberto agrupados pelos controlos da ISO 27001:2022 e pelas medidas
+        do NIS2 que põem em causa (ADR 0037). Não é uma declaração de conformidade."""
+        with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
+            rows = conn.execute(
+                "SELECT cve, rule, kev_version IS NOT NULL AS kev, tier FROM perimetro.findings "
+                "WHERE status IN ('aberto', 'reaberto') LIMIT 10000"
+            ).fetchall()
+        found = [
+            (
+                None if r["cve"] is None else str(r["cve"]),
+                None if r["rule"] is None else str(r["rule"]),
+                bool(r["kev"]),
+                str(r["tier"]),
+            )
+            for r in rows
+        ]
+        return [
+            ControlOut(
+                referencial=s.framework,
+                controlo=s.control,
+                titulo=s.title,
+                achados_abertos=s.open_findings,
+                pior_prioridade=s.worst_tier,
+            )
+            for s in summarize(found)
+        ]
 
     @app.get("/v1/orgs/{org_id}/findings.csv", response_class=CsvResponse)
     def export_csv(org_id: OrgId, actor: ActorDep, request: Request) -> Response:

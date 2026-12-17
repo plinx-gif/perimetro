@@ -13,6 +13,7 @@ import csv
 import io
 
 from perimetro.core.sanitize import csv_safe
+from perimetro.reports.compliance import mapping
 from perimetro.reports.data import Export, FindingRow
 
 HEADER = (
@@ -34,6 +35,8 @@ HEADER = (
     "versao",
     "primeira_detecao",
     "ultima_detecao",
+    "iso27001",  # controlos do Anexo A postos em causa (ADR 0037)
+    "nis2",  # medidas do art. 21.º, n.º 2, da Diretiva NIS2 (DL 125/2025)
 )
 
 
@@ -57,6 +60,8 @@ def _fields(r: FindingRow) -> tuple[object, ...]:
         r.version,
         r.first_seen.isoformat(timespec="seconds"),
         r.last_seen.isoformat(timespec="seconds"),
+        (m := mapping(r.cve, r.rule, r.kev)).iso_text(),
+        m.nis2_text(),
     )
 
 

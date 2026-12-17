@@ -9,7 +9,7 @@ A ordem não depende só da nota CVSS. Primeiro vem o que já está a ser explor
 (catálogo KEV da CISA), depois a probabilidade de exploração (EPSS da FIRST) e só no fim
 a gravidade. Cada achado traz uma explicação curta do porquê da prioridade.
 
-> Estado: versão 1.0 (fases 1 e 2 concluídas). Use o Perímetro apenas em domínios seus
+> Estado: versão 1.2 (fases 1 a 4 concluídas). Use o Perímetro apenas em domínios seus
 > ou com autorização escrita do titular.
 
 ## Como funciona
@@ -44,6 +44,8 @@ a gravidade. Cada achado traz uma explicação curta do porquê da prioridade.
 11. Quando um site está atrás de um CDN ou WAF (Cloudflare, Sucuri, Imperva...) e outro
     nome do domínio serve o mesmo site diretamente, a origem fica marcada como exposta:
     quem lá chegar contorna a proteção (ADR 0036).
+12. Cada achado indica os controlos da ISO/IEC 27001:2022 (Anexo A) e as medidas do NIS2
+    (DL 125/2025) que põe em causa, no CSV e na API, para levar à auditoria (ADR 0037).
 
 ## Segurança
 
