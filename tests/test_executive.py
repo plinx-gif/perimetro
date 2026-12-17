@@ -307,3 +307,21 @@ def test_load_executive_reads_only_the_tenant(db_env: Any) -> None:
         assert empty.open_findings == () and empty.scans == () and empty.fixed_30d == 0
     finally:
         db.close()
+
+
+def test_iso_and_nis2_section() -> None:
+    text = _text(
+        render_executive(
+            report(
+                finding(),
+                finding(cve=None, rule="dns-dmarc-em-falta", tier="P2", kev=False, port=None),
+                finding(cve=None, rule="dns-spf-em-falta", tier="P3", kev=False, port=None),
+            )
+        )
+    )
+    assert "ISO 27001 e NIS2" in text
+    assert "ISO A.8.8" in text and "Gestão de vulnerabilidades técnicas" in text
+    assert "ISO A.5.14" in text and "2 problemas" in text
+    assert "NIS2 21.º(2)(e)" in text
+    assert "não é uma" in text  # nunca uma declaração de conformidade
+    assert "Nenhum controlo posto em causa" in _text(render_executive(report()))

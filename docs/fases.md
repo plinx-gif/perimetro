@@ -59,7 +59,7 @@ do tráfego do cliente.
 | 4.2 | DNS e email: SPF, DMARC, DKIM (seletores conhecidos), MTA-STS, DNSSEC, CAA e subdomain takeover | Feito (ADR 0034). Testes com respostas DNS simuladas e com PostgreSQL real (novo, corrigido, reaberto, timeout não fecha) e E2E com o resolver do lab |
 | 4.3 | Segredos expostos: chaves em JavaScript, source maps e buckets públicos, sem nunca testar as chaves | Feito (ADR 0035). Ferramenta jsscan no worker de vulnerabilidades; buckets de terceiros ficam de fora (infraestrutura partilhada). Testes com servidor local, BD real e E2E com chave falsa no lab |
 | 4.4 | Proteção à frente do site: WAF e CDN detetados, origem acessível apesar do CDN | Feito (ADR 0036). httpx com -cdn e -hash; origem exposta inferida entre alvos do mesmo scan, sem pedidos novos. Testes puros, do parser e com BD real |
-| 4.5 | Cada regra ligada à ISO/IEC 27001:2022 (Anexo A) e ao NIS2 (DL 125/2025) no relatório | Feito (ADR 0037). Colunas iso27001 e nis2 no CSV e GET /v1/orgs/{org}/compliance; o anexo no PDF executivo fica para depois do novo desenho dos relatórios (PR #7) |
+| 4.5 | Cada regra ligada à ISO/IEC 27001:2022 (Anexo A) e ao NIS2 (DL 125/2025) no relatório | Feito (ADR 0037). Colunas iso27001 e nis2 no CSV, GET /v1/orgs/{org}/compliance e secção no relatório executivo |
 
 ## Rastreabilidade das 8 lacunas da revisão red team
 

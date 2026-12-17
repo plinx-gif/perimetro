@@ -45,7 +45,7 @@ a gravidade. Cada achado traz uma explicação curta do porquê da prioridade.
     nome do domínio serve o mesmo site diretamente, a origem fica marcada como exposta:
     quem lá chegar contorna a proteção (ADR 0036).
 12. Cada achado indica os controlos da ISO/IEC 27001:2022 (Anexo A) e as medidas do NIS2
-    (DL 125/2025) que põe em causa, no CSV e na API, para levar à auditoria (ADR 0037).
+    (DL 125/2025) que põe em causa, no CSV, na API e no relatório executivo (ADR 0037).
 
 ## Segurança
 

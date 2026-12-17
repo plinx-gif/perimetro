@@ -18,6 +18,7 @@ from typing import Any
 
 from perimetro.core.sanitize import clean_text
 from perimetro.db.session import Conn
+from perimetro.reports.compliance import summarize
 from perimetro.reports.pdf import (
     A4_PORTRAIT,
     CONFIDENTIAL_NOTE,
@@ -354,6 +355,54 @@ def _evolution(page: Canvas, scans: Sequence[ScanSummary]) -> None:
     page.y = zero - down * unit - 46
 
 
+CONTROLS_SHOWN = 10
+
+
+def _controls(page: Canvas, findings: Sequence[OpenFinding]) -> None:
+    """Controlos da ISO 27001:2022 e medidas do NIS2 postos em causa (ADR 0037), do mais
+    urgente para o menos urgente. Uma linha por controlo: prioridade mais alta, número,
+    nome e quantos problemas em aberto lhe tocam."""
+    found = summarize([(f.cve, f.rule, f.kev, f.tier) for f in findings])
+    if not found:
+        page.paragraph("Nenhum controlo posto em causa pelos problemas em aberto.")
+        return
+    col_ref = page.margin + 44
+    col_text = page.margin + 132
+    width = page.right - col_text - 60
+    page.add(Rule(page.margin, page.y, page.right, page.y, 0.4, "linha-clara"))
+    for s in found[:CONTROLS_SHOWN]:
+        lines = wrap(s.title, "F1", 8.5, width)
+        page.space(12 * len(lines) + 12)
+        top = page.y - 11
+        page.tier_marker(page.margin, top, s.worst_tier, 8)
+        ref = "ISO" if s.framework == "ISO 27001" else "NIS2"
+        page.add(Text("F2", 8.5, col_ref, top, f"{ref} {s.control}", color="tinta"))
+        y = top
+        for line in lines:
+            page.add(Text("F1", 8.5, col_text, y, line, color="texto"))
+            y -= 12
+        n = f"{s.open_findings} problema{'s' if s.open_findings != 1 else ''}"
+        page.add(Text("F1", 7.5, page.right - text_width(n, "F1", 7.5), top, n, color="meta"))
+        page.y = y - 4
+        page.add(Rule(page.margin, page.y, page.right, page.y, 0.4, "linha-clara"))
+    if len(found) > CONTROLS_SHOWN:
+        page.gap(4)
+        page.paragraph(
+            f"E mais {len(found) - CONTROLS_SHOWN} controlos. A lista completa está na API "
+            "(/compliance) e nas colunas iso27001 e nis2 do CSV.",
+            size=8.5,
+            color="meta",
+        )
+    page.gap(4)
+    page.paragraph(
+        "NIS2: medidas do artigo 21.º, n.º 2, da Diretiva (UE) 2022/2555, transposta pelo "
+        "Decreto-Lei n.º 125/2025. Indica o que cada problema põe em causa; não é uma "
+        "declaração de conformidade, que exige uma auditoria ao sistema de gestão.",
+        size=8.5,
+        color="meta",
+    )
+
+
 def _glossary(page: Canvas) -> None:
     meaning = {
         "P1": "Tratar já, no máximo esta semana.",
@@ -427,6 +476,9 @@ def _layout(report: Executive) -> list[list[Item]]:
         page.paragraph("Ainda não há scans terminados.")
     else:
         _evolution(page, report.scans)
+
+    page.section("ISO 27001 e NIS2")
+    _controls(page, report.open_findings)
 
     page.section("Como ler este relatório")
     _glossary(page)
