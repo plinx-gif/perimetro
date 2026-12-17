@@ -350,7 +350,7 @@ jobs:
       - name: nftables
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends nftables
       - name: construir imagens (produção e alvo do laboratório)
-        run: docker compose -f deploy/compose.yaml -f deploy/lab/compose.lab.yaml build
+        run: docker compose -f deploy/compose.yaml -f deploy/lab/compose.lab.yaml --profile browser build
       - name: ataques autenticados (stack completa do laboratório)
         timeout-minutes: 45
         run: sudo env "PATH=$PATH" "GITHUB_ACTIONS=$GITHUB_ACTIONS" bash deploy/tests/lab_ataques.sh

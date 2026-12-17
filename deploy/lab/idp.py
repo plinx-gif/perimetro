@@ -34,7 +34,10 @@ CLIENT_ID = "perimetro-painel"
 SITE = "https://perimetro.lab.invalid"
 REDIRECT_URI = f"{SITE}/auth/callback"
 POST_LOGOUT = f"{SITE}/"
-USERS = {"admin-a", "analyst-a", "viewer-a", "admin-b", "sem-mfa"}
+USERS = {"admin-a", "analyst-a", "viewer-a", "admin-b", "sem-mfa", "xss-a"}
+# Num IdP real o utilizador edita o próprio email: "xss-a" traz um payload de XSS no
+# claim email, que a API guarda e o painel mostra (teste de browser, browser_e2e.py).
+XSS_EMAIL = '"><img src=x onerror="window.__xss=1">@lab.invalid'
 LAB = Path(os.environ.get("LAB_DIR", "/etc/lab"))
 KID = "lab-1"
 ACCESS_TTL = 300
@@ -55,8 +58,11 @@ def _tokens(sub: str, nonce: str | None) -> dict[str, Any]:
     now = int(time.time())
     amr = ["pwd"] if sub == "sem-mfa" else ["pwd", "otp", "mfa"]
     common = {"iss": ISSUER, "sub": sub, "iat": now, "exp": now + ACCESS_TTL, "amr": amr}
+    email = XSS_EMAIL if sub == "xss-a" else f"{sub}@lab.invalid"
     access = {**common, "aud": "perimetro-api", "azp": CLIENT_ID, "jti": secrets.token_hex(8)}
-    ident = {**common, "aud": CLIENT_ID, "azp": CLIENT_ID, "email": f"{sub}@lab.invalid"}
+    if sub == "xss-a":
+        access["email"] = email
+    ident = {**common, "aud": CLIENT_ID, "azp": CLIENT_ID, "email": email}
     if nonce is not None:
         ident["nonce"] = nonce
     key = _key()

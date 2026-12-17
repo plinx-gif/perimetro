@@ -97,6 +97,27 @@ services:
     networks: [edge]
     mem_limit: 256m
 
+  # Browser real (Chromium do Playwright) para o XSS armazenado e os fluxos de sessão
+  # (só com --profile browser). Sem a sandbox do Chromium porque não tem capacidades.
+  lab-browser:
+    profiles: [browser]
+    image: perimetro/browser:dev
+    build:
+      context: ..
+      dockerfile: deploy/docker/browser.Dockerfile
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    shm_size: 512m
+    tmpfs:
+      - /tmp:size=256m,mode=1777,nosuid,nodev
+      - /home/pwuser:size=256m,uid=1001,gid=1001,mode=0700
+    volumes:
+      - ./tests/browser_e2e.py:/opt/tests/browser_e2e.py:ro
+    networks: [edge]
+    mem_limit: 2g
+
   # ZAP baseline (passivo) contra o painel e o BFF pelo Caddy (só com --profile zap).
   lab-zap:
     profiles: [zap]

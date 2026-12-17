@@ -21,11 +21,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from api_e2e import API, auth, compose, create_org, wait_api, wait_scan
 from lab_support import LAB, write_txt
 
+XSS_ORGS = (
+    '<img src=x onerror="window.__xss=1">',
+    '<svg onload="window.__xss=2"></svg><script>window.__xss=3</script>',
+)
+
 
 def main() -> int:
     wait_api()
     org = create_org("Lab A", "admin-a")
     other = create_org("Lab B", "admin-b")
+    # Organizações com payloads de XSS no nome (texto guardado e mostrado pelo painel),
+    # para o teste de browser (browser_e2e.py); o xss-a é admin das duas.
+    for name in XSS_ORGS:
+        create_org(name, "xss-a")
     c = httpx.Client(base_url=API, timeout=30)
     admin = auth("admin-a")
 

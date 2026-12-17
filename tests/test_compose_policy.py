@@ -214,6 +214,7 @@ def test_lab_overlay_only_adds_lab_switches() -> None:
             "lab-idp",
             "lab-client",
             "lab-zap",
+            "lab-browser",
             "lab-webhook",
         ):
             continue

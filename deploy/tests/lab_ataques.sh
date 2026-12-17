@@ -32,5 +32,8 @@ python3 -I tests/zap_painel.py || rc=1
 phase "2. Schemathesis contra a API viva (autenticado, entre organizações, sem MFA)"
 python3 -m pytest -p no:cacheprovider -q tests/schemathesis_live.py || rc=1
 
+phase "3. Playwright: XSS armazenado e fluxos de sessão num browser real"
+"${COMPOSE[@]}" --profile browser run --rm --no-deps lab-browser /opt/tests/browser_e2e.py || rc=1
+
 "${COMPOSE[@]}" logs --no-color api bff caddy lab-idp | tail -40
 exit "$rc"
