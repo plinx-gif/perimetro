@@ -39,7 +39,7 @@ def write_txt(value: str) -> None:
 
 
 # Dono dos ficheiros de chave montados em cada contentor do laboratório.
-TLS_OWNERS = {"idp": 10001, "site": 10004, "webhook": 10001}
+TLS_OWNERS = {"idp": 10001, "site": 10004, "webhook": 10001, "kms": 100}
 
 
 def _private_file(path: Path, data: bytes, uid: int) -> None:
@@ -90,6 +90,7 @@ def make_tls() -> None:
         ("idp", "idp.lab.invalid"),
         ("site", "perimetro.lab.invalid"),
         ("webhook", "recetor.lab.invalid"),
+        ("kms", "kms.lab.invalid"),  # OpenBao do laboratório (utilizador 100)
     ):
         key = ec.generate_private_key(ec.SECP256R1())
         cert = (

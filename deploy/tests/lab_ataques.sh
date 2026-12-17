@@ -14,7 +14,11 @@ nft delete table inet perimetro_scan 2>/dev/null || true
 nft -f nftables/scan-egress.nft
 bash lab/lab-nft.sh
 
-cleanup() { "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true; }
+cleanup() {
+  PERIMETRO_KMS_ADDR=https://kms.lab.invalid:8200 "${COMPOSE[@]}" -f compose.kms.yaml \
+    -f lab/compose.openbao.yaml down -v --remove-orphans >/dev/null 2>&1 || true
+  docker network rm perimetro-kms >/dev/null 2>&1 || true
+}
 [ -n "${KEEP_STACK:-}" ] || trap cleanup EXIT  # KEEP_STACK=1: depuração local
 
 "${COMPOSE[@]}" up -d --no-build
@@ -52,6 +56,11 @@ PY
 "${KC[@]}" logs --no-color lab-idp | tail -20
 # Volta ao IdP simulado (as fases seguintes usam tokens do JWKS do laboratório).
 "${COMPOSE[@]}" up -d --no-build
+for _ in $(seq 60); do curl -sf http://127.0.0.1:8000/healthz >/dev/null && break; sleep 1; done
+
+# Por último: a KEK passa para o KMS e não volta ao ficheiro nesta corrida.
+phase "5. KEK num OpenBao real (modo servidor, TLS), na stack completa"
+bash tests/kms_e2e.sh || rc=1
 
 "${COMPOSE[@]}" logs --no-color api bff caddy lab-idp | tail -40
 exit "$rc"
