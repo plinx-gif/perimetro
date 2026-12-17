@@ -61,6 +61,9 @@ for _ in $(seq 60); do curl -sf http://127.0.0.1:8000/healthz >/dev/null && brea
 phase "6. DNS rebinding de ponta a ponta (servidor DNS atacante real)"
 python3 -I tests/rebinding_e2e.py || rc=1
 "${COMPOSE[@]}" logs --no-color --no-log-prefix lab-rebind | tail -15
+# O caso 3 congela os workers com docker pause; um worker pode ficar preso no BLPOP
+# depois do unpause e o scan seguinte nunca fecha. Reiniciar deixa-os limpos.
+"${COMPOSE[@]}" restart worker-ports worker-web worker-vuln >/dev/null
 
 phase "7. Fugas de credenciais com o simulador da API do HIBP"
 bash tests/hibp_e2e.sh || rc=1
