@@ -149,6 +149,14 @@ class VerifyOut(StrictModel):
     result: VerificationStatus
 
 
+class RetestOut(StrictModel):
+    scan_id: uuid.UUID
+    estado: str  # estado do scan: queued, running, done, failed, cancelled
+    # em_curso | corrigido (a ferramenta voltou a ver o alvo e o achado não estava lá) |
+    # continua (voltou a ver o achado) | inconclusivo (alvo sem resposta ou passo falhado)
+    resultado: Literal["em_curso", "corrigido", "continua", "inconclusivo"]
+
+
 class FindingOut(StrictModel):
     id: uuid.UUID
     cve: str | None
@@ -157,6 +165,14 @@ class FindingOut(StrictModel):
     score: float
     confidence: str
     status: str
+    reteste: RetestOut | None = None
+
+
+class FindingDetailOut(FindingOut):
+    hostname: str | None
+    port: int | None
+    first_seen: datetime.datetime
+    last_seen: datetime.datetime
 
 
 class ControlOut(StrictModel):
@@ -280,6 +296,7 @@ class ScanOut(StrictModel):
     status: str
     reason: str
     hostnames: list[str]
+    retest_of: uuid.UUID | None = None
     steps: list[ScanStepOut] = []
 
 
@@ -420,6 +437,114 @@ def _scan_hostnames(raw: list[str], scope: str) -> list[str]:
             )
         out.append(name)
     return list(dict.fromkeys(out))
+
+
+def _enqueue_scan(  # noqa: PLR0913, PLR0917 - os campos do pedido e da auditoria
+    conn: Conn,
+    request: Request,
+    actor: Actor,
+    org_id: uuid.UUID,
+    domain_id: uuid.UUID,
+    hostnames: list[str],
+    retest_of: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    """Põe um scan na fila com o limite diário da organização. A unicidade de um scan
+    ativo por domínio fica para a BD (UniqueViolation, tratada por quem chama)."""
+    # Serializa os pedidos da organização (API e agendador): sem isto, pedidos
+    # simultâneos para domínios diferentes contavam abaixo do limite e passavam-no.
+    conn.execute(SCAN_QUOTA_LOCK, (scan_quota_key(org_id),))
+    recent = conn.execute(
+        "SELECT count(*) AS n FROM perimetro.scan_jobs "
+        "WHERE created_at > now() - interval '24 hours'"
+    ).fetchone()
+    if recent is not None and int(str(recent["n"])) >= MAX_SCANS_PER_DAY:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "limite diário de scans atingido")
+    row = conn.execute(
+        "INSERT INTO perimetro.scan_jobs (org_id, domain_id, requested_by, hostnames, retest_of) "
+        "VALUES (%s, %s, %s, %s, %s) "
+        "RETURNING id, domain_id, status, reason, hostnames, retest_of",
+        (org_id, domain_id, actor.user_id, hostnames, retest_of),
+    ).fetchone()
+    if row is None:  # pragma: no cover - o RETURNING devolve sempre a linha
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "erro interno")
+    return row
+
+
+# Último re-teste de cada achado e o que esse scan concluiu sobre ele (ADR 0038): o mesmo
+# LEFT JOIN LATERAL (alias "rt") nas duas consultas de achados. Fica repetido em texto
+# fixo de propósito: nenhuma consulta é montada a partir de pedaços.
+_FINDINGS_LIST = """
+SELECT f.id, f.cve, f.rule, f.tier, f.score, f.confidence, f.status, rt.*
+FROM perimetro.findings f
+LEFT JOIN LATERAL (
+    SELECT j.id AS rt_id, j.status AS rt_status,
+           (SELECT e.kind FROM perimetro.finding_events e
+            WHERE e.job_id = j.id AND e.finding_id = f.id) AS rt_event,
+           EXISTS (SELECT 1 FROM perimetro.finding_observations o
+                   WHERE o.job_id = j.id AND o.finding_id = f.id) AS rt_seen
+    FROM perimetro.scan_jobs j WHERE j.org_id = f.org_id AND j.retest_of = f.id
+    ORDER BY j.created_at DESC LIMIT 1
+) rt ON true
+ORDER BY f.tier, f.score DESC LIMIT %s
+"""
+
+
+def _retest_out(row: dict[str, Any]) -> RetestOut | None:
+    if row["rt_id"] is None:
+        return None
+    state = str(row["rt_status"])
+    result: Literal["em_curso", "corrigido", "continua", "inconclusivo"]
+    if row["rt_event"] == "corrigido":
+        result = "corrigido"
+    elif row["rt_seen"]:
+        result = "continua"
+    elif state in {"queued", "running"}:
+        result = "em_curso"
+    else:
+        result = "inconclusivo"
+    return RetestOut(scan_id=row["rt_id"], estado=state, resultado=result)
+
+
+def _finding_fields(model: type[BaseModel], row: dict[str, Any]) -> dict[str, Any]:
+    fields = {k: v for k, v in row.items() if k in model.model_fields}
+    return {**fields, "reteste": _retest_out(row)}
+
+
+# Nome e domínio de um achado: o do ativo (achado de serviço) ou o do próprio achado
+# (achado de domínio, ADR 0034).
+_FINDING_SUBJECT = """
+SELECT f.id, f.cve, f.rule, f.tier, f.score, f.confidence, f.status, f.first_seen,
+       f.last_seen, s.port, coalesce(a.hostname, f.hostname) AS hostname,
+       coalesce(a.domain_id, f.domain_id) AS domain_id, d.name AS domain, d.status AS dstatus,
+       rt.*
+FROM perimetro.findings f
+LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
+LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
+JOIN perimetro.domains d ON d.org_id = f.org_id AND d.id = coalesce(a.domain_id, f.domain_id)
+LEFT JOIN LATERAL (
+    SELECT j.id AS rt_id, j.status AS rt_status,
+           (SELECT e.kind FROM perimetro.finding_events e
+            WHERE e.job_id = j.id AND e.finding_id = f.id) AS rt_event,
+           EXISTS (SELECT 1 FROM perimetro.finding_observations o
+                   WHERE o.job_id = j.id AND o.finding_id = f.id) AS rt_seen
+    FROM perimetro.scan_jobs j WHERE j.org_id = f.org_id AND j.retest_of = f.id
+    ORDER BY j.created_at DESC LIMIT 1
+) rt ON true
+WHERE f.id = %s
+"""
+
+
+def _retest_hostnames(row: dict[str, Any]) -> list[str]:
+    """O nome do achado; para achados de domínio sem nome válido (SPF, DMARC), o próprio
+    domínio. As verificações de DNS correm sempre com o scan."""
+    scope = str(row["domain"])
+    host = row["hostname"]
+    if host is not None:
+        try:
+            return _scan_hostnames([str(host)], scope)
+        except HTTPException:
+            pass
+    return [scope]
 
 
 def _domain_out(row: dict[str, Any]) -> DomainOut:
@@ -575,29 +700,12 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
                 if domain["status"] != "verified":
                     raise HTTPException(status.HTTP_409_CONFLICT, "domínio não verificado")
                 hostnames = _scan_hostnames(body.hostnames, str(domain["name"]))
-                # Serializa os pedidos da organização (API e agendador): sem isto, pedidos
-                # simultâneos para domínios diferentes contavam abaixo do limite e passavam-no.
-                conn.execute(SCAN_QUOTA_LOCK, (scan_quota_key(org_id),))
-                recent = conn.execute(
-                    "SELECT count(*) AS n FROM perimetro.scan_jobs "
-                    "WHERE created_at > now() - interval '24 hours'"
-                ).fetchone()
-                if recent is not None and int(str(recent["n"])) >= MAX_SCANS_PER_DAY:
-                    raise HTTPException(
-                        status.HTTP_429_TOO_MANY_REQUESTS, "limite diário de scans atingido"
-                    )
-                row = conn.execute(
-                    "INSERT INTO perimetro.scan_jobs (org_id, domain_id, requested_by, hostnames) "
-                    "VALUES (%s, %s, %s, %s) RETURNING id, domain_id, status, reason, hostnames",
-                    (org_id, body.domain_id, actor.user_id, hostnames),
-                ).fetchone()
+                row = _enqueue_scan(conn, request, actor, org_id, body.domain_id, hostnames)
                 audit(conn, request, org_id, actor, "scan.create", str(domain["name"]))
         except psycopg.errors.UniqueViolation:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "já existe um scan ativo para este domínio"
             ) from None
-        if row is None:
-            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "erro interno")
         return ScanOut.model_validate(row)
 
     @app.get("/v1/orgs/{org_id}/alerts")
@@ -738,7 +846,8 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
     def list_scans(org_id: OrgId, actor: ActorDep, request: Request) -> list[ScanOut]:
         with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
             rows = conn.execute(
-                "SELECT id, domain_id, status, reason, hostnames FROM perimetro.scan_jobs "
+                "SELECT id, domain_id, status, reason, hostnames, retest_of "
+                "FROM perimetro.scan_jobs "
                 "ORDER BY created_at DESC LIMIT 100"
             ).fetchall()
         return [ScanOut.model_validate(r) for r in rows]
@@ -747,7 +856,8 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
     def get_scan(org_id: OrgId, scan_id: uuid.UUID, actor: ActorDep, request: Request) -> ScanOut:
         with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
             row = conn.execute(
-                "SELECT id, domain_id, status, reason, hostnames FROM perimetro.scan_jobs "
+                "SELECT id, domain_id, status, reason, hostnames, retest_of "
+                "FROM perimetro.scan_jobs "
                 "WHERE id = %s",
                 (scan_id,),
             ).fetchone()
@@ -810,11 +920,54 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
     ) -> list[FindingOut]:
         with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
             rows = conn.execute(
-                "SELECT id, cve, rule, tier, score, confidence, status FROM perimetro.findings "
-                "ORDER BY tier, score DESC LIMIT %s",
+                _FINDINGS_LIST,
                 (limit,),
             ).fetchall()
-        return [FindingOut.model_validate(r) for r in rows]
+        return [FindingOut.model_validate(_finding_fields(FindingOut, r)) for r in rows]
+
+    @app.get("/v1/orgs/{org_id}/findings/{finding_id}")
+    def get_finding(
+        org_id: OrgId, finding_id: uuid.UUID, actor: ActorDep, request: Request
+    ) -> FindingDetailOut:
+        with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
+            row = conn.execute(_FINDING_SUBJECT, (finding_id,)).fetchone()
+            if row is None:
+                raise _NOT_FOUND
+        return FindingDetailOut.model_validate(_finding_fields(FindingDetailOut, row))
+
+    @app.post(
+        "/v1/orgs/{org_id}/findings/{finding_id}/retest", status_code=status.HTTP_202_ACCEPTED
+    )
+    def retest_finding(
+        org_id: OrgId, finding_id: uuid.UUID, actor: ActorDep, request: Request
+    ) -> ScanOut:
+        """Re-testa um achado sem esperar pelo próximo scan (ADR 0038): um scan só ao nome
+        do achado, com as regras de qualquer scan, ligado ao achado."""
+        try:
+            with org_transaction(_services(request), actor, org_id, Role.ANALYST) as conn:
+                row = conn.execute(_FINDING_SUBJECT, (finding_id,)).fetchone()
+                if row is None:
+                    raise _NOT_FOUND
+                if row["dstatus"] != "verified":
+                    raise HTTPException(status.HTTP_409_CONFLICT, "domínio não verificado")
+                hostnames = _retest_hostnames(row)
+                job = _enqueue_scan(
+                    conn,
+                    request,
+                    actor,
+                    org_id,
+                    uuid.UUID(str(row["domain_id"])),
+                    hostnames,
+                    finding_id,
+                )
+                audit(
+                    conn, request, org_id, actor, "finding.retest", f"{finding_id} {hostnames[0]}"
+                )
+        except psycopg.errors.UniqueViolation:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "já existe um scan ativo para este domínio"
+            ) from None
+        return ScanOut.model_validate(job)
 
     @app.get("/v1/orgs/{org_id}/compliance")
     def compliance_summary(org_id: OrgId, actor: ActorDep, request: Request) -> list[ControlOut]:

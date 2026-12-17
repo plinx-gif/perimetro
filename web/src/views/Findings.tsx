@@ -1,7 +1,7 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 
-import { api, exportUrls, type Finding, type Organization } from "../api";
-import { useLoad } from "./useLoad";
+import { ApiError, api, exportUrls, type Finding, type Organization, type Retest } from "../api";
+import { errorMessage, useLoad } from "./useLoad";
 
 const TIERS = [
   { id: "P1", name: "Urgente" },
@@ -65,6 +65,13 @@ function Resumo({ findings }: { findings: Finding[] }) {
   );
 }
 
+const RESULTADO: Record<Retest["resultado"], string> = {
+  em_curso: "re-teste em curso",
+  corrigido: "re-teste: corrigido",
+  continua: "re-teste: continua",
+  inconclusivo: "re-teste inconclusivo",
+};
+
 interface Props {
   org: Organization;
   onUnauthorized: () => void;
@@ -74,6 +81,25 @@ export function Findings({ org, onUnauthorized }: Props) {
   const load = useCallback(() => api.findings(org.id), [org.id]);
   const { data, error, reload } = useLoad(load, onUnauthorized);
   const urls = exportUrls(org.id);
+  const canRetest = org.role === "analyst" || org.role === "admin";
+  const [message, setMessage] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  async function retest(f: Finding) {
+    setMessage(null);
+    setFailure(null);
+    try {
+      const scan = await api.retest(org.id, f.id);
+      setMessage(`Re-teste pedido para ${scan.hostnames.join(", ")}. O resultado aparece aqui quando o scan acabar.`);
+      reload();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setFailure(errorMessage(e));
+    }
+  }
 
   return (
     <section aria-labelledby="titulo-achados">
@@ -98,9 +124,10 @@ export function Findings({ org, onUnauthorized }: Props) {
           Recarregar
         </button>
       </div>
-      {error && (
+      {message && <p role="status">{message}</p>}
+      {(error ?? failure) && (
         <p className="erro" role="alert">
-          {error}
+          {error ?? failure}
         </p>
       )}
       <table>
@@ -111,6 +138,7 @@ export function Findings({ org, onUnauthorized }: Props) {
             <th>CVE ou regra</th>
             <th>Confiança</th>
             <th>Estado</th>
+            {canRetest && <th>Ações</th>}
           </tr>
         </thead>
         <tbody>
@@ -122,12 +150,27 @@ export function Findings({ org, onUnauthorized }: Props) {
               <td className="num mono">{decimal.format(f.score)}</td>
               <td className="mono">{f.cve ?? f.rule ?? "—"}</td>
               <td>{f.confidence}</td>
-              <td>{f.status.replace("_", " ")}</td>
+              <td>
+                {f.status.replace("_", " ")}
+                {f.reteste && <span className="discreto"> · {RESULTADO[f.reteste.resultado]}</span>}
+              </td>
+              {canRetest && (
+                <td>
+                  <button
+                    type="button"
+                    className="texto"
+                    disabled={f.reteste?.resultado === "em_curso"}
+                    onClick={() => void retest(f)}
+                  >
+                    Re-testar
+                  </button>
+                </td>
+              )}
             </tr>
           ))}
           {data?.length === 0 && (
             <tr>
-              <td colSpan={5}>Sem achados.</td>
+              <td colSpan={canRetest ? 6 : 5}>Sem achados.</td>
             </tr>
           )}
         </tbody>

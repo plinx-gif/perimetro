@@ -43,3 +43,4 @@ substitui-se por outra que a declare obsoleta.
 | [0035](0035-segredos-no-codigo-publico.md) | jsscan: chaves de API e source maps no JavaScript do próprio site, sem nunca guardar nem testar o segredo | Aceite |
 | [0036](0036-waf-cdn-e-origem-exposta.md) | WAF e CDN detetados pelo httpx e origem do site acessível sem eles | Aceite |
 | [0037](0037-iso-27001-e-nis2.md) | Cada achado ligado aos controlos da ISO 27001:2022 e às medidas do NIS2 (DL 125/2025), no CSV e na API | Aceite |
+| [0038](0038-reteste-de-um-achado.md) | Re-testar um achado só: um scan normal ao nome do achado, com o resultado ligado ao achado | Aceite |

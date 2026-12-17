@@ -13,6 +13,7 @@ estrito, bandit, Semgrep, CodeQL, gitleaks, pip-audit) e revisão de código.
 | 2 | Diferenças entre scans, agendamento, alertas, TLS e cabeçalhos, relatórios executivos, retenção e backups | v1.0 com SBOM e imagens assinadas | Feita (v1.0.0) |
 | 3 | Validação adversarial com ferramentas abertas e fecho de riscos residuais | v1.1 sem achados por rever e pacote para pentest externo | Feita (v1.1.0) |
 | 4 | Ver mais e melhor (nível 2): KEV e EPSS em produção, DNS e email, segredos expostos, proteção à frente do site, ISO 27001 e NIS2 | v1.2 com cada verificação provada no laboratório | Feita (v1.2.0) |
+| 5 | Operar como serviço (nível 3): re-teste de um achado, prazos e relatório mensal, domínios parecidos e credenciais vazadas, KEK num KMS, IPv6, assinatura sem chave e pentest externo | v1.3 com cada passo provado no laboratório | Em curso |
 
 ## Fase 2, passo a passo
 
@@ -60,6 +61,20 @@ do tráfego do cliente.
 | 4.3 | Segredos expostos: chaves em JavaScript, source maps e buckets públicos, sem nunca testar as chaves | Feito (ADR 0035). Ferramenta jsscan no worker de vulnerabilidades; buckets de terceiros ficam de fora (infraestrutura partilhada). Testes com servidor local, BD real e E2E com chave falsa no lab |
 | 4.4 | Proteção à frente do site: WAF e CDN detetados, origem acessível apesar do CDN | Feito (ADR 0036). httpx com -cdn e -hash; origem exposta inferida entre alvos do mesmo scan, sem pedidos novos. Testes puros, do parser e com BD real |
 | 4.5 | Cada regra ligada à ISO/IEC 27001:2022 (Anexo A) e ao NIS2 (DL 125/2025) no relatório | Feito (ADR 0037). Colunas iso27001 e nis2 no CSV, GET /v1/orgs/{org}/compliance e secção no relatório executivo |
+
+## Fase 5, passo a passo (nível 3)
+
+Objetivo: o que falta para operar o Perímetro para vários clientes com confiança. Mesma
+regra das fases anteriores: um passo, uma ADR, testes, CI e CodeQL verdes.
+
+| Passo | Conteúdo | Como se prova |
+| --- | --- | --- |
+| 5.1 | Re-testar um achado só: um scan ao nome do achado, com as regras de qualquer scan, e o resultado (corrigido, continua, inconclusivo) no achado e no painel | Feito (ADR 0038). Testes com BD real (papéis, IDOR, limite diário, domínio verificado) e do painel |
+| 5.2 | Prazos por prioridade visíveis (P1 3 dias, P2 7, P3 30, P4 90) e resumo mensal automático pelos canais de alerta | Testes com relógio controlado; resumo enviado ao recetor do laboratório |
+| 5.3 | Domínios parecidos registados (typosquatting, só DNS) e credenciais vazadas do domínio (Have I Been Pwned, só com chave do cliente) | Testes com DNS simulado e servidor HIBP falso; nada de pedidos à Internet no CI |
+| 5.4 | KEK fora do anfitrião: Vault Transit (cifra e decifra no Vault, a chave nunca sai), rotação sem reescrever as provas | Vault no laboratório; testes de rotação e de Vault indisponível |
+| 5.5 | IPv6 na zona de scan: resolução AAAA, política de rede e egress por família | Alvo IPv6 no laboratório; worker comprometido também em IPv6 |
+| 5.6 | Assinatura das imagens sem chave (Sigstore, Rekor) agora que o repositório é público; pacote de pentest externo atualizado | Verificação no workflow de release; docs/pentest.md |
 
 ## Rastreabilidade das 8 lacunas da revisão red team
 
