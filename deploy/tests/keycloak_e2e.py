@@ -73,8 +73,16 @@ def form_action(page: httpx.Response) -> str:
 
 
 def start(client: httpx.Client) -> str:
-    """/auth/login no BFF; devolve o URL de autorização do Keycloak."""
-    r = client.get(f"{SITE}/auth/login")
+    """/auth/login no BFF; devolve o URL de autorização do Keycloak.
+
+    As fases anteriores (ZAP, browser) gastam o limite de logins por IP do BFF; um 429
+    aqui é o limitador a funcionar, por isso espera o Retry-After e tenta de novo.
+    """
+    for _ in range(5):
+        r = client.get(f"{SITE}/auth/login")
+        if r.status_code != 429:
+            break
+        time.sleep(min(int(r.headers.get("retry-after", "5")), 60))
     return r.headers.get("location", "")
 
 
@@ -108,14 +116,25 @@ def login(client: httpx.Client, user: str) -> httpx.Response:
     return client.get(callback)
 
 
+def describe(r: httpx.Response) -> str:
+    """Resumo de uma resposta falhada (estado, destino e mensagem do Keycloak)."""
+    msg = re.search(r'kc-feedback-text">([^<]*)<|<title>([^<]*)<', r.text)
+    detail = next((g for g in msg.groups() if g), "") if msg else ""
+    return f"{r.status_code} {r.headers.get('location', '')[:80]} {detail.strip()[:80]}"
+
+
 def has_session(client: httpx.Client) -> bool:
     return bool(client.cookies.get(SESSION, domain="perimetro.lab.invalid"))
 
 
 def happy_and_mfa() -> None:
     with httpx.Client(follow_redirects=False, timeout=30) as c:
-        login(c, "admin-kc")
-        check(has_session(c), "admin-kc: palavra-passe + TOTP no Keycloak real -> sessão")
+        r = login(c, "admin-kc")
+        check(
+            has_session(c),
+            "admin-kc: palavra-passe + TOTP no Keycloak real -> sessão"
+            + ("" if has_session(c) else f" ({describe(r)})"),
+        )
         me = c.get(f"{SITE}/api/v1/me", headers=SAME)
         check(
             me.status_code == 200 and me.json().get("email") == "admin-kc@lab.invalid",

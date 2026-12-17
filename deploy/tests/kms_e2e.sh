@@ -78,7 +78,10 @@ check "migrate-kms: $before DEK locais passaram para o KMS ($in_kms em vault:v1,
   test "$local_left" = 0 -a "$in_kms" -ge "$before" -a "$before" -gt 0
 "${KMS[@]}" up -d --no-deps processor
 sleep 3
-python3 -I tests/kms_scan.py || fail "scan real com a KEK no KMS"
+if ! python3 -I tests/kms_scan.py; then
+  fail "scan real com a KEK no KMS"
+  "${KMS[@]}" logs --no-color --tail 30 orchestrator worker-vuln processor egress-controller || true
+fi
 check "processador embrulha e desembrulha DEK no KMS" probe "$ORG_A" "$ORG_A"
 out=$(probe "$ORG_A" "$ORG_B" || true)
 check "DEK da Lab A não abre com o contexto da Lab B (chave derivada): $out" grep -q KMS_FALHA <<<"$out"

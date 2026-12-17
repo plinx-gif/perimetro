@@ -84,7 +84,8 @@ def answer(query: bytes) -> bytes | None:
 
 def main() -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.bind(("0.0.0.0", 53))  # noqa: S104 - contentor do laboratório, rede própria
+    # Só na rede dns-upstream (IP fixo em compose.lab.yaml), de onde pergunta o unbound.
+    sock.bind((os.environ.get("REBIND_LISTEN", "172.31.247.53"), 53))
     print("DNS de rebinding pronto", flush=True)
     while True:
         data, peer = sock.recvfrom(512)
