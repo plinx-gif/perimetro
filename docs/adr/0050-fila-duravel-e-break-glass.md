@@ -36,7 +36,8 @@ operação:
    entre 2 e N. Coeficientes de `secrets`. Cada parte tem K, índice, impressão da KEK
    (8 hex de SHA-256 com prefixo de domínio) e um código de verificação para erros de
    cópia. A reconstrução recusa partes de conjuntos diferentes ou repetidas e confirma
-   a impressão antes de escrever a chave. Procedimento, distribuição e ensaio anual em
+   a impressão antes de escrever a chave, que vai direta para um ficheiro novo com 0400
+   e nunca para o terminal. Procedimento, distribuição e ensaio anual em
    docs/operacao.md. Com a KEK no KMS, o equivalente é o `init` do OpenBao com partilha
    das chaves de abertura.
 

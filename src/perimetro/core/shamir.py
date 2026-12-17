@@ -18,7 +18,7 @@ um por byte do segredo; a parte i é o valor dos polinómios em x = i. Coeficien
 Uso (num posto sem rede, ver docs/operacao.md):
 
     python -m perimetro.core.shamir partir --partes 5 --minimo 3 < kek.b64
-    python -m perimetro.core.shamir juntar < partes.txt > kek.b64
+    python -m perimetro.core.shamir juntar --saida kek.b64 < partes.txt
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import os
 import secrets
 import sys
 from dataclasses import dataclass
@@ -163,13 +164,22 @@ def _read_kek(text: str) -> bytes:
     return kek
 
 
+def _write_kek(path: str, kek: bytes) -> None:
+    """A KEK vai direta para um ficheiro novo só do dono (0400), como o ``kek.b64`` do
+    init_secrets; nunca para o terminal, onde ficaria no histórico e nos registos."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+    with os.fdopen(fd, "wb") as out:
+        out.write(base64.b64encode(kek) + b"\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m perimetro.core.shamir")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_split = sub.add_parser("partir", help="lê kek.b64 do stdin e escreve N partes")
     p_split.add_argument("--partes", type=int, required=True)
     p_split.add_argument("--minimo", type=int, required=True)
-    sub.add_parser("juntar", help="lê partes (uma por linha) e escreve kek.b64")
+    p_join = sub.add_parser("juntar", help="lê partes (uma por linha) e cria o ficheiro da KEK")
+    p_join.add_argument("--saida", required=True, help="ficheiro novo (criado com 0400)")
     args = parser.parse_args(argv)
     data = sys.stdin.read()
     try:
@@ -178,8 +188,11 @@ def main(argv: list[str] | None = None) -> int:
                 sys.stdout.write(share.text() + "\n")
         else:
             shares = [Share.parse(line) for line in data.splitlines() if line.strip()]
-            sys.stdout.write(base64.b64encode(combine(shares)).decode() + "\n")
-    except (ShareError, ValueError) as exc:
+            _write_kek(args.saida, combine(shares))
+            sys.stdout.write(
+                f"KEK reconstruída em {args.saida} (impressão {shares[0].fingerprint})\n"
+            )
+    except (ShareError, OSError, ValueError) as exc:
         sys.stderr.write(f"erro: {exc}\n")
         return 1
     return 0

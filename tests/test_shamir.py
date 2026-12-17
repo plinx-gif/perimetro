@@ -94,17 +94,21 @@ def test_cli_break_glass_drill(
     assert s.main(["partir", "--partes", "5", "--minimo", "3"]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 5
-    monkeypatch.setattr("sys.stdin", io.StringIO("\n".join([lines[4], "", lines[0], lines[2]])))
-    assert s.main(["juntar"]) == 0
-    rebuilt = capsys.readouterr().out
-    assert rebuilt.strip() == kek_b64
     path = tmp_path / f"kek-{uuid.uuid4().hex}.b64"
-    path.write_text(rebuilt)
-    path.chmod(0o400)
+    monkeypatch.setattr("sys.stdin", io.StringIO("\n".join([lines[4], "", lines[0], lines[2]])))
+    assert s.main(["juntar", "--saida", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert kek_b64 not in out and "impressão" in out  # a KEK nunca vai para o terminal
+    assert path.stat().st_mode & 0o777 == 0o400
+    assert path.read_text().strip() == kek_b64
     assert load_master_key("kek-1", path).key == base64.b64decode(kek_b64)
 
+    # Não escreve por cima de uma KEK existente.
+    monkeypatch.setattr("sys.stdin", io.StringIO("\n".join(lines[:3])))
+    assert s.main(["juntar", "--saida", str(path)]) == 1
+    assert "erro" in capsys.readouterr().err
     monkeypatch.setattr("sys.stdin", io.StringIO("\n".join(lines[:2])))
-    assert s.main(["juntar"]) == 1
+    assert s.main(["juntar", "--saida", str(tmp_path / "outra.b64")]) == 1
     assert "são precisas 3" in capsys.readouterr().err
     monkeypatch.setattr("sys.stdin", io.StringIO(base64.b64encode(b"curta").decode()))
     assert s.main(["partir", "--partes", "3", "--minimo", "2"]) == 1

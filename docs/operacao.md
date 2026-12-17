@@ -104,10 +104,10 @@ Exemplo para uma PME: 5 partes, mínimo 3. Uma para cada sócio ou responsável,
 cofre do banco, uma com o contabilista ou o advogado. Ninguém sozinho abre nada; a
 saída de duas pessoas não impede a recuperação.
 
-Partir (num posto sem rede, com a imagem da API, e apagar o terminal no fim):
+Partir (num posto sem rede, com a imagem perimetro-app; apagar o terminal no fim):
 
-    docker run --rm -i --network none --entrypoint python ghcr.io/plinx-gif/perimetro-api@<digest> \
-      -m perimetro.core.shamir partir --partes 5 --minimo 3 < /caminho/kek.b64
+    docker run --rm -i --network none ghcr.io/plinx-gif/perimetro-app@<digest> \
+      perimetro.core.shamir partir --partes 5 --minimo 3 < /caminho/kek.b64
 
 Cada linha é uma parte (`PERIMETRO-KEK-3-<índice>-<impressão>-<dados>-<verificação>`).
 Imprimir cada uma numa folha separada, entregar em mão e registar quem tem qual índice.
@@ -115,14 +115,15 @@ O código final apanha erros de cópia; a impressão diz a que KEK a parte perte
 
 Reconstituir (incidente, perda do anfitrião ou do cofre):
 
-    docker run --rm -i --network none --entrypoint python ghcr.io/plinx-gif/perimetro-api@<digest> \
-      -m perimetro.core.shamir juntar < partes.txt > kek.b64
-    chown 10001 kek.b64 && chmod 0400 kek.b64
+    mkdir recuperada && chown 10001 recuperada
+    docker run --rm -i --network none -v "$PWD/recuperada:/out" \
+      ghcr.io/plinx-gif/perimetro-app@<digest> perimetro.core.shamir juntar --saida /out/kek.b64 < partes.txt
 
-`partes.txt` tem K partes, uma por linha (maiúsculas, minúsculas e espaços servem). Se a
-KEK reconstruída não corresponder à impressão, o comando falha em vez de escrever uma
-chave errada. Depois de usar o break-glass, rodar a KEK (secção acima) e partir a nova:
-as partes antigas passaram por mais mãos.
+`partes.txt` tem K partes, uma por linha (maiúsculas, minúsculas e espaços servem). A KEK
+vai direta para um ficheiro novo com 0400 (nunca para o terminal) e o comando mostra só
+a impressão. Se a KEK reconstruída não corresponder à impressão, ou se o ficheiro já
+existir, o comando falha em vez de escrever. Depois de usar o break-glass, rodar a KEK
+(secção acima) e partir a nova: as partes antigas passaram por mais mãos.
 
 Ensaio: uma vez por ano, juntar K partes num posto sem rede e confirmar que a impressão
 coincide com a da KEK em uso (`python -m perimetro.core.shamir` falha se não coincidir).
