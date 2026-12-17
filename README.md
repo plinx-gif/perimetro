@@ -9,7 +9,7 @@ A ordem não depende só da nota CVSS. Primeiro vem o que já está a ser explor
 (catálogo KEV da CISA), depois a probabilidade de exploração (EPSS da FIRST) e só no fim
 a gravidade. Cada achado traz uma explicação curta do porquê da prioridade.
 
-> Estado: versão 1.0 (fases 1 e 2 concluídas). Use o Perímetro apenas em domínios seus
+> Estado: versão 1.2 (fases 1 a 4 concluídas). Use o Perímetro apenas em domínios seus
 > ou com autorização escrita do titular.
 
 ## Como funciona
@@ -31,6 +31,21 @@ a gravidade. Cada achado traz uma explicação curta do porquê da prioridade.
    executivo em PDF.
 7. Os scans podem ser agendados (diário, semanal ou mensal) e os problemas novos geram
    alertas por email ou webhook assinado.
+8. O serviço intel descarrega o KEV e o EPSS a cada 6 horas e reavalia o que já se
+   conhece, sem scan novo. Firewalls, VPN, Exchange e outro equipamento de borda
+   identificados nos scans são cruzados com o KEV pelo produto: quando a CISA acrescenta
+   uma CVE desse produto, o achado passa a P1 e o alerta sai no mesmo dia (ADR 0033).
+9. Em cada scan, o orquestrador lê também o DNS público do domínio: SPF, DMARC, DKIM,
+   MTA-STS, DNSSEC, CAA e CNAME esquecidos que permitem tomar um subdomínio. Ficam como
+   achados do domínio, com a correção concreta (ADR 0034).
+10. O jsscan lê o JavaScript e os source maps do próprio site à procura de chaves de API
+    (Stripe, AWS, GitHub, Slack e outras). O valor nunca sai do worker e nunca é testado
+    no fornecedor: o achado mostra só onde está e uma amostra (ADR 0035).
+11. Quando um site está atrás de um CDN ou WAF (Cloudflare, Sucuri, Imperva...) e outro
+    nome do domínio serve o mesmo site diretamente, a origem fica marcada como exposta:
+    quem lá chegar contorna a proteção (ADR 0036).
+12. Cada achado indica os controlos da ISO/IEC 27001:2022 (Anexo A) e as medidas do NIS2
+    (DL 125/2025) que põe em causa, no CSV, na API e no relatório executivo (ADR 0037).
 
 ## Segurança
 
@@ -87,7 +102,7 @@ src/perimetro/worker/        execução dos passos do plano
 src/perimetro/egress/        controlador de nftables da zona de scan
 src/perimetro/scanners/      comandos e parsers do nmap, httpx e nuclei
 src/perimetro/processor/     validação e gravação dos resultados
-src/perimetro/intel/         feeds KEV e EPSS e cálculo da prioridade
+src/perimetro/intel/         feeds KEV e EPSS, equipamento de borda, prioridade e reavaliação
 src/perimetro/reports/       exportação CSV e PDF
 web/                         painel React
 deploy/                      Compose, Dockerfiles, Caddy, nftables, laboratório e testes

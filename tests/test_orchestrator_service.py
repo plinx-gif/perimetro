@@ -144,7 +144,7 @@ def test_happy_path_signs_stores_and_dispatches(db: Database) -> None:
         for q in ("perimetro:q:ports", "perimetro:q:web", "perimetro:q:vuln")
         for v in broker.lists.get(q, [])
     ]
-    assert set(steps) == {m.Tool.NMAP, m.Tool.HTTPX, m.Tool.NUCLEI}
+    assert set(steps) == {m.Tool.NMAP, m.Tool.HTTPX, m.Tool.NUCLEI, m.Tool.JSSCAN}
 
 
 def test_txt_removed_fails_without_dispatch(db: Database) -> None:

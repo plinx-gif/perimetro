@@ -22,6 +22,8 @@ sleep 5
 
 rc=0
 python3 -I tests/api_e2e.py || rc=$?
+# Feeds KEV e EPSS nos contentores reais, papel próprio e isolamento (ADR 0033).
+bash tests/intel_e2e.sh || rc=1
 # Backup cifrado, reposição real, provas com a KEK e rotação da KEK (ADR 0020).
 bash tests/backup_restore.sh || rc=1
 # Os serviços parados pelo teste de backup voltam antes do ZAP.
@@ -65,5 +67,5 @@ else
   # No CI (GITHUB_ACTIONS chega pelo sudo env) a auditoria é obrigatória.
   [ -z "${GITHUB_ACTIONS:-}" ] || rc=1
 fi
-"${COMPOSE[@]}" logs --no-color db-init api bff caddy lab-idp orchestrator processor egress-controller | tail -60
+"${COMPOSE[@]}" logs --no-color db-init api bff caddy lab-idp orchestrator processor intel egress-controller | tail -60
 exit "$rc"

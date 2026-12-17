@@ -12,6 +12,7 @@ estrito, bandit, Semgrep, CodeQL, gitleaks, pip-audit) e revisão de código.
 | 1d | Ferramentas nos workers (versões e digests fixos), laboratório Docker, processador, stack completa no Compose, exportação CSV e PDF sem rede, BFF com OIDC e PKCE, painel React, Caddy com TLS | ZAP passivo ao painel e ativo e autenticado à API sem avisos por rever; login, CSRF e IDOR testados ponta a ponta | Feita |
 | 2 | Diferenças entre scans, agendamento, alertas, TLS e cabeçalhos, relatórios executivos, retenção e backups | v1.0 com SBOM e imagens assinadas | Feita (v1.0.0) |
 | 3 | Validação adversarial com ferramentas abertas e fecho de riscos residuais | v1.1 sem achados por rever e pacote para pentest externo | Feita (v1.1.0) |
+| 4 | Ver mais e melhor (nível 2): KEV e EPSS em produção, DNS e email, segredos expostos, proteção à frente do site, ISO 27001 e NIS2 | v1.2 com cada verificação provada no laboratório | Feita (v1.2.0) |
 
 ## Fase 2, passo a passo
 
@@ -45,6 +46,20 @@ fechar. Não substitui um pentest feito por terceiros (passo 3.6).
 | 3.5 | Riscos residuais: limite de pedidos por IP e por sessão no BFF; gVisor (runsc) como runtime opcional dos workers | Feito. Limite de pedidos (ADR 0028), com 429 provado no E2E; gVisor opcional (ADR 0029), worker comprometido 43/43 também com runsc no CI |
 | 3.6 | Pacote para pentest externo: âmbito, regras de envolvimento, laboratório e contas de teste | Feito: `docs/pentest.md`, `deploy/lab/pentest.sh` (laboratório com login real no browser, contas admin, analyst, viewer, outra organização e sem MFA) e `db.cli add-member` |
 | 3.7 | Versão 1.1 com tudo o que saiu desta fase | Revisão de fecho feita (modelo de ameaças, ASVS, README, notas em `docs/releases/v1.1.0.md`); Release assinada e verificada pelo workflow `release` |
+
+## Fase 4, passo a passo (nível 2)
+
+Objetivo: o Perímetro já se defende bem; agora tem de ver mais nos clientes. Tudo
+continua dentro do que é uma ferramenta EASM: observar e avaliar, nunca ficar no caminho
+do tráfego do cliente.
+
+| Passo | Conteúdo | Como se prova |
+| --- | --- | --- |
+| 4.1 | KEV e EPSS em produção (serviço intel, papel próprio na BD), equipamento de borda cruzado com o KEV pelo produto, reavaliação sem scan e alerta no próprio dia | Feito (ADR 0033). Testes com PostgreSQL real (permissões, P1 e alerta sem scan, decisões de pessoas respeitadas) e E2E nos contentores reais |
+| 4.2 | DNS e email: SPF, DMARC, DKIM (seletores conhecidos), MTA-STS, DNSSEC, CAA e subdomain takeover | Feito (ADR 0034). Testes com respostas DNS simuladas e com PostgreSQL real (novo, corrigido, reaberto, timeout não fecha) e E2E com o resolver do lab |
+| 4.3 | Segredos expostos: chaves em JavaScript, source maps e buckets públicos, sem nunca testar as chaves | Feito (ADR 0035). Ferramenta jsscan no worker de vulnerabilidades; buckets de terceiros ficam de fora (infraestrutura partilhada). Testes com servidor local, BD real e E2E com chave falsa no lab |
+| 4.4 | Proteção à frente do site: WAF e CDN detetados, origem acessível apesar do CDN | Feito (ADR 0036). httpx com -cdn e -hash; origem exposta inferida entre alvos do mesmo scan, sem pedidos novos. Testes puros, do parser e com BD real |
+| 4.5 | Cada regra ligada à ISO/IEC 27001:2022 (Anexo A) e ao NIS2 (DL 125/2025) no relatório | Feito (ADR 0037). Colunas iso27001 e nis2 no CSV, GET /v1/orgs/{org}/compliance e secção no relatório executivo |
 
 ## Rastreabilidade das 8 lacunas da revisão red team
 

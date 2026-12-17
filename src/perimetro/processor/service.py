@@ -24,6 +24,7 @@ from perimetro.core.logs import setup_logging
 from perimetro.core.manifest import Keyring
 from perimetro.core.queue import RESULTS_QUEUE, ResultMessage, decode
 from perimetro.db.session import Database
+from perimetro.intel.store import DbIntel
 from perimetro.processor.process import Intel, NoIntel, process_result
 from perimetro.worker.service import connect
 
@@ -99,13 +100,17 @@ def main() -> None:  # pragma: no cover - processo de longa duração, testado n
     if previous:  # só durante uma rotação da KEK (ADR 0020)
         old = load_master_key(os.environ["PERIMETRO_KEK_PREVIOUS_ID"], Path(previous))
         master = replace(master, previous=old)
-    db = Database(db_dsn(), max_size=2)
+    # 3 ligações: a transação do tenant e a leitura dos feeds (KEV, EPSS) ao mesmo tempo.
+    db = Database(db_dsn(), max_size=3)
     db.open()  # recusa arrancar se o papel ou o esquema violarem a ADR 0005
+    # Feeds KEV e EPSS carregados pelo serviço intel (ADR 0033). Sem eles na BD, a
+    # prioridade usa só CVSS e regras, como antes.
+    intel = DbIntel(db.identity)
     log.info("processador pronto")
     while True:
         item = client.blpop([RESULTS_QUEUE], timeout=30)
         if item is not None:
-            handle_message(db, keyring, master, item[1])
+            handle_message(db, keyring, master, item[1], intel=intel)
 
 
 if __name__ == "__main__":  # pragma: no cover

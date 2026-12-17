@@ -24,6 +24,15 @@ class Exposure(StrEnum):
 
 EXPOSURE_WEIGHT = {Exposure.ADMIN: 1.0, Exposure.WEB: 0.6, Exposure.OTHER: 0.3}
 
+ADMIN_PORTS = frozenset({22, 23, 3389, 5900, 5985, 5986, 8443, 9090, 10000})
+WEB_PORTS = frozenset({80, 443, 8000, 8008, 8080, 8888})
+
+
+def exposure_for_port(port: int) -> Exposure:
+    if port in ADMIN_PORTS:
+        return Exposure.ADMIN
+    return Exposure.WEB if port in WEB_PORTS else Exposure.OTHER
+
 
 class Confidence(StrEnum):
     POTENTIAL = "potencial"  # só versão aproximada num banner

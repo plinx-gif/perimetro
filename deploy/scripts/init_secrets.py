@@ -32,6 +32,7 @@ SERVICE_GID = {
     "postgres_owner.txt": 10001,
     "postgres_app.txt": 10001,
     "postgres_bff.txt": 10001,
+    "postgres_intel.txt": 10001,  # serviço intel (feeds KEV e EPSS) e db-init
     "bff_key.b64": 10001,  # só montado no BFF
     "oidc_client_secret.txt": 10001,  # BFF (e o IdP do laboratório)
     "signing-orq-1.pem": 10001,  # só montado no orquestrador
@@ -79,7 +80,13 @@ def _share_with_service(path: Path) -> None:
 
 def main(target: Path) -> None:
     target.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for name in ("postgres_admin", "postgres_owner", "postgres_app", "postgres_bff"):
+    for name in (
+        "postgres_admin",
+        "postgres_owner",
+        "postgres_app",
+        "postgres_bff",
+        "postgres_intel",
+    ):
         _write(target / f"{name}.txt", secrets.token_urlsafe(32).encode())
     _write(target / "kek.b64", base64.b64encode(secrets.token_bytes(32)))
     _write(target / "bff_key.b64", base64.b64encode(secrets.token_bytes(32)))

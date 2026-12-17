@@ -18,6 +18,7 @@ from typing import Any
 
 from perimetro.core.sanitize import clean_text
 from perimetro.db.session import Conn
+from perimetro.reports.compliance import summarize
 from perimetro.reports.pdf import (
     A4_PORTRAIT,
     CONFIDENTIAL_NOTE,
@@ -58,15 +59,45 @@ RULE_ACTIONS = {
     "http-hsts-em-falta": "Ativar HSTS (Strict-Transport-Security com max-age de pelo "
     "menos 180 dias)",
     "http-csp-em-falta": "Definir uma Content-Security-Policy no site",
+    # Equipamento de borda com entradas no KEV (ADR 0033).
+    "produto_borda_kev": "Confirmar a versão do equipamento de borda e aplicar as correções "
+    "do fabricante: tem vulnerabilidades exploradas ativamente",
+    # DNS e email (ADR 0034).
+    "dns-subdominio-takeover": "Apagar o CNAME pendente ou recriar o recurso na conta da "
+    "empresa: o subdomínio pode ser tomado por terceiros",
+    "dns-cname-dominio-livre": "Apagar o CNAME que aponta para um domínio por registar",
+    "dns-cname-pendente": "Apagar CNAME que apontam para nomes que já não existem",
+    "dns-dmarc-em-falta": "Publicar DMARC (p=quarantine, depois p=reject) para travar emails "
+    "falsos com o domínio da empresa",
+    "dns-dmarc-sem-protecao": "Passar o DMARC de p=none para p=quarantine e depois p=reject",
+    "dns-dmarc-parcial": "Aplicar o DMARC a todos os emails (pct=100)",
+    "dns-dmarc-sem-relatorios": "Pedir relatórios DMARC (rua) para ver quem envia email pelo "
+    "domínio",
+    "dns-spf-em-falta": "Publicar SPF com os servidores que enviam email pelo domínio",
+    "dns-spf-varios-registos": "Juntar os registos SPF num só",
+    "dns-spf-permissivo": "Terminar o SPF em -all em vez de +all ou ?all",
+    "dns-spf-sem-all": "Acrescentar -all no fim do SPF",
+    "dns-spf-demasiadas-consultas": "Reduzir o SPF a 10 consultas DNS ou menos",
+    "dns-dkim-nao-encontrado": "Confirmar que o DKIM está ativo no fornecedor de email",
+    "dns-mta-sts-em-falta": "Publicar MTA-STS e TLS-RPT para obrigar a entrega de email com TLS",
+    "dns-dnssec-inativo": "Ativar o DNSSEC no fornecedor de DNS",
+    "dns-caa-em-falta": "Publicar CAA com as autoridades de certificação usadas",
+    # Código público do site (ADR 0035) e proteção à frente do site (ADR 0036).
+    "source-map-exposto": "Deixar de publicar os source maps (.map) em produção",
+    "origem-exposta": "Fechar a origem do site a tudo o que não seja o CDN/WAF e mudar o IP "
+    "se já foi público",
 }
 
 _OPEN_QUERY = """
-SELECT f.tier, f.score, f.cve, f.rule, f.kev_version, a.hostname, s.port, s.product
+SELECT f.tier, f.score, f.cve, f.rule, f.kev_version,
+       coalesce(a.hostname, f.hostname, dm.name) AS hostname, s.port,
+       coalesce(s.product, '') AS product
 FROM perimetro.findings f
-JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
-JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
+LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
+LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
+LEFT JOIN perimetro.domains dm ON dm.org_id = f.org_id AND dm.id = f.domain_id
 WHERE f.status IN ('aberto', 'reaberto')
-ORDER BY f.tier, f.score DESC, a.hostname, s.port, f.id
+ORDER BY f.tier, f.score DESC, 6, s.port NULLS FIRST, f.id
 LIMIT %s
 """
 
@@ -99,7 +130,7 @@ class OpenFinding:
     rule: str | None
     kev: bool
     hostname: str
-    port: int
+    port: int | None  # None: achado do domínio (DNS e email)
     product: str
 
 
@@ -145,7 +176,7 @@ def _open(r: dict[str, Any]) -> OpenFinding:
         rule=r["rule"],
         kev=r["kev_version"] is not None,
         hostname=str(r["hostname"]),
-        port=_int(r["port"]),
+        port=None if r["port"] is None else _int(r["port"]),
         product=str(r["product"] or ""),
     )
 
@@ -194,6 +225,11 @@ def action_text(f: OpenFinding) -> str:
         )
         return f"{what} ({f.cve})"
     rule = clean_text(f.rule or "", 80)
+    if rule.startswith("segredo-"):  # jsscan (ADR 0035): um tipo por fornecedor
+        return (
+            "Revogar a chave exposta no código público do site, criar uma nova e usá-la "
+            "só no servidor"
+        )
     return RULE_ACTIONS.get(rule, f"Rever e corrigir: {rule or 'achado sem regra'}")
 
 
@@ -208,7 +244,7 @@ def top_actions(findings: Sequence[OpenFinding], limit: int = TOP_ACTIONS) -> li
         if act is None:
             act = groups[key] = Action(f.tier, f.score, f.kev, action_text(f))
         act.findings += 1
-        host = f"{f.hostname}:{f.port}"
+        host = f.hostname if f.port is None else f"{f.hostname}:{f.port}"
         if host not in act.hosts:
             act.hosts.append(host)
         if (f.tier, -f.score) < (act.tier, -act.score):
@@ -319,6 +355,54 @@ def _evolution(page: Canvas, scans: Sequence[ScanSummary]) -> None:
     page.y = zero - down * unit - 46
 
 
+CONTROLS_SHOWN = 10
+
+
+def _controls(page: Canvas, findings: Sequence[OpenFinding]) -> None:
+    """Controlos da ISO 27001:2022 e medidas do NIS2 postos em causa (ADR 0037), do mais
+    urgente para o menos urgente. Uma linha por controlo: prioridade mais alta, número,
+    nome e quantos problemas em aberto lhe tocam."""
+    found = summarize([(f.cve, f.rule, f.kev, f.tier) for f in findings])
+    if not found:
+        page.paragraph("Nenhum controlo posto em causa pelos problemas em aberto.")
+        return
+    col_ref = page.margin + 44
+    col_text = page.margin + 132
+    width = page.right - col_text - 60
+    page.add(Rule(page.margin, page.y, page.right, page.y, 0.4, "linha-clara"))
+    for s in found[:CONTROLS_SHOWN]:
+        lines = wrap(s.title, "F1", 8.5, width)
+        page.space(12 * len(lines) + 12)
+        top = page.y - 11
+        page.tier_marker(page.margin, top, s.worst_tier, 8)
+        ref = "ISO" if s.framework == "ISO 27001" else "NIS2"
+        page.add(Text("F2", 8.5, col_ref, top, f"{ref} {s.control}", color="tinta"))
+        y = top
+        for line in lines:
+            page.add(Text("F1", 8.5, col_text, y, line, color="texto"))
+            y -= 12
+        n = f"{s.open_findings} problema{'s' if s.open_findings != 1 else ''}"
+        page.add(Text("F1", 7.5, page.right - text_width(n, "F1", 7.5), top, n, color="meta"))
+        page.y = y - 4
+        page.add(Rule(page.margin, page.y, page.right, page.y, 0.4, "linha-clara"))
+    if len(found) > CONTROLS_SHOWN:
+        page.gap(4)
+        page.paragraph(
+            f"E mais {len(found) - CONTROLS_SHOWN} controlos. A lista completa está na API "
+            "(/compliance) e nas colunas iso27001 e nis2 do CSV.",
+            size=8.5,
+            color="meta",
+        )
+    page.gap(4)
+    page.paragraph(
+        "NIS2: medidas do artigo 21.º, n.º 2, da Diretiva (UE) 2022/2555, transposta pelo "
+        "Decreto-Lei n.º 125/2025. Indica o que cada problema põe em causa; não é uma "
+        "declaração de conformidade, que exige uma auditoria ao sistema de gestão.",
+        size=8.5,
+        color="meta",
+    )
+
+
 def _glossary(page: Canvas) -> None:
     meaning = {
         "P1": "Tratar já, no máximo esta semana.",
@@ -392,6 +476,9 @@ def _layout(report: Executive) -> list[list[Item]]:
         page.paragraph("Ainda não há scans terminados.")
     else:
         _evolution(page, report.scans)
+
+    page.section("ISO 27001 e NIS2")
+    _controls(page, report.open_findings)
 
     page.section("Como ler este relatório")
     _glossary(page)

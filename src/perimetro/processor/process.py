@@ -13,6 +13,8 @@ O worker é tratado como não confiável (pode estar comprometido). Regras:
    rejeita o passo sem gravar nada dele.
 5. Provas dos achados cifradas com a chave do tenant (ADR 0008); valores extraídos já
    vêm truncados do parser.
+6. Produto de borda identificado pelo nmap ou pelo httpx e presente no KEV dá um achado
+   ``produto_borda_kev`` com confiança ``potencial`` (ADR 0033).
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ import logging
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Protocol
 
 import psycopg
@@ -36,37 +38,42 @@ from perimetro.core.errors import ManifestError, ScanOutputError
 from perimetro.core.queue import OutcomeMessage, ResultMessage
 from perimetro.db.keys import tenant_cipher
 from perimetro.db.session import Conn, Database
+from perimetro.intel import edge
+from perimetro.intel.edge import KevRecord
 from perimetro.intel.scoring import (
     Confidence,
-    Exposure,
     FindingInput,
     NonCveRule,
     Priority,
+    exposure_for_port,
     prioritize,
 )
-from perimetro.scanners.jsonl_parsers import NucleiMatch, parse_httpx, parse_nuclei
+from perimetro.intel.store import CveIntel
+from perimetro.scanners import protection
+from perimetro.scanners import secrets as js_secrets
+from perimetro.scanners.jsonl_parsers import (
+    ExposedSecret,
+    ExposedSourceMap,
+    NucleiMatch,
+    parse_httpx,
+    parse_jsscan,
+    parse_nuclei,
+)
 from perimetro.scanners.nmap_parser import parse_nmap_xml
 from perimetro.scanners.web_checks import WebIssue, evaluate
 
 log = logging.getLogger("perimetro.processor")
 
-ADMIN_PORTS = frozenset({22, 23, 3389, 5900, 5985, 5986, 8443, 9090, 10000})
-WEB_PORTS = frozenset({80, 443, 8000, 8008, 8080, 8888})
 SENSITIVE_TAGS = frozenset({"config", "git", "env", "backup", "logs", "dump", "keys"})
 
 
-@dataclass(frozen=True, slots=True)
-class CveIntel:
-    in_kev: bool = False
-    kev_date_added: str | None = None
-    kev_ransomware: bool = False
-    kev_version: str | None = None
-    epss: float | None = None
-    epss_date: date | None = None
+__all__ = ["CveIntel", "Intel", "NoIntel", "Processed", "process_result"]
 
 
 class Intel(Protocol):
     def lookup(self, cve: str) -> CveIntel | None: ...
+
+    def kev_snapshot(self) -> tuple[str | None, tuple[KevRecord, ...]]: ...
 
 
 class NoIntel:
@@ -74,6 +81,9 @@ class NoIntel:
 
     def lookup(self, cve: str) -> CveIntel | None:
         return None
+
+    def kev_snapshot(self) -> tuple[str | None, tuple[KevRecord, ...]]:
+        return None, ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,10 +154,7 @@ def _stdout(outcome: OutcomeMessage) -> bytes:
         raise ScanOutputError("stdout não está em base64") from exc
 
 
-def _exposure(port: int) -> Exposure:
-    if port in ADMIN_PORTS:
-        return Exposure.ADMIN
-    return Exposure.WEB if port in WEB_PORTS else Exposure.OTHER
+_exposure = exposure_for_port
 
 
 def _rule(match: NucleiMatch) -> NonCveRule:
@@ -185,6 +192,15 @@ class _Writer:
         self.conn, self.org, self.job, self.domain_id, self.intel = conn, org, job, domain_id, intel
         self.services = 0
         self.findings: list[tuple[uuid.UUID, bytes]] = []
+        self._kev: tuple[str | None, tuple[KevRecord, ...]] | None = None
+        self.today = datetime.now(UTC).date()
+        # Respostas do httpx de todos os alvos do passo: a origem exposta compara-as.
+        self.web_seen: list[tuple[m.Target, uuid.UUID, protection.Seen]] = []
+
+    def kev(self) -> tuple[str | None, tuple[KevRecord, ...]]:
+        if self._kev is None:
+            self._kev = self.intel.kev_snapshot()
+        return self._kev
 
     def asset(self, target: m.Target) -> uuid.UUID:
         row = self.conn.execute(
@@ -248,6 +264,94 @@ class _Writer:
             service_id, key, cve, match.template_id, priority, intel, match.cvss_score, evidence
         )
 
+    def edge_product(
+        self,
+        target: m.Target,
+        service_id: uuid.UUID,
+        port: int,
+        text: str,
+        source_tool: str,
+    ) -> None:
+        """Produto de borda com entradas no KEV (ADR 0033). Sem provas: o produto e a
+        versão já estão no serviço e as CVE vão na justificação."""
+        version, kev = self.kev()
+        found = edge.match(text, kev)
+        if found is None or version is None:
+            return
+        priority = edge.prioritize_edge(found, self.today)
+        dedup = edge.dedup_key(self.org, target.hostname, target.ip, port, found.product.key)
+        self._upsert(
+            service_id,
+            dedup,
+            None,
+            edge.RULE,
+            priority,
+            CveIntel(kev_version=version),
+            None,
+            source_tool,
+            Confidence.POTENTIAL,
+        )
+
+    def js_exposure(
+        self, target: m.Target, asset: uuid.UUID, item: ExposedSecret | ExposedSourceMap
+    ) -> None:
+        """Segredo ou source map servidos pelo próprio site (ADR 0035). As provas são só
+        o caminho e a amostra mascarada: o valor do segredo nunca chega aqui."""
+        service_id = self.service(asset, item.port, authoritative=False)
+        if isinstance(item, ExposedSecret):
+            rule = f"segredo-{item.rule}"
+            tier, why = js_secrets.secret_priority(item.rule, item.path, item.sample)
+            ident = item.fingerprint
+            evidence: dict[str, object] = {
+                "verificacao": rule,
+                "caminho": item.path,
+                "amostra": item.sample,
+                "impressao": item.fingerprint,
+            }
+        else:
+            rule = "source-map-exposto"
+            tier, why = js_secrets.sourcemap_priority(item.path, item.sources, item.has_code)
+            ident = item.path
+            evidence = {
+                "verificacao": rule,
+                "caminho": item.path,
+                "ficheiros": item.sources,
+                "codigo_fonte": item.has_code,
+            }
+        priority = Priority(
+            tier, js_secrets.SCORE[tier], js_secrets.DEADLINE[tier], tier == "P1", why
+        )
+        key = (self.org, target.hostname, target.ip, item.port, rule, ident, "jsscan")
+        self._store(service_id, key, None, rule, priority, CveIntel(), None, evidence, "jsscan")
+
+    def exposed_origins(self) -> None:
+        """Origem acessível sem o CDN/WAF do mesmo site (ADR 0036)."""
+        where = {(s.hostname, s.obs.ip, s.obs.port): (t, a) for t, a, s in self.web_seen}
+        for found in protection.exposed_origins(s for _, _, s in self.web_seen):
+            origin = found.origin
+            target, asset = where[(origin.hostname, origin.obs.ip, origin.obs.port)]
+            service_id = self.service(asset, origin.obs.port, authoritative=False)
+            priority = Priority(
+                protection.TIER,
+                protection.SCORE,
+                protection.DEADLINE_DAYS,
+                True,  # pede confirmação
+                protection.rationale(found),
+            )
+            key = (self.org, target.hostname, target.ip, origin.obs.port, protection.RULE, "httpx")
+            dedup = hashlib.sha256("|".join(map(str, key)).encode()).hexdigest()
+            self._upsert(
+                service_id,
+                dedup,
+                None,
+                protection.RULE,
+                priority,
+                CveIntel(),
+                None,
+                "httpx",
+                Confidence.POTENTIAL,
+            )
+
     def web_issue(self, target: m.Target, asset: uuid.UUID, port: int, issue: WebIssue) -> None:
         """Achado de TLS ou cabeçalhos HTTP, produzido pelo httpx."""
         service_id = self.service(asset, port)
@@ -279,6 +383,23 @@ class _Writer:
         source_tool: str = "nuclei",
     ) -> None:
         dedup = hashlib.sha256("|".join(map(str, key)).encode()).hexdigest()
+        finding_id = self._upsert(
+            service_id, dedup, cve, rule, priority, intel, cvss, source_tool, Confidence.VALIDATED
+        )
+        self.findings.append((finding_id, json.dumps(evidence, ensure_ascii=False).encode()))
+
+    def _upsert(  # noqa: PLR0913, PLR0917
+        self,
+        service_id: uuid.UUID,
+        dedup: str,
+        cve: str | None,
+        rule: str,
+        priority: Priority,
+        intel: CveIntel,
+        cvss: float | None,
+        source_tool: str,
+        confidence: Confidence,
+    ) -> uuid.UUID:
         before = self.conn.execute(
             "SELECT status FROM perimetro.findings WHERE org_id = %s AND dedup_key = %s FOR UPDATE",
             (self.org, dedup),
@@ -286,11 +407,12 @@ class _Writer:
         row = self.conn.execute(
             "INSERT INTO perimetro.findings (org_id, service_id, dedup_key, cve, rule, "
             "confidence, tier, score, rationale, epss, epss_date, cvss, cvss_version, "
-            "kev_version, source_tool) VALUES (%s, %s, %s, %s, %s, 'validado', %s, %s, %s, "
+            "kev_version, source_tool) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, "
             "%s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, dedup_key) DO UPDATE SET "
             "last_seen = now(), "
             "tier = EXCLUDED.tier, score = EXCLUDED.score, rationale = EXCLUDED.rationale, "
             "epss = EXCLUDED.epss, epss_date = EXCLUDED.epss_date, "
+            "kev_version = EXCLUDED.kev_version, "
             "status = CASE WHEN findings.status = 'corrigido' THEN 'reaberto' "
             "ELSE findings.status END RETURNING id",
             (
@@ -299,6 +421,7 @@ class _Writer:
                 dedup,
                 cve,
                 rule,
+                confidence.value,
                 priority.tier,
                 priority.score,
                 json.dumps(list(priority.rationale)),
@@ -312,7 +435,7 @@ class _Writer:
         ).fetchone()
         finding_id = _returned_id(row)
         self._observe(finding_id, None if before is None else str(before["status"]))
-        self.findings.append((finding_id, json.dumps(evidence, ensure_ascii=False).encode()))
+        return finding_id
 
     def _observe(self, finding_id: uuid.UUID, previous: str | None) -> None:
         """Regista que o achado foi visto neste scan e o que mudou em relação ao anterior."""
@@ -335,7 +458,7 @@ def _apply(writer: _Writer, tool: m.Tool, target: m.Target, raw: bytes) -> None:
     if tool is m.Tool.NMAP:
         for svc in parse_nmap_xml(raw, frozenset({target.ip})):
             if svc.state == "open" and svc.protocol == "tcp":
-                writer.service(
+                service_id = writer.service(
                     asset,
                     svc.port,
                     service=svc.service,
@@ -343,18 +466,26 @@ def _apply(writer: _Writer, tool: m.Tool, target: m.Target, raw: bytes) -> None:
                     version=svc.version,
                     cpes=svc.cpes,
                 )
+                text = edge.service_text(svc.product, svc.version, svc.cpes)
+                writer.edge_product(target, service_id, svc.port, text, "nmap")
     elif tool is m.Tool.HTTPX:
         now = datetime.now(UTC)
         for obs in parse_httpx(raw, target.ip):
-            writer.service(
+            service_id = writer.service(
                 asset, obs.port, service=obs.scheme, product=obs.webserver, authoritative=False
             )
+            text = edge.service_text(obs.webserver, obs.title, obs.technologies)
+            writer.edge_product(target, service_id, obs.port, text, "httpx")
             for issue in evaluate(obs, target.hostname, now):
                 writer.web_issue(target, asset, obs.port, issue)
+            writer.web_seen.append((target, asset, protection.Seen(target.hostname, obs)))
     elif tool is m.Tool.NUCLEI:
         for match in parse_nuclei(raw, target.ip):
             if match.severity != "info":  # informativos não são achados
                 writer.finding(target, asset, match)
+    elif tool is m.Tool.JSSCAN:
+        for item in parse_jsscan(raw):
+            writer.js_exposure(target, asset, item)
     else:  # pragma: no cover - o plano só traz ferramentas suportadas
         raise _RejectedError(f"ferramenta sem processador: {tool.value}")
 
@@ -508,6 +639,8 @@ def _process(  # noqa: PLR0913, PLR0917
                         "VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
                         (org, job, message.tool.value, target.hostname, target.ip),
                     )
+            if message.tool is m.Tool.HTTPX:
+                writer.exposed_origins()
             if writer.findings:
                 cipher = tenant_cipher(conn, master, org)
                 for finding_id, evidence in writer.findings:

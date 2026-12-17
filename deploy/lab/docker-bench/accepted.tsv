@@ -12,6 +12,7 @@
 5.27	deploy-orchestrator-1	Consumidor de fila sem porta: ver acima.
 5.27	deploy-processor-1	Consumidor de fila sem porta: ver acima.
 5.27	deploy-notifier-1	Consumidor de fila sem porta: um alerta não enviado fica registado na auditoria.
+5.27	deploy-intel-1	Serviço periódico sem porta (KEV e EPSS a cada 6 h): a versão e a data de cada feed ficam na BD e um feed parado vê-se pela idade (ADR 0033).
 5.27	deploy-worker-ports-1	Worker sem porta, recriado a cada 50 tarefas; um passo parado expira pelo fail_stale_scans.
 5.27	deploy-worker-web-1	Worker sem porta: ver acima.
 5.27	deploy-worker-vuln-1	Worker sem porta: ver acima.

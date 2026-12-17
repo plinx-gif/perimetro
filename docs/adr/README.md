@@ -38,3 +38,8 @@ substitui-se por outra que a declare obsoleta.
 | [0030](0030-revisao-com-tecnicas-de-bug-bounty.md) | Revisão com as técnicas do Claude-BugHunter; corrida no limite diário de scans corrigida | Aceite |
 | [0031](0031-pentesters-autonomos-externos.md) | Shannon e ARTEX com modelo local, numa VM, com a rede fechada por nftables e ufw | Aceite |
 | [0032](0032-identidade-visual-propria.md) | Identidade visual própria: família IBM Plex, paleta validada, marca e gráficos nos relatórios e no painel | Aceite |
+| [0033](0033-kev-e-epss-em-producao.md) | KEV e EPSS em produção, equipamento de borda cruzado com o KEV e alertas sem scan | Aceite |
+| [0034](0034-dns-email-e-takeover.md) | DNS, email (SPF, DMARC, DKIM, MTA-STS), DNSSEC, CAA e subdomain takeover como achados do domínio | Aceite |
+| [0035](0035-segredos-no-codigo-publico.md) | jsscan: chaves de API e source maps no JavaScript do próprio site, sem nunca guardar nem testar o segredo | Aceite |
+| [0036](0036-waf-cdn-e-origem-exposta.md) | WAF e CDN detetados pelo httpx e origem do site acessível sem eles | Aceite |
+| [0037](0037-iso-27001-e-nis2.md) | Cada achado ligado aos controlos da ISO 27001:2022 e às medidas do NIS2 (DL 125/2025), no CSV e na API | Aceite |

@@ -130,6 +130,12 @@ services:
     volumes:
       - ../secrets/lab/tls/ca.crt:/etc/perimetro/lab-ca.crt:ro
 
+  # Feeds (ADR 0033): sem descargas no laboratório; o E2E importa um KEV de teste.
+  intel:
+    environment:
+      PERIMETRO_ALLOW_LAB: "1"
+      PERIMETRO_INTEL_OFFLINE: "1"
+
   lab-webhook:
     read_only: true
     cap_drop: [ALL]

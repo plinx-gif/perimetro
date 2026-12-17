@@ -60,7 +60,7 @@ class WorkerAddresses:
 
     @classmethod
     def parse(cls, raw: str) -> WorkerAddresses:
-        """Formato ``nmap=172.31.250.11,httpx=172.31.250.12,nuclei=172.31.250.13``."""
+        """Formato ``nmap=172.31.250.11,httpx=172.31.250.12,nuclei=172.31.250.13,...``."""
         out: dict[Tool, str] = {}
         for item in raw.split(","):
             name, sep, value = item.strip().partition("=")

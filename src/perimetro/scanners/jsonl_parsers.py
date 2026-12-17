@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 
 from perimetro.core.errors import ScanOutputError
 from perimetro.core.sanitize import clean_text, safe_url
+from perimetro.scanners.secrets import BY_RULE
 
 MAX_HTTPX_BYTES = 5 * 1024 * 1024
 MAX_NUCLEI_BYTES = 20 * 1024 * 1024
@@ -65,10 +66,30 @@ class HttpObservation:
     tls: TlsInfo | None = None
     # Cabeçalhos de resposta relevantes (nome em minúsculas -> valor limpo e truncado).
     headers: dict[str, str] = field(default_factory=dict)
+    cdn_name: str = ""  # httpx -cdn (ADR 0036)
+    cdn_type: str = ""  # cdn | waf | cloud
+    body_hash: str = ""  # mmh3 do corpo
 
 
 # Só estes cabeçalhos são guardados; o resto da resposta não interessa e não se retém.
-KEPT_HEADERS = ("strict_transport_security", "content_security_policy")
+KEPT_HEADERS = (
+    "strict_transport_security",
+    "content_security_policy",
+    # Assinaturas de CDN e WAF (ADR 0036).
+    "server",
+    "via",
+    "cf_ray",
+    "x_sucuri_id",
+    "x_iinfo",
+    "x_amz_cf_id",
+    "x_azure_ref",
+    "x_served_by",
+    "x_akamai_transformed",
+    "akamai_grn",
+    "x_cdn",
+)
+_CDN_TYPES = frozenset({"cdn", "waf", "cloud"})
+_HASH = re.compile(r"^-?\d{1,20}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,9 +186,34 @@ def parse_httpx(data: bytes, expected_ip: str) -> list[HttpObservation]:
                 technologies=tuple(dict.fromkeys(clean_text(t, 64) for t in tech[:32] if t)),
                 tls=_tls(row.get("tls")) if scheme == "https" else None,
                 headers=_headers(row.get("header")),
+                cdn_name=clean_text(row.get("cdn_name"), 64).lower() if row.get("cdn") else "",
+                cdn_type=_cdn_type(row),
+                body_hash=_body_hash(row.get("hash")),
             )
         )
     return out
+
+
+def _cdn_type(row: dict[str, Any]) -> str:
+    value = row.get("cdn_type")
+    if not row.get("cdn") or value is None:
+        return ""
+    if value not in _CDN_TYPES:
+        raise ScanOutputError("cdn_type inválido no httpx")
+    return str(value)
+
+
+def _body_hash(value: object) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, dict):
+        raise ScanOutputError("hash tem de ser um objeto")
+    body = value.get("body_mmh3")
+    if body is None:
+        return ""
+    if not isinstance(body, str) or not _HASH.match(body):
+        raise ScanOutputError("hash do corpo inválido no httpx")
+    return body
 
 
 def _tls(value: object) -> TlsInfo | None:
@@ -289,3 +335,58 @@ def parse_nuclei(data: bytes, expected_ip: str) -> list[NucleiMatch]:
             )
         )
     return out
+
+
+# jsscan (ADR 0035): o worker já só envia amostras; o processador volta a validar tudo.
+MAX_JSSCAN_BYTES = 1024 * 1024
+MAX_JSSCAN_LINES = 200
+_JS_PATH = re.compile(r"^/[\x21-\x7e]{0,255}$")
+_FINGERPRINT = re.compile(r"^[0-9a-f]{16}$")
+
+
+@dataclass(frozen=True, slots=True)
+class ExposedSecret:
+    port: int
+    path: str
+    rule: str  # do catálogo de scanners/secrets.py
+    fingerprint: str
+    sample: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExposedSourceMap:
+    port: int
+    path: str
+    sources: int
+    has_code: bool
+
+
+def parse_jsscan(data: bytes) -> list[ExposedSecret | ExposedSourceMap]:
+    found: list[ExposedSecret | ExposedSourceMap] = []
+    for row in _lines(data, MAX_JSSCAN_BYTES, MAX_JSSCAN_LINES, "jsscan"):
+        kind = row.get("tipo")
+        if kind == "resumo":
+            continue
+        port = _port(row.get("porta"))
+        path = row.get("url")
+        if not isinstance(path, str) or not _JS_PATH.match(path):
+            raise ScanOutputError("caminho inválido na saída do jsscan")
+        if kind == "segredo":
+            rule = row.get("regra")
+            fp = row.get("impressao")
+            if rule not in BY_RULE or not isinstance(fp, str) or not _FINGERPRINT.match(fp):
+                raise ScanOutputError("segredo inválido na saída do jsscan")
+            found.append(
+                ExposedSecret(port, path, str(rule), fp, clean_text(row.get("amostra"), 64))
+            )
+        elif kind == "sourcemap":
+            sources = row.get("fontes")
+            code = row.get("codigo")
+            if isinstance(sources, bool) or not isinstance(sources, int) or sources < 0:
+                raise ScanOutputError("source map inválido na saída do jsscan")
+            if not isinstance(code, bool):
+                raise ScanOutputError("source map inválido na saída do jsscan")
+            found.append(ExposedSourceMap(port, path, sources, code))
+        else:
+            raise ScanOutputError("tipo desconhecido na saída do jsscan")
+    return found

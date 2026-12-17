@@ -50,7 +50,7 @@ export interface Change {
   rule: string | null;
   tier: string;
   hostname: string;
-  port: number;
+  port: number | null;
 }
 
 export interface ScanChanges {

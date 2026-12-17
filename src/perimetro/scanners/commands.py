@@ -131,6 +131,9 @@ def httpx_probe(manifest: Manifest, hostname: str, ip: str, port: int = 443) -> 
             "-title",
             "-tech-detect",
             "-status-code",
+            "-cdn",  # CDN/WAF pelo IP (cdncheck, listas embutidas, sem rede) (ADR 0036)
+            "-hash",
+            "mmh3",  # impressão do corpo: o mesmo site atrás do CDN e na origem
             "-rate-limit",
             "10",
             "-timeout",
@@ -190,4 +193,16 @@ def nuclei_scan(manifest: Manifest, hostname: str, ip: str, port: int = 443) -> 
         ),
         timeout_seconds=30 * 60,
         max_output_bytes=20 * 1024 * 1024,
+    )
+
+
+def jsscan_probe(manifest: Manifest, hostname: str, ip: str) -> Command:
+    """Segredos e source maps no código do próprio site (ADR 0035). O executável é um
+    lançador fixo para ``python -I -m perimetro.scanners.jsscan``."""
+    _require(manifest, hostname, ip, Tool.JSSCAN)
+    return Command(
+        Tool.JSSCAN,
+        ("jsscan", "--host", hostname, "--ip", ip),
+        timeout_seconds=5 * 60,
+        max_output_bytes=1024 * 1024,
     )

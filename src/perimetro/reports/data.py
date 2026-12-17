@@ -19,11 +19,15 @@ MAX_EXPORT_ROWS = 10_000
 _QUERY = """
 SELECT f.tier, f.score, f.cve, f.rule, f.confidence, f.status, f.epss, f.cvss,
        f.kev_version, f.first_seen, f.last_seen,
-       a.hostname, host(a.ip) AS ip, s.port, s.protocol, s.service, s.product, s.version
+       coalesce(a.hostname, f.hostname, dm.name) AS hostname,
+       coalesce(host(a.ip), '') AS ip, s.port, coalesce(s.protocol, 'dns') AS protocol,
+       coalesce(s.service, 'dns') AS service, coalesce(s.product, '') AS product,
+       coalesce(s.version, '') AS version
 FROM perimetro.findings f
-JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
-JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
-ORDER BY f.tier, f.score DESC, a.hostname, s.port, f.id
+LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
+LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
+LEFT JOIN perimetro.domains dm ON dm.org_id = f.org_id AND dm.id = f.domain_id
+ORDER BY f.tier, f.score DESC, 12, s.port NULLS FIRST, f.id
 LIMIT %s
 """
 
@@ -43,7 +47,7 @@ class FindingRow:
     last_seen: datetime
     hostname: str
     ip: str
-    port: int
+    port: int | None  # None: achado do domínio (DNS e email, ADR 0034)
     protocol: str
     service: str
     product: str
@@ -73,7 +77,7 @@ def _row(r: dict[str, Any]) -> FindingRow:
         last_seen=r["last_seen"],
         hostname=str(r["hostname"]),
         ip=str(r["ip"]),
-        port=int(r["port"]),
+        port=int(r["port"]) if r["port"] is not None else None,
         protocol=str(r["protocol"]),
         service=str(r["service"]),
         product=str(r["product"]),

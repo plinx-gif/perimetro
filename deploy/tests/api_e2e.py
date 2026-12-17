@@ -344,9 +344,9 @@ def main() -> int:
     print("scan:", state)
     check(state["status"] == "done", "scan terminou com sucesso")
     check(
-        sorted(s["tool"] for s in state.get("steps", [])) == ["httpx", "nmap", "nuclei"]
+        sorted(s["tool"] for s in state.get("steps", [])) == ["httpx", "jsscan", "nmap", "nuclei"]
         and all(s["status"] == "ok" for s in state.get("steps", [])),
-        "3 passos ok",
+        "4 passos ok",
     )
 
     findings = c.get(f"/v1/orgs/{org}/findings", headers=auth("admin-a")).json()
@@ -366,6 +366,30 @@ def main() -> int:
         all(web.get(rule) == tier for rule, tier in expected_web.items())
         and "tls-nome-nao-coincide" not in web,
         f"verificações de TLS e cabeçalhos pelo httpx real ({sorted(web)})",
+    )
+    check(
+        web.get("segredo-stripe") == "P1" and web.get("source-map-exposto") == "P3",
+        "chave no JavaScript (P1) e source map com código (P3) pelo jsscan real",
+    )
+    controls = c.get(f"/v1/orgs/{org}/compliance", headers=auth("admin-a")).json()
+    by_control = {x["controlo"]: x for x in controls}
+    check(
+        by_control.get("A.8.4", {}).get("pior_prioridade") == "P1"
+        and by_control.get("A.5.14", {}).get("achados_abertos", 0) >= 2
+        and "21.º(2)(e)" in by_control,
+        f"mapeamento ISO 27001 e NIS2 ({len(controls)} controlos)",
+    )
+    expected_dns = {
+        "dns-spf-permissivo": "P2",
+        "dns-dmarc-sem-protecao": "P3",
+        "dns-dkim-nao-encontrado": "P4",
+        "dns-caa-em-falta": "P4",
+    }
+    check(
+        all(web.get(rule) == tier for rule, tier in expected_dns.items())
+        and "dns-subdominio-takeover" not in web
+        and "dns-spf-em-falta" not in web,
+        f"DNS e email do domínio ({sorted(r for r in web if r.startswith('dns-'))})",
     )
     check(
         c.get(f"/v1/orgs/{other}/findings", headers=auth("admin-b")).json() == [],

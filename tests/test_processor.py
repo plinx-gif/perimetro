@@ -8,6 +8,7 @@ import secrets
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import date
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -19,6 +20,7 @@ from perimetro.core.queue import OutcomeMessage, ResultMessage
 from perimetro.db.admin import create_organization
 from perimetro.db.keys import tenant_cipher
 from perimetro.db.session import Database
+from perimetro.intel.edge import KevRecord
 from perimetro.processor.process import CveIntel, process_result
 
 from .conftest import DbEnv
@@ -82,6 +84,14 @@ class FakeIntel:
     def lookup(self, cve: str) -> CveIntel | None:
         return (
             CveIntel(in_kev=True, kev_date_added="2021-11-03") if cve == "CVE-2021-41773" else None
+        )
+
+    def kev_snapshot(self) -> tuple[str | None, tuple[KevRecord, ...]]:
+        today = date.today()
+        return "2026.12.16", (
+            KevRecord("CVE-2026-24858", "Fortinet", "Multiple Products", today, False),
+            KevRecord("CVE-2024-21762", "Fortinet", "FortiOS", date(2024, 2, 9), True),
+            KevRecord("CVE-2021-41773", "Apache", "HTTP Server", date(2021, 11, 3), False),
         )
 
 
@@ -350,3 +360,211 @@ def test_service_survives_unexpected_errors(db: Database) -> None:
         assert service.handle_message(db, KEYRING, MASTER, raw) == "erro"
     finally:
         service.process_result = original
+
+
+FORTIGATE = NMAP.replace(
+    b'product="nginx" version="1.18.0"', b'product="Fortinet FortiGate"'
+).replace(b"<cpe>cpe:/a:igor_sysoev:nginx:1.18.0</cpe>", b"<cpe>cpe:/o:fortinet:fortios</cpe>")
+
+
+def test_edge_product_in_kev_becomes_potential_p1(db: Database) -> None:
+    """FortiGate visto pelo nmap, com uma entrada do KEV de hoje: P1 a pedir confirmação
+    da versão, sem provas e com a versão do KEV registada (ADR 0033)."""
+    scan = _scan(db, (m.Tool.NMAP,))
+    assert _run(db, _msg(scan, m.Tool.NMAP, FORTIGATE)) == "ok"
+    with db.tenant(scan.org) as conn:
+        rows = conn.execute(
+            "SELECT rule, tier, confidence, kev_version, source_tool, evidence_enc, rationale "
+            "FROM perimetro.findings"
+        ).fetchall()
+        events = conn.execute("SELECT kind FROM perimetro.finding_events").fetchall()
+    assert len(rows) == 1
+    f = rows[0]
+    assert (f["rule"], f["tier"], f["confidence"]) == ("produto_borda_kev", "P1", "potencial")
+    assert (f["kev_version"], f["source_tool"], f["evidence_enc"]) == ("2026.12.16", "nmap", None)
+    text = " ".join(f["rationale"])  # type: ignore[arg-type]
+    assert "CVE-2026-24858" in text and "confirmar" in text
+    assert [e["kind"] for e in events] == ["novo"]
+
+
+def test_edge_product_same_finding_from_nmap_and_httpx(db: Database) -> None:
+    """O mesmo produto visto pelo nmap e pelo título do httpx é um só achado."""
+    scan = _scan(db, (m.Tool.NMAP, m.Tool.HTTPX))
+    assert _run(db, _msg(scan, m.Tool.NMAP, FORTIGATE)) == "ok"
+    httpx = json.dumps(
+        {"host": IP, "port": "443", "scheme": "https", "status_code": 200, "title": "FortiGate"}
+    ).encode()
+    assert _run(db, _msg(scan, m.Tool.HTTPX, httpx)) == "ok"
+    assert (
+        _one(
+            db, scan.org, "SELECT count(*) FROM perimetro.findings WHERE rule = 'produto_borda_kev'"
+        )
+        == 1
+    )
+    # O scan acabou bem e o produto continua visível: não passa a corrigido.
+    assert _one(db, scan.org, "SELECT status FROM perimetro.findings") == "aberto"
+
+
+def test_unknown_product_or_no_kev_gives_no_edge_finding(db: Database) -> None:
+    scan = _scan(db, (m.Tool.NMAP,))
+    assert _run(db, _msg(scan, m.Tool.NMAP, NMAP)) == "ok"  # nginx não é de borda
+    assert _one(db, scan.org, "SELECT count(*) FROM perimetro.findings") == 0
+    scan = _scan(db, (m.Tool.NMAP,))
+    status = process_result(db, KEYRING, MASTER, _msg(scan, m.Tool.NMAP, FORTIGATE)).status
+    assert status == "ok"  # sem feeds (NoIntel): nada a cruzar
+    assert _one(db, scan.org, "SELECT count(*) FROM perimetro.findings") == 0
+
+
+def _js_line(**row: object) -> bytes:
+    return json.dumps(row).encode() + b"\n"
+
+
+JSSCAN = (
+    _js_line(
+        tipo="segredo",
+        porta=443,
+        url="/js/app.js",
+        regra="stripe",
+        impressao="a1b2c3d4e5f60718",
+        amostra="sk_live_…dc (32 car.)",
+    )
+    + _js_line(tipo="sourcemap", porta=443, url="/js/app.js.map", fontes=12, codigo=True)
+    + _js_line(tipo="resumo", porta=443, pedidos=5, scripts=2)
+)
+
+
+def test_jsscan_secrets_and_maps_become_findings_without_the_value(db: Database) -> None:
+    scan = _scan(db, (m.Tool.JSSCAN,))
+    assert _run(db, _msg(scan, m.Tool.JSSCAN, JSSCAN)) == "ok"
+    with db.tenant(scan.org) as conn:
+        rows = conn.execute(
+            "SELECT rule, tier, source_tool, rationale FROM perimetro.findings ORDER BY tier"
+        ).fetchall()
+        job = conn.execute(
+            "SELECT status FROM perimetro.scan_jobs WHERE id = %s", (scan.job,)
+        ).fetchone()
+    assert [(r["rule"], r["tier"], r["source_tool"]) for r in rows] == [
+        ("segredo-stripe", "P1", "jsscan"),
+        ("source-map-exposto", "P3", "jsscan"),
+    ]
+    assert any("/js/app.js" in line for line in rows[0]["rationale"])
+    assert job is not None and job["status"] == "done"
+    # A mesma chave no scan seguinte é o mesmo achado; outra chave é outro achado.
+    scan2 = _scan(db, (m.Tool.JSSCAN,))
+    assert _run(db, _msg(scan2, m.Tool.JSSCAN, JSSCAN.replace(b"a1b2", b"ffff"))) == "ok"
+    assert _one(db, scan2.org, "SELECT count(*) FROM perimetro.findings") == 2
+
+
+def test_jsscan_hostile_output_is_rejected(db: Database) -> None:
+    scan = _scan(db, (m.Tool.JSSCAN,))
+    bad = _js_line(tipo="segredo", porta=443, url="/a", regra="stripe", impressao="SEGREDO")
+    assert _run(db, _msg(scan, m.Tool.JSSCAN, bad)) == "rejeitado"
+    assert _one(db, scan.org, "SELECT count(*) FROM perimetro.findings") == 0
+
+
+CDN_IP = "104.16.1.1"
+ORIGIN = "origem.exemplo.pt"
+
+
+def _httpx_row(ip: str, *, title: str, body: str, **extra: object) -> dict[str, object]:
+    row: dict[str, object] = {
+        "host": ip,
+        "port": "443",
+        "scheme": "https",
+        "status_code": 200,
+        "title": title,
+        "webserver": "nginx",
+        "hash": {"body_mmh3": body},
+        "header": {
+            "strict_transport_security": "max-age=31536000",
+            "content_security_policy": "default-src 'self'",
+        },
+    }
+    row.update(extra)
+    return row
+
+
+def _two_hosts(db: Database) -> Scan:
+    user = db.resolve_user("https://idp.test", secrets.token_hex(8), None)
+    org = create_organization(db, MASTER, "Org", user)
+    job = uuid.uuid4()
+    targets = [
+        m.Target(hostname=HOST, ip=CDN_IP, state=S.ACTIVE, tools=(m.Tool.HTTPX,)),
+        m.Target(hostname=ORIGIN, ip=IP, state=S.ACTIVE, tools=(m.Tool.HTTPX,)),
+    ]
+    manifest = m.build_manifest(
+        key_id="orq-1", job_id=str(job), org_id=str(org), scope="exemplo.pt", targets=targets
+    )
+    token = m.sign(manifest, KEY)
+    with db.tenant(org) as conn:
+        dom = conn.execute(
+            "INSERT INTO perimetro.domains (org_id, name, token) VALUES (%s, 'exemplo.pt', %s) "
+            "RETURNING id",
+            (org, secrets.token_hex(16)),
+        ).fetchone()
+        assert dom is not None
+        conn.execute(
+            "INSERT INTO perimetro.scan_jobs (id, org_id, domain_id, requested_by, status, "
+            "manifest_token) VALUES (%s, %s, %s, %s, 'running', %s)",
+            (job, org, dom["id"], user, token),
+        )
+    return Scan(org, job, token)
+
+
+def _httpx_msg(scan: Scan, front: dict[str, object], origin: dict[str, object]) -> ResultMessage:
+    def outcome(host: str, ip: str, row: dict[str, object]) -> OutcomeMessage:
+        return OutcomeMessage.model_validate(
+            {
+                "hostname": host,
+                "ip": ip,
+                "ran": True,
+                "reason": "executado",
+                "returncode": 0,
+                "stdout_b64": base64.b64encode(json.dumps(row).encode()).decode(),
+            }
+        )
+
+    return ResultMessage(
+        job_id=str(scan.job),
+        org_id=str(scan.org),
+        tool=m.Tool.HTTPX,
+        outcomes=(outcome(HOST, CDN_IP, front), outcome(ORIGIN, IP, origin)),
+    )
+
+
+def test_origin_reachable_without_the_cdn_is_a_p2_on_the_origin(db: Database) -> None:
+    scan = _two_hosts(db)
+    front = _httpx_row(
+        CDN_IP,
+        title="Exemplo, Lda",
+        body="-1234567",
+        cdn=True,
+        cdn_name="cloudflare",
+        cdn_type="waf",
+    )
+    origin = _httpx_row(IP, title="Exemplo, Lda", body="-1234567")
+    assert process_result(db, KEYRING, MASTER, _httpx_msg(scan, front, origin)).status == "ok"
+    with db.tenant(scan.org) as conn:
+        rows = conn.execute(
+            "SELECT f.rule, f.tier, f.confidence, a.hostname, f.rationale "
+            "FROM perimetro.findings f JOIN perimetro.services s ON s.id = f.service_id "
+            "JOIN perimetro.assets a ON a.id = s.asset_id WHERE f.rule = 'origem-exposta'"
+        ).fetchall()
+    assert [(r["tier"], r["confidence"], r["hostname"]) for r in rows] == [
+        ("P2", "potencial", ORIGIN)
+    ]
+    assert "cloudflare" in rows[0]["rationale"][0]
+
+
+def test_no_origin_finding_without_cdn_or_with_a_different_site(db: Database) -> None:
+    scan = _two_hosts(db)
+    front = _httpx_row(CDN_IP, title="Exemplo, Lda", body="1")
+    origin = _httpx_row(IP, title="Exemplo, Lda", body="1")
+    assert process_result(db, KEYRING, MASTER, _httpx_msg(scan, front, origin)).status == "ok"
+    scan2 = _two_hosts(db)
+    front = _httpx_row(CDN_IP, title="Loja", body="1", header={"cf_ray": "8a1b-LIS"})
+    origin = _httpx_row(IP, title="Área de clientes", body="2")
+    assert process_result(db, KEYRING, MASTER, _httpx_msg(scan2, front, origin)).status == "ok"
+    for s in (scan, scan2):
+        sql = "SELECT count(*) FROM perimetro.findings WHERE rule = 'origem-exposta'"
+        assert _one(db, s.org, sql) == 0

@@ -434,7 +434,10 @@ CONFIDENTIAL_NOTE = (
 
 def _cells(r: FindingRow) -> list[str]:
     ident = r.cve or r.rule or ""
-    host_port = f"[{r.ip}]:{r.port}" if ":" in r.ip else f"{r.ip}:{r.port}"
+    if r.port is None:  # achado do domínio (DNS e email)
+        host_port = "DNS"
+    else:
+        host_port = f"[{r.ip}]:{r.port}" if ":" in r.ip else f"{r.ip}:{r.port}"
     product = " ".join(p for p in (r.product, r.version) if p) or r.service
     return [
         r.tier,
@@ -442,7 +445,7 @@ def _cells(r: FindingRow) -> list[str]:
         "sim" if r.kev else "",
         ident,
         r.hostname,
-        f"{host_port}/{r.protocol}",
+        host_port if r.port is None else f"{host_port}/{r.protocol}",
         product,
         r.status.replace("_", " "),
         r.last_seen.astimezone(UTC).strftime("%Y-%m-%d"),

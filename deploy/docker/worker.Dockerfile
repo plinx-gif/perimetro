@@ -38,13 +38,18 @@ COPY --from=httpx /usr/local/bin/httpx /opt/perimetro/bin/httpx
 COPY --from=nuclei /usr/local/bin/nuclei /opt/perimetro/bin/nuclei
 COPY --from=templates /templates /opt/perimetro/nuclei-templates/v10.5.3
 COPY src/perimetro /opt/venv/lib/python3.12/site-packages/perimetro
+# jsscan (ADR 0035): lançador fixo; o runner só executa nomes de /opt/perimetro/bin.
 RUN ln -s /usr/bin/nmap /opt/perimetro/bin/nmap \
+    && printf '#!/bin/sh\nexec /opt/venv/bin/python -I -m perimetro.scanners.jsscan "$@"\n' \
+       > /opt/perimetro/bin/jsscan \
+    && chmod 0755 /opt/perimetro/bin/jsscan \
     && /opt/venv/bin/python -m compileall -q /opt/venv/lib/python3.12/site-packages/perimetro \
     && find / -xdev -perm /6000 -type f -exec chmod a-s {} + \
     && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin perimetro \
     && /opt/perimetro/bin/httpx -version >/dev/null 2>&1 \
     && /opt/perimetro/bin/nuclei -version >/dev/null 2>&1 \
-    && nmap --version >/dev/null
+    && nmap --version >/dev/null \
+    && /opt/perimetro/bin/jsscan --help >/dev/null
 
 USER 10001:10001
 ENTRYPOINT ["/opt/venv/bin/python", "-I", "-m"]

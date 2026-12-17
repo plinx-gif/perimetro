@@ -15,7 +15,7 @@ ROT="$ROOT/secrets/lab/kek-rotacao.b64"
 psql() { docker compose exec -T postgres psql -U postgres -v ON_ERROR_STOP=1 -tA "$@"; }
 # Os serviços que escrevem na BD param durante o teste: a comparação tabela a tabela
 # exige que nada mude entre o backup e a reposição (o pg_dump é consistente por si).
-WRITERS=(api bff orchestrator processor notifier)
+WRITERS=(api bff orchestrator processor notifier intel)
 cleanup() {
   psql -d postgres -c "DROP DATABASE IF EXISTS $DB WITH (FORCE)" >/dev/null 2>&1 || true
   rm -rf "$WORK" "$ROT"

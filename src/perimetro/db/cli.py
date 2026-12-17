@@ -51,6 +51,10 @@ def init() -> None:
         secret_file("PERIMETRO_DB_OWNER_PASSWORD_FILE"),
         secret_file("PERIMETRO_DB_PASSWORD_FILE"),
         secret_file("PERIMETRO_DB_BFF_PASSWORD_FILE"),
+        # Opcional: instalações anteriores à v1.2 não têm o segredo do intel.
+        secret_file("PERIMETRO_DB_INTEL_PASSWORD_FILE")
+        if os.environ.get("PERIMETRO_DB_INTEL_PASSWORD_FILE")
+        else None,
     )
     os.environ.setdefault("PERIMETRO_DB_OWNER_USER", OWNER_ROLE)
     applied = migrate(db_dsn("PERIMETRO_DB_OWNER_USER", "PERIMETRO_DB_OWNER_PASSWORD_FILE"))
