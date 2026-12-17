@@ -156,6 +156,18 @@ def prepare() -> None:
         os.chown(key_path, 10001, 10001)  # lido pelo IdP do laboratório (utilizador 10001)
     make_tls()
     make_keycloak()
+    set_rebind_ip("172.31.250.100")
+
+
+def set_rebind_ip(ip: str) -> None:
+    """IP que o servidor de rebinding do laboratório dá aos nomes de rb(x).example.com."""
+    d = LAB / "rebind"
+    d.mkdir(exist_ok=True)
+    d.chmod(0o755)
+    tmp = d / "ip.tmp"
+    tmp.write_text(ip + "\n")
+    tmp.chmod(0o644)
+    tmp.replace(d / "ip")
 
 
 def make_keycloak() -> None:

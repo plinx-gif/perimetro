@@ -158,6 +158,25 @@ services:
       PERIMETRO_ALLOW_LAB: "1"
       PERIMETRO_INTEL_OFFLINE: "1"
 
+  # Servidor DNS de rebinding (lab/rebind_dns.py), na rede de saída do resolver.
+  lab-rebind:
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 32
+    image: perimetro/app:dev
+    user: "10001:10001"
+    entrypoint: ["python", "-I", "-u", "/opt/lab/rebind_dns.py"]
+    volumes:
+      - ./lab/rebind_dns.py:/opt/lab/rebind_dns.py:ro
+      - ../secrets/lab/rebind:/etc/lab/rebind:ro
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 53
+    networks:
+      dns-upstream:
+        ipv4_address: 172.31.247.53
+    mem_limit: 64m
+
   lab-webhook:
     read_only: true
     cap_drop: [ALL]
@@ -214,3 +233,9 @@ services:
         ipv4_address: 172.31.250.100
         ipv6_address: "fd7a:5c2e:91b4:250::100"
     mem_limit: 128m
+
+networks:
+  # Sub-rede fixa só no laboratório: o resolver encontra o servidor de rebinding num IP fixo.
+  dns-upstream:
+    ipam:
+      config: [{subnet: 172.31.247.0/24}]

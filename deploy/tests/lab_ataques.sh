@@ -58,6 +58,10 @@ PY
 "${COMPOSE[@]}" up -d --no-build
 for _ in $(seq 60); do curl -sf http://127.0.0.1:8000/healthz >/dev/null && break; sleep 1; done
 
+phase "6. DNS rebinding de ponta a ponta (servidor DNS atacante real)"
+python3 -I tests/rebinding_e2e.py || rc=1
+"${COMPOSE[@]}" logs --no-color --no-log-prefix lab-rebind | tail -15
+
 # Por último: a KEK passa para o KMS e não volta ao ficheiro nesta corrida.
 phase "5. KEK num OpenBao real (modo servidor, TLS), na stack completa"
 bash tests/kms_e2e.sh || rc=1
