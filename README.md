@@ -31,6 +31,10 @@ a gravidade. Cada achado traz uma explicação curta do porquê da prioridade.
    executivo em PDF.
 7. Os scans podem ser agendados (diário, semanal ou mensal) e os problemas novos geram
    alertas por email ou webhook assinado.
+8. O serviço intel descarrega o KEV e o EPSS a cada 6 horas e reavalia o que já se
+   conhece, sem scan novo. Firewalls, VPN, Exchange e outro equipamento de borda
+   identificados nos scans são cruzados com o KEV pelo produto: quando a CISA acrescenta
+   uma CVE desse produto, o achado passa a P1 e o alerta sai no mesmo dia (ADR 0033).
 
 ## Segurança
 
@@ -87,7 +91,7 @@ src/perimetro/worker/        execução dos passos do plano
 src/perimetro/egress/        controlador de nftables da zona de scan
 src/perimetro/scanners/      comandos e parsers do nmap, httpx e nuclei
 src/perimetro/processor/     validação e gravação dos resultados
-src/perimetro/intel/         feeds KEV e EPSS e cálculo da prioridade
+src/perimetro/intel/         feeds KEV e EPSS, equipamento de borda, prioridade e reavaliação
 src/perimetro/reports/       exportação CSV e PDF
 web/                         painel React
 deploy/                      Compose, Dockerfiles, Caddy, nftables, laboratório e testes

@@ -22,6 +22,7 @@ flowchart LR
     G[Exportação CSV e PDF, sem rede, ADR 0012 e 0022]
     N[Notificador de alertas, rede própria]
     N --> DB
+    I[Serviço intel, papel e rede próprios] --> DB
   end
   subgraph SZ[Zona de scan: semi-confiável, presumida comprometível]
     B[Broker de scan] --> W[Workers de portas, web e vulnerabilidades]
@@ -31,7 +32,7 @@ flowchart LR
   O -- TB2 plano assinado Ed25519 --> B
   W -- TB3 resultados não confiáveis --> P
   W -- TB4 só pares worker/alvo do plano --> E --> T
-  F -- TB5 validação de esquema e anomalias --> P
+  F -- TB5 HTTPS preso a IP público, validação de esquema e anomalias --> I
   N -- TB6 webhooks e SMTP para destinos do cliente --> X[Recetores externos]
 ```
 
@@ -41,7 +42,7 @@ flowchart LR
 | TB2 Orquestrador para zona de scan | Planos de execução | Ed25519 com `key_id`, validade de 2 h, `nonce`, tetos nos parâmetros | `tests/test_manifest.py` |
 | TB3 Zona de scan para Processador | Resultados | Esquema, tamanho, alvos só do plano, sanitização | `tests/test_parsers_and_sanitize.py` |
 | TB4 Zona de scan para Internet | Tráfego de scan | nftables estático (forward e input), allowlist de pares (worker, alvo) por plano com expiração, anti-spoofing por IP fixo de worker, sem IPv6, resolver endurecido, revalidação no worker (ADR 0021) | `tests/test_scan_zone.py`, `deploy/tests/compromised_worker.sh` (CI, com runc e runsc) |
-| TB5 Feeds para Processador | Dados de threat intelligence | Esquema estrito, recusa de quedas anómalas | `tests/test_intel.py` |
+| TB5 Feeds para o serviço intel | KEV da CISA e EPSS | Descarga com as regras dos webhooks (só HTTPS na 443, IP público preso, sem redirecionamentos, teto de 64 MB, gzip com teto); esquema estrito, recusa de quedas anómalas e de versões mais antigas; só o papel `perimetro_intel` escreve os feeds, num esquema fora dos tenants; reavaliação sob RLS, sem permissão para mudar o estado de um achado (ADR 0033) | `tests/test_intel.py`, `tests/test_edge.py`, `tests/test_intel_db.py`, `deploy/tests/intel_e2e.sh` |
 | TB6 Notificador para Internet | Alertas (webhook assinado com HMAC, email por STARTTLS) | Só HTTPS na 443 e nomes DNS; todos os IP resolvidos têm de ser públicos e a ligação fica presa ao IP validado; sem redirecionamentos nem proxy do ambiente; resposta limitada a 4 KB; segredo do webhook selado para a chave pública (a API não o consegue ler); rede Docker própria (ADR 0018) | `tests/test_alert_guard.py`, `tests/test_alert_service.py`, ponta a ponta com recetor no laboratório |
 | TB7 CI para quem instala | Imagens e SBOM da versão | Imagens assinadas pelo digest com a chave do projeto; SBOM CycloneDX validado e anexado como atestado assinado; verificação com a chave pública do repositório (ADR 0023) | `deploy/tests/signing.sh` (CI), `tests/test_check_sbom.py` |
 
@@ -75,4 +76,5 @@ validação adversarial integrada, não o início dos testes.
 | 1d | ZAP passivo ao painel e ativo e autenticado à API, login com PKCE, CSRF, IDOR e sessões ponta a ponta, injeção em PDF e CSV |
 | 2 | SSRF nos alertas (IP privados, rebinding, redirecionamentos, IPv6 com IPv4 embutido), reposição real de backups cifrados com backup adulterado recusado, rotação da KEK, egress por par (worker, alvo) com anti-spoofing e contentor intruso, gramática de operadores no PDF com fontes embutidas, SBOM verificado contra os lockfiles, assinatura com outra chave, imagem não assinada e SBOM alterado recusados |
 | 3 | Fuzzing da API pelo OpenAPI e dos parsers (Schemathesis, Hypothesis), testssl.sh, CIS Docker Benchmark, OpenSSF Scorecard, OSV-Scanner, tokens forjados, troca de organização, sqlmap, ffuf e nuclei contra o laboratório, limite de pedidos (429), worker comprometido também no gVisor |
+| 4 | Feeds envenenados ou mais antigos, bomba gzip, papel do intel sem acesso ao broker e à zona de scan, decisões humanas respeitadas na reavaliação |
 | Seguintes | Pentest por terceiros com o pacote de `docs/pentest.md`, exercícios de compromisso de contas |

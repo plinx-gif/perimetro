@@ -12,6 +12,7 @@
 #   core-dns     interna: orquestrador e API consultam o resolver (TXT e planeamento).
 #   edge         Caddy (único serviço publicado), BFF e saída da API e do BFF para o IdP.
 #   alerts       saída do serviço de alertas (webhooks em https:443 e SMTP); só ele lá está.
+#   feeds        saída do serviço intel (KEV da CISA e EPSS em https:443); só ele lá está.
 #                O Caddy só encaminha para o BFF; a API não é exposta.
 #
 # Nenhum serviço monta o socket Docker. Segredos via Docker secrets (ficheiros 0600).
@@ -212,7 +213,8 @@ services:
       PERIMETRO_DB_ADMIN_PASSWORD_FILE: /run/secrets/postgres_admin
       PERIMETRO_DB_OWNER_PASSWORD_FILE: /run/secrets/postgres_owner
       PERIMETRO_DB_BFF_PASSWORD_FILE: /run/secrets/postgres_bff
-    secrets: [postgres_admin, postgres_owner, postgres_app, postgres_bff]
+      PERIMETRO_DB_INTEL_PASSWORD_FILE: /run/secrets/postgres_intel
+    secrets: [postgres_admin, postgres_owner, postgres_app, postgres_bff, postgres_intel]
     depends_on:
       postgres: {condition: service_healthy}
     networks: [core]
@@ -369,6 +371,25 @@ services:
       db-init: {condition: service_completed_successfully}
     networks: [core, alerts]
 
+  # Threat intelligence (ADR 0033): descarrega o KEV da CISA e o EPSS, guarda-os na BD
+  # com o papel perimetro_intel (o único que os escreve) e reavalia os achados sem scan.
+  # Sem KEK, sem broker, fora da zona de scan; saída só pela rede "feeds".
+  intel:
+    <<: *core-app
+    command: ["perimetro.intel.service"]
+    mem_limit: 512m
+    environment:
+      PERIMETRO_SERVICE: intel
+      PERIMETRO_DB_HOST: postgres
+      PERIMETRO_DB_NAME: perimetro
+      PERIMETRO_DB_USER: perimetro_intel
+      PERIMETRO_DB_PASSWORD_FILE: /run/secrets/postgres_intel
+      PERIMETRO_INTEL_INTERVAL_HOURS: ${PERIMETRO_INTEL_INTERVAL_HOURS:-6}
+    secrets: [postgres_intel]
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+    networks: [core, feeds]
+
 networks:
   scan-broker:
     internal: true
@@ -397,6 +418,9 @@ networks:
   alerts:
     ipam:
       config: [{subnet: 172.31.249.0/24}]
+  feeds:
+    ipam:
+      config: [{subnet: 172.31.248.0/24}]
 
 volumes:
   broker-scan-data: {}
@@ -408,6 +432,7 @@ secrets:
   postgres_owner: {file: ../secrets/postgres_owner.txt}
   postgres_app: {file: ../secrets/postgres_app.txt}
   postgres_bff: {file: ../secrets/postgres_bff.txt}
+  postgres_intel: {file: ../secrets/postgres_intel.txt}
   bff_key: {file: ../secrets/bff_key.b64}
   # Em produção: o segredo do cliente "perimetro-painel" criado no IdP (Keycloak/Entra).
   oidc_client_secret: {file: ../secrets/oidc_client_secret.txt}

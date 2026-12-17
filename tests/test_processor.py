@@ -8,6 +8,7 @@ import secrets
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import date
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -19,6 +20,7 @@ from perimetro.core.queue import OutcomeMessage, ResultMessage
 from perimetro.db.admin import create_organization
 from perimetro.db.keys import tenant_cipher
 from perimetro.db.session import Database
+from perimetro.intel.edge import KevRecord
 from perimetro.processor.process import CveIntel, process_result
 
 from .conftest import DbEnv
@@ -82,6 +84,14 @@ class FakeIntel:
     def lookup(self, cve: str) -> CveIntel | None:
         return (
             CveIntel(in_kev=True, kev_date_added="2021-11-03") if cve == "CVE-2021-41773" else None
+        )
+
+    def kev_snapshot(self) -> tuple[str | None, tuple[KevRecord, ...]]:
+        today = date.today()
+        return "2026.12.16", (
+            KevRecord("CVE-2026-24858", "Fortinet", "Multiple Products", today, False),
+            KevRecord("CVE-2024-21762", "Fortinet", "FortiOS", date(2024, 2, 9), True),
+            KevRecord("CVE-2021-41773", "Apache", "HTTP Server", date(2021, 11, 3), False),
         )
 
 
@@ -350,3 +360,56 @@ def test_service_survives_unexpected_errors(db: Database) -> None:
         assert service.handle_message(db, KEYRING, MASTER, raw) == "erro"
     finally:
         service.process_result = original
+
+
+FORTIGATE = NMAP.replace(
+    b'product="nginx" version="1.18.0"', b'product="Fortinet FortiGate"'
+).replace(b"<cpe>cpe:/a:igor_sysoev:nginx:1.18.0</cpe>", b"<cpe>cpe:/o:fortinet:fortios</cpe>")
+
+
+def test_edge_product_in_kev_becomes_potential_p1(db: Database) -> None:
+    """FortiGate visto pelo nmap, com uma entrada do KEV de hoje: P1 a pedir confirmação
+    da versão, sem provas e com a versão do KEV registada (ADR 0033)."""
+    scan = _scan(db, (m.Tool.NMAP,))
+    assert _run(db, _msg(scan, m.Tool.NMAP, FORTIGATE)) == "ok"
+    with db.tenant(scan.org) as conn:
+        rows = conn.execute(
+            "SELECT rule, tier, confidence, kev_version, source_tool, evidence_enc, rationale "
+            "FROM perimetro.findings"
+        ).fetchall()
+        events = conn.execute("SELECT kind FROM perimetro.finding_events").fetchall()
+    assert len(rows) == 1
+    f = rows[0]
+    assert (f["rule"], f["tier"], f["confidence"]) == ("produto_borda_kev", "P1", "potencial")
+    assert (f["kev_version"], f["source_tool"], f["evidence_enc"]) == ("2026.12.16", "nmap", None)
+    text = " ".join(f["rationale"])  # type: ignore[arg-type]
+    assert "CVE-2026-24858" in text and "confirmar" in text
+    assert [e["kind"] for e in events] == ["novo"]
+
+
+def test_edge_product_same_finding_from_nmap_and_httpx(db: Database) -> None:
+    """O mesmo produto visto pelo nmap e pelo título do httpx é um só achado."""
+    scan = _scan(db, (m.Tool.NMAP, m.Tool.HTTPX))
+    assert _run(db, _msg(scan, m.Tool.NMAP, FORTIGATE)) == "ok"
+    httpx = json.dumps(
+        {"host": IP, "port": "443", "scheme": "https", "status_code": 200, "title": "FortiGate"}
+    ).encode()
+    assert _run(db, _msg(scan, m.Tool.HTTPX, httpx)) == "ok"
+    assert (
+        _one(
+            db, scan.org, "SELECT count(*) FROM perimetro.findings WHERE rule = 'produto_borda_kev'"
+        )
+        == 1
+    )
+    # O scan acabou bem e o produto continua visível: não passa a corrigido.
+    assert _one(db, scan.org, "SELECT status FROM perimetro.findings") == "aberto"
+
+
+def test_unknown_product_or_no_kev_gives_no_edge_finding(db: Database) -> None:
+    scan = _scan(db, (m.Tool.NMAP,))
+    assert _run(db, _msg(scan, m.Tool.NMAP, NMAP)) == "ok"  # nginx não é de borda
+    assert _one(db, scan.org, "SELECT count(*) FROM perimetro.findings") == 0
+    scan = _scan(db, (m.Tool.NMAP,))
+    status = process_result(db, KEYRING, MASTER, _msg(scan, m.Tool.NMAP, FORTIGATE)).status
+    assert status == "ok"  # sem feeds (NoIntel): nada a cruzar
+    assert _one(db, scan.org, "SELECT count(*) FROM perimetro.findings") == 0

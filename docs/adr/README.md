@@ -37,3 +37,4 @@ substitui-se por outra que a declare obsoleta.
 | [0029](0029-gvisor-opcional-nos-workers.md) | gVisor (runsc) opcional para os workers, com o teste de worker comprometido no CI | Aceite |
 | [0030](0030-revisao-com-tecnicas-de-bug-bounty.md) | Revisão com as técnicas do Claude-BugHunter; corrida no limite diário de scans corrigida | Aceite |
 | [0031](0031-pentesters-autonomos-externos.md) | Shannon e ARTEX com modelo local, numa VM, com a rede fechada por nftables e ufw | Aceite |
+| [0033](0033-kev-e-epss-em-producao.md) | KEV e EPSS em produção, equipamento de borda cruzado com o KEV e alertas sem scan | Aceite |

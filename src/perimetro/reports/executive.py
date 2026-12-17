@@ -52,6 +52,9 @@ RULE_ACTIONS = {
     "http-hsts-em-falta": "Ativar HSTS (Strict-Transport-Security com max-age de pelo "
     "menos 180 dias)",
     "http-csp-em-falta": "Definir uma Content-Security-Policy no site",
+    # Equipamento de borda com entradas no KEV (ADR 0033).
+    "produto_borda_kev": "Confirmar a versão do equipamento de borda e aplicar as correções "
+    "do fabricante: tem vulnerabilidades exploradas ativamente",
 }
 
 _OPEN_QUERY = """

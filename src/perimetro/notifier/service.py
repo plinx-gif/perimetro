@@ -102,7 +102,49 @@ def build_payload(conn: Conn, job: uuid.UUID, public_origin: str) -> dict[str, A
                 "prioridade": str(r["tier"]),
                 "regra": r["rule"],
                 "cve": r["cve"],
-                "ativo": f"{r['hostname']}:{r['port']}",
+                "ativo": _subject(r),
+            }
+            for r in items
+        ],
+        "painel": public_origin.rstrip("/") + "/",
+    }
+
+
+def _subject(r: dict[str, Any]) -> str:
+    """nome:porta, ou só o nome nos achados de domínio (DNS e email)."""
+    return str(r["hostname"]) if r["port"] is None else f"{r['hostname']}:{r['port']}"
+
+
+def _as_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def build_intel_payload(conn: Conn, version: str, public_origin: str) -> dict[str, Any]:
+    """Alerta de uma atualização do KEV, sem scan: achados que passaram a P1 (ADR 0033)."""
+    items = conn.execute(
+        "SELECT e.kind, f.tier, f.rule, f.cve, a.hostname, s.port, f.rationale "
+        "FROM perimetro.intel_events e "
+        "JOIN perimetro.findings f ON f.org_id = e.org_id AND f.id = e.finding_id "
+        "JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id "
+        "JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id "
+        "WHERE e.kev_version = %s ORDER BY a.hostname, s.port LIMIT %s",
+        (version, MAX_ITEMS),
+    ).fetchall()
+    if not items:
+        raise SendError("atualização do KEV sem achados")
+    return {
+        "tipo": "perimetro.kev.atualizacao",
+        "versao": 1,
+        "kev": version,
+        "novos_p1": len(items),
+        "achados": [
+            {
+                "alteracao": str(r["kind"]),
+                "prioridade": str(r["tier"]),
+                "regra": r["rule"],
+                "cve": r["cve"],
+                "ativo": _subject(r),
+                "motivo": [str(x)[:300] for x in _as_list(r["rationale"])][:4],
             }
             for r in items
         ],
@@ -111,6 +153,8 @@ def build_payload(conn: Conn, job: uuid.UUID, public_origin: str) -> dict[str, A
 
 
 def email_text(payload: dict[str, Any]) -> tuple[str, str]:
+    if payload["tipo"] == "perimetro.kev.atualizacao":
+        return _intel_email(payload)
     subject = (
         f"Perímetro: {payload['novos']} novos e {payload['reabertos']} reabertos "
         f"em {payload['dominio']}"
@@ -130,8 +174,25 @@ def email_text(payload: dict[str, Any]) -> tuple[str, str]:
     return subject, "\n".join(lines) + "\n"
 
 
+def _intel_email(payload: dict[str, Any]) -> tuple[str, str]:
+    subject = f"Perímetro: {payload['novos_p1']} achados passaram a P1 (KEV {payload['kev']})"
+    lines = [
+        f"O catálogo CISA KEV foi atualizado ({payload['kev']}). Sem scan novo, estes "
+        "achados passaram a prioridade P1:",
+        "",
+    ]
+    for i in payload["achados"]:
+        lines.append(f"- [{i['prioridade']}] {i['cve'] or i['regra']} em {i['ativo']}")
+        lines += [f"    {m}" for m in i["motivo"]]
+    lines += ["", f"Detalhes no painel: {payload['painel']}"]
+    return subject, "\n".join(lines) + "\n"
+
+
 def _deliver(conn: Conn, cfg: Config, row: dict[str, Any]) -> None:
-    payload = build_payload(conn, row["job_id"], cfg.public_origin)
+    if row["intel_version"] is not None:
+        payload = build_intel_payload(conn, str(row["intel_version"]), cfg.public_origin)
+    else:
+        payload = build_payload(conn, row["job_id"], cfg.public_origin)
     if row["kind"] == "webhook":
         dest = validate_webhook_url(str(row["target"]), lab=bool(cfg.lab_networks))
         ip = resolve_pinned(dest.hostname, resolve=cfg.resolve, allowed_networks=cfg.lab_networks)
@@ -150,8 +211,8 @@ def _deliver(conn: Conn, cfg: Config, row: dict[str, Any]) -> None:
 def process_one(db: Database, cfg: Config, delivery: uuid.UUID, org: uuid.UUID) -> str | None:
     with db.tenant(org) as conn:
         row = conn.execute(
-            "SELECT d.id, d.job_id, d.attempts, c.id AS channel_id, c.kind, c.target, "
-            "c.secret_sealed, c.enabled FROM perimetro.alert_deliveries d "
+            "SELECT d.id, d.job_id, d.intel_version, d.attempts, c.id AS channel_id, "
+            "c.kind, c.target, c.secret_sealed, c.enabled FROM perimetro.alert_deliveries d "
             "JOIN perimetro.alert_channels c ON c.org_id = d.org_id AND c.id = d.channel_id "
             "WHERE d.id = %s AND d.status = 'pendente' AND d.next_attempt <= now() "
             "FOR UPDATE OF d SKIP LOCKED",
@@ -189,7 +250,14 @@ def process_one(db: Database, cfg: Config, delivery: uuid.UUID, org: uuid.UUID) 
                 org,
                 f"alerta.{status}",
                 str(row["channel_id"]),
-                json.dumps({"scan": str(row["job_id"]), "tentativa": attempts, "erro": error}),
+                json.dumps(
+                    {
+                        "scan": str(row["job_id"]) if row["job_id"] else None,
+                        "kev": row["intel_version"],
+                        "tentativa": attempts,
+                        "erro": error,
+                    }
+                ),
             ),
         )
     log.info("alerta tratado", extra={"entrega": str(delivery), "estado": status, "erro": error})

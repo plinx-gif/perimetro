@@ -11,6 +11,7 @@ import csv
 import io
 import json
 import re
+import zlib
 from datetime import date
 from typing import Annotated, Literal
 
@@ -30,6 +31,10 @@ class KevEntry(BaseModel):
     cveID: Annotated[str, Field(pattern=CVE_RE)]  # noqa: N815 - nome do campo no feed
     dateAdded: date  # noqa: N815
     knownRansomwareCampaignUse: Literal["Known", "Unknown"] = "Unknown"  # noqa: N815
+    # Fabricante e produto: usados para cruzar o catálogo com o que o nmap e o httpx
+    # identificam (equipamento de borda), mesmo quando nenhum template dá uma CVE.
+    vendorProject: Annotated[str, Field(max_length=128)] = ""  # noqa: N815
+    product: Annotated[str, Field(max_length=128)] = ""
 
 
 class KevCatalog(BaseModel):
@@ -58,7 +63,35 @@ def parse_kev(raw: bytes, previous_count: int | None = None) -> KevCatalog:
     return catalog
 
 
-_EPSS_HEADER_RE = re.compile(r"^#model_version:[\w.\-]+,score_date:\d{4}-\d{2}-\d{2}")
+_EPSS_HEADER_RE = re.compile(r"^#model_version:[\w.\-]+,score_date:(\d{4}-\d{2}-\d{2})")
+
+
+def gunzip_limited(raw: bytes, limit: int = MAX_FEED_BYTES) -> bytes:
+    """Descomprime gzip sem nunca passar de ``limit`` bytes (bomba de descompressão)."""
+    if len(raw) > limit:
+        raise FeedValidationError("ficheiro comprimido acima do limite")
+    inflater = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
+    try:
+        out = inflater.decompress(raw, limit + 1)
+    except zlib.error as exc:
+        raise FeedValidationError("gzip inválido") from exc
+    if len(out) > limit or inflater.unconsumed_tail:
+        raise FeedValidationError("conteúdo descomprimido acima do limite")
+    if not inflater.eof:
+        raise FeedValidationError("gzip truncado")
+    return out
+
+
+def epss_score_date(raw: bytes) -> date:
+    """Data das pontuações, lida do cabeçalho do CSV do EPSS."""
+    first = raw[:256].split(b"\n", 1)[0].decode("utf-8", "replace")
+    match = _EPSS_HEADER_RE.match(first)
+    if match is None:
+        raise FeedValidationError("cabeçalho do EPSS inesperado")
+    try:
+        return date.fromisoformat(match.group(1))
+    except ValueError as exc:
+        raise FeedValidationError("data do EPSS inválida") from exc
 
 
 def parse_epss_csv(raw: bytes, previous_count: int | None = None) -> dict[str, float]:

@@ -38,7 +38,7 @@ def _lab() -> dict[str, Any]:
     return yaml.load(text, Loader=_ComposeLoader)  # noqa: S506 - SafeLoader + 2 etiquetas
 
 
-CORE = ("postgres", "db-init", "api", "orchestrator", "processor", "notifier")
+CORE = ("postgres", "db-init", "api", "orchestrator", "processor", "notifier", "intel")
 
 
 def _networks(svc: dict[str, Any]) -> set[str]:
@@ -201,6 +201,11 @@ def test_lab_overlay_only_adds_lab_switches() -> None:
             }
             assert svc["volumes"] == ["../secrets/lab/tls/ca.crt:/etc/perimetro/lab-ca.crt:ro"]
             continue
+        if name == "intel":
+            assert svc == {
+                "environment": {"PERIMETRO_ALLOW_LAB": "1", "PERIMETRO_INTEL_OFFLINE": "1"}
+            }
+            continue
         if name == "orchestrator":
             assert svc["environment"] == {
                 "PERIMETRO_ALLOW_LAB": "1",
@@ -257,6 +262,10 @@ def test_core_zone_is_separated_from_scan_zone() -> None:
     assert _networks(SERVICES["notifier"]) == {"core", "alerts"}
     assert "internal" not in SPEC["networks"]["alerts"]
     assert [n for n, svc in SERVICES.items() if "alerts" in _networks(svc)] == ["notifier"]
+    # Feeds (ADR 0033): só o intel sai para os buscar, sem broker nem zona de scan.
+    assert _networks(SERVICES["intel"]) == {"core", "feeds"}
+    assert "internal" not in SPEC["networks"]["feeds"]
+    assert [n for n, svc in SERVICES.items() if "feeds" in _networks(svc)] == ["intel"]
     assert "internal" not in SPEC["networks"]["edge"]  # ACME e IdP
     for name in WORKERS:
         assert "core" not in _networks(SERVICES[name])
@@ -283,6 +292,10 @@ def test_each_secret_only_where_needed() -> None:
     assert set(SERVICES["notifier"]["secrets"]) == {"postgres_app", "alert_key", "smtp_password"}
     assert SERVICES["notifier"]["environment"]["PERIMETRO_DB_USER"] == "perimetro_app"
     assert holders["postgres_bff"] == {"db-init", "bff"}
+    # Só o intel (e o db-init, que cria o papel) tem a palavra-passe do papel dos feeds.
+    assert holders["postgres_intel"] == {"db-init", "intel"}
+    assert SERVICES["intel"]["secrets"] == ["postgres_intel"]
+    assert SERVICES["intel"]["environment"]["PERIMETRO_DB_USER"] == "perimetro_intel"
     assert holders["bff_key"] == {"bff"}
     assert holders["oidc_client_secret"] == {"bff"}
     assert set(SERVICES["bff"]["secrets"]) == {"postgres_bff", "oidc_client_secret", "bff_key"}
@@ -308,7 +321,7 @@ def test_edge_chain_and_trusted_proxies() -> None:
 
 
 def test_core_services_wait_for_schema() -> None:
-    for name in ("api", "orchestrator", "processor", "notifier"):
+    for name in ("api", "orchestrator", "processor", "notifier", "intel"):
         cond = SERVICES[name]["depends_on"]["db-init"]["condition"]
         assert cond == "service_completed_successfully", name
 
