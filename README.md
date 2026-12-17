@@ -9,7 +9,7 @@ A ordem não depende só da nota CVSS. Primeiro vem o que já está a ser explor
 (catálogo KEV da CISA), depois a probabilidade de exploração (EPSS da FIRST) e só no fim
 a gravidade. Cada achado traz uma explicação curta do porquê da prioridade.
 
-> Estado: versão 1.2 (fases 1 a 4 concluídas). Use o Perímetro apenas em domínios seus
+> Estado: versão 1.4 (fases 1 a 6 concluídas). Use o Perímetro apenas em domínios seus
 > ou com autorização escrita do titular.
 
 ## Como funciona
@@ -53,6 +53,13 @@ a gravidade. Cada achado traz uma explicação curta do porquê da prioridade.
 14. Domínios parecidos com o do cliente já registados (só DNS) e contas do domínio em
     fugas de dados, pelo Have I Been Pwned, sem guardar emails (ADR 0040).
 15. A zona de scan fala IPv4 e IPv6 com as mesmas regras (ADR 0042).
+16. Cada ativo tem criticidade e dono, que pesam na prioridade. Um risco aceite tem
+    justificação, aprovador e data de fim, e volta a abrir quando expira (ADR 0045).
+17. Cada achado traz a correção pronta a copiar para Caddy, nginx, Apache ou DNS, e
+    cada canal recebe um resumo semanal com as três ações mais úteis (ADR 0046).
+18. Avisa antes de o domínio ou o certificado expirarem e quando o software está em fim
+    de vida (ADR 0047). Reporta bases de dados, filas, APIs de orquestração e acessos
+    remotos abertos à Internet (ADR 0049).
 
 ## Segurança
 

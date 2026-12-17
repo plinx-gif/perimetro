@@ -14,7 +14,7 @@ estrito, bandit, Semgrep, CodeQL, gitleaks, pip-audit) e revisão de código.
 | 3 | Validação adversarial com ferramentas abertas e fecho de riscos residuais | v1.1 sem achados por rever e pacote para pentest externo | Feita (v1.1.0) |
 | 4 | Ver mais e melhor (nível 2): KEV e EPSS em produção, DNS e email, segredos expostos, proteção à frente do site, ISO 27001 e NIS2 | v1.2 com cada verificação provada no laboratório | Feita (v1.2.0) |
 | 5 | Operar como serviço (nível 3): re-teste de um achado, prazos e relatório mensal, domínios parecidos e credenciais vazadas, KEK num KMS, IPv6, assinatura sem chave e pentest externo | v1.3 com cada passo provado no laboratório | Feita (v1.3.0) |
-| 6 | Do retrato ao filme (revisão externa de 17/12): instalação rápida, contexto do ativo e aceitação de risco, correção pronta e resumo semanal, expiração e fim de vida, corpus de regressão, serviços não-HTTP, fila durável e break-glass | v1.4 com cada passo provado | Em curso |
+| 6 | Do retrato ao filme (revisão externa de 17/12): instalação rápida, contexto do ativo e aceitação de risco, correção pronta e resumo semanal, expiração e fim de vida, corpus de regressão, serviços não-HTTP, fila durável e break-glass | v1.4 com cada passo provado | Feita (v1.4.0) |
 
 ## Fase 2, passo a passo
 
