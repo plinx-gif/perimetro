@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import secrets
 import sys
 import time
 from pathlib import Path
@@ -153,6 +154,18 @@ def prepare() -> None:
     if os.geteuid() == 0:
         os.chown(key_path, 10001, 10001)  # lido pelo IdP do laboratório (utilizador 10001)
     make_tls()
+    make_keycloak()
+
+
+def make_keycloak() -> None:
+    """Palavra-passe dos utilizadores e segredo TOTP do Keycloak do laboratório (gerados
+    em cada preparação; lidos pelo Keycloak e pelo teste, uid 10001)."""
+    kc = LAB / "keycloak"
+    kc.mkdir(exist_ok=True)
+    kc.chmod(0o755)
+    for name in ("password", "otp"):
+        if not (kc / name).exists():
+            _private_file(kc / name, secrets.token_hex(16).encode(), 10001)
 
 
 def token(sub: str, *, mfa: bool = True, **claims: Any) -> str:

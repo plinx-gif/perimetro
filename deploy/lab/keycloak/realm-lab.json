@@ -1,0 +1,138 @@
+{
+  "realm": "lab",
+  "enabled": true,
+  "sslRequired": "all",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "failureFactor": 5,
+  "permanentLockout": false,
+  "waitIncrementSeconds": 300,
+  "maxFailureWaitSeconds": 900,
+  "maxDeltaTimeSeconds": 43200,
+  "accessTokenLifespan": 300,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
+  "ssoSessionMaxLifespan": 28800,
+  "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyDigits": 6,
+  "otpPolicyPeriod": 30,
+  "otpPolicyLookAheadWindow": 1,
+  "browserFlow": "browser-mfa",
+  "authenticationFlows": [
+    {
+      "alias": "browser-mfa",
+      "description": "Browser com palavra-passe e OTP; amr = pwd + mfa",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {"authenticator": "auth-cookie", "requirement": "ALTERNATIVE", "priority": 10, "authenticatorFlow": false, "userSetupAllowed": false},
+        {"flowAlias": "browser-mfa-forms", "requirement": "ALTERNATIVE", "priority": 20, "authenticatorFlow": true, "userSetupAllowed": false}
+      ]
+    },
+    {
+      "alias": "browser-mfa-forms",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {"authenticator": "auth-username-password-form", "authenticatorConfig": "ref-pwd", "requirement": "REQUIRED", "priority": 10, "authenticatorFlow": false, "userSetupAllowed": false},
+        {"flowAlias": "browser-mfa-otp", "requirement": "CONDITIONAL", "priority": 20, "authenticatorFlow": true, "userSetupAllowed": false}
+      ]
+    },
+    {
+      "alias": "browser-mfa-otp",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {"authenticator": "conditional-user-configured", "requirement": "REQUIRED", "priority": 10, "authenticatorFlow": false, "userSetupAllowed": false},
+        {"authenticator": "auth-otp-form", "authenticatorConfig": "ref-otp", "requirement": "REQUIRED", "priority": 20, "authenticatorFlow": false, "userSetupAllowed": false}
+      ]
+    }
+  ],
+  "authenticatorConfig": [
+    {"alias": "ref-pwd", "config": {"default.reference.value": "pwd"}},
+    {"alias": "ref-otp", "config": {"default.reference.value": "mfa"}}
+  ],
+  "clients": [
+    {
+      "clientId": "perimetro-painel",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${PERIMETRO_LAB_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": false,
+      "redirectUris": ["https://perimetro.lab.invalid/auth/callback"],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://perimetro.lab.invalid/",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "audiencia-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {"included.custom.audience": "perimetro-api", "access.token.claim": "true", "id.token.claim": "false"}
+        },
+        {
+          "name": "amr",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-amr-mapper",
+          "config": {"access.token.claim": "true", "id.token.claim": "true", "introspection.token.claim": "true"}
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "4e998b40-cc10-46b2-a1be-6ba59c8f18ed",
+      "username": "admin-kc",
+      "email": "admin-kc@lab.invalid",
+      "emailVerified": true,
+      "firstName": "Admin",
+      "lastName": "Laboratorio",
+      "enabled": true,
+      "credentials": [
+        {"type": "password", "value": "${PERIMETRO_LAB_USER_PASSWORD}", "temporary": false},
+        {
+          "type": "otp",
+          "userLabel": "laboratorio",
+          "secretData": "{\"value\":\"${PERIMETRO_LAB_OTP_SECRET}\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ]
+    },
+    {
+      "id": "91fda881-2752-4a36-8f2b-241e340aa2e4",
+      "username": "sem-mfa-kc",
+      "email": "sem-mfa-kc@lab.invalid",
+      "emailVerified": true,
+      "firstName": "Sem",
+      "lastName": "MFA",
+      "enabled": true,
+      "credentials": [{"type": "password", "value": "${PERIMETRO_LAB_USER_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "bfbed5c7-1e4a-43c0-b6ef-5908b5b4ba94",
+      "username": "bruto-kc",
+      "email": "bruto-kc@lab.invalid",
+      "emailVerified": true,
+      "firstName": "Forca",
+      "lastName": "Bruta",
+      "enabled": true,
+      "credentials": [{"type": "password", "value": "${PERIMETRO_LAB_USER_PASSWORD}", "temporary": false}]
+    }
+  ]
+}

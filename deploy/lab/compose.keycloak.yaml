@@ -1,0 +1,56 @@
+# Laboratório com um Keycloak real no lugar do IdP simulado (ADR 0013, docs/idp.md).
+# Só para o teste deploy/tests/keycloak_e2e.py, chamado por lab_ataques.sh:
+#   docker compose -f compose.yaml -f lab/compose.lab.yaml -f lab/compose.keycloak.yaml up -d
+#
+# O Keycloak fica com o IP, o nome (idp.lab.invalid) e o certificado do IdP simulado, e o
+# realm "lab" segue a configuração de docs/idp.md: cliente confidencial, só Standard flow,
+# PKCE S256 obrigatório, redirect URI exato, OTP com amr "mfa", proteção contra força
+# bruta. A API deixa o JWKS em ficheiro e vai buscar as chaves ao Keycloak por https.
+services:
+  lab-idp:
+    image: keycloak/keycloak:26.4.7@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007
+    # O Keycloak reconstrói-se no arranque (start-dev): a raiz não pode ser só de leitura.
+    read_only: false
+    # Utilizador 10001 (lê a chave TLS do IdP e o segredo do cliente) com o grupo 0, a
+    # que pertencem os ficheiros do Keycloak (como no OpenShift).
+    user: "10001:10001"
+    group_add: ["0"]
+    entrypoint: ["/opt/lab/start.sh"]
+    environment: !override
+      KC_LOG_LEVEL: warn
+      JAVA_OPTS_KC_HEAP: "-XX:MaxRAMPercentage=60"
+    volumes: !override
+      - ./lab/keycloak/start.sh:/opt/lab/start.sh:ro
+      - ./lab/keycloak/realm-lab.json:/opt/keycloak/data/import/realm-lab.json:ro
+      - ../secrets/lab/keycloak:/etc/lab/keycloak:ro
+      - ../secrets/lab/tls:/etc/lab/tls:ro
+    tmpfs: !override
+      - /tmp:size=64m,mode=1777,nosuid,nodev
+    pids_limit: 512
+    mem_limit: 1536m
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  api:
+    environment:
+      PERIMETRO_OIDC_JWKS_FILE: ""  # vazio: a API usa PERIMETRO_OIDC_JWKS_URL
+      PERIMETRO_OIDC_JWKS_URL: https://idp.lab.invalid/realms/lab/protocol/openid-connect/certs
+      SSL_CERT_FILE: /etc/perimetro/lab-ca.crt
+    volumes:
+      - ../secrets/lab/tls/ca.crt:/etc/perimetro/lab-ca.crt:ro
+    depends_on:
+      lab-idp: {condition: service_healthy}
+
+  bff:
+    depends_on:
+      lab-idp: {condition: service_healthy}
+
+  # O teste lê as credenciais do laboratório e o segredo do cliente (para provar que o
+  # PKCE protege mesmo com o segredo do cliente roubado).
+  lab-client:
+    volumes:
+      - ../secrets/lab/keycloak:/etc/lab/keycloak:ro
+    secrets: [oidc_client_secret]

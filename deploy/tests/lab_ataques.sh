@@ -35,5 +35,23 @@ python3 -m pytest -p no:cacheprovider -q tests/schemathesis_live.py || rc=1
 phase "3. Playwright: XSS armazenado e fluxos de sessão num browser real"
 "${COMPOSE[@]}" --profile browser run --rm --no-deps lab-browser /opt/tests/browser_e2e.py || rc=1
 
+phase "4. OIDC contra um Keycloak real (redirect_uri, state, PKCE, MFA, força bruta)"
+KC=("${COMPOSE[@]}" -f lab/compose.keycloak.yaml)
+"${KC[@]}" up -d --no-build
+for _ in $(seq 90); do
+  [ "$(docker inspect -f '{{.State.Health.Status}}' "$("${KC[@]}" ps -q lab-idp)")" = healthy ] && break
+  sleep 2
+done
+python3 -I - <<'PY' || rc=1
+import sys
+sys.path.insert(0, "tests")
+from api_e2e import create_org
+print("organização do Keycloak:", create_org("Lab Keycloak", "4e998b40-cc10-46b2-a1be-6ba59c8f18ed"))
+PY
+"${KC[@]}" --profile e2e run --rm --no-deps lab-client /opt/tests/keycloak_e2e.py || rc=1
+"${KC[@]}" logs --no-color lab-idp | tail -20
+# Volta ao IdP simulado (as fases seguintes usam tokens do JWKS do laboratório).
+"${COMPOSE[@]}" up -d --no-build
+
 "${COMPOSE[@]}" logs --no-color api bff caddy lab-idp | tail -40
 exit "$rc"
