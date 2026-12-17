@@ -70,7 +70,7 @@ regra das fases anteriores: um passo, uma ADR, testes, CI e CodeQL verdes.
 | Passo | Conteúdo | Como se prova |
 | --- | --- | --- |
 | 5.1 | Re-testar um achado só: um scan ao nome do achado, com as regras de qualquer scan, e o resultado (corrigido, continua, inconclusivo) no achado e no painel | Feito (ADR 0038). Testes com BD real (papéis, IDOR, limite diário, domínio verificado) e do painel |
-| 5.2 | Prazos por prioridade visíveis (P1 3 dias, P2 7, P3 30, P4 90) e resumo mensal automático pelos canais de alerta | Testes com relógio controlado; resumo enviado ao recetor do laboratório |
+| 5.2 | Prazos por prioridade visíveis (P1 3 dias, P2 7, P3 30, P4 90) e resumo mensal automático pelos canais de alerta | Feito (ADR 0039). Testes com BD real (prazos, reabertura, decisões de pessoas, fila idempotente por mês, isolamento), do CSV, do PDF e do painel |
 | 5.3 | Domínios parecidos registados (typosquatting, só DNS) e credenciais vazadas do domínio (Have I Been Pwned, só com chave do cliente) | Testes com DNS simulado e servidor HIBP falso; nada de pedidos à Internet no CI |
 | 5.4 | KEK fora do anfitrião: Vault Transit (cifra e decifra no Vault, a chave nunca sai), rotação sem reescrever as provas | Vault no laboratório; testes de rotação e de Vault indisponível |
 | 5.5 | IPv6 na zona de scan: resolução AAAA, política de rede e egress por família | Alvo IPv6 no laboratório; worker comprometido também em IPv6 |

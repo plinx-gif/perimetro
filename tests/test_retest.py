@@ -173,7 +173,7 @@ def test_domain_findings_use_their_name_or_the_domain(ctx: dict[str, Any]) -> No
     r = client.post(_url(org, spf, "/retest"), headers=_auth("rt_analyst"))
     assert r.status_code == 202 and r.json()["hostnames"] == ["dns-reteste.pt"]
     got = client.get(_url(org, spf), headers=_auth("rt_viewer")).json()
-    assert got["hostname"] is None and got["port"] is None
+    assert got["hostname"] == "dns-reteste.pt" and got["port"] is None
 
 
 def test_retest_needs_a_verified_domain(ctx: dict[str, Any]) -> None:

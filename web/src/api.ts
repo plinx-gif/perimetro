@@ -110,6 +110,13 @@ export interface Finding {
   score: number;
   confidence: string;
   status: string;
+  hostname: string;
+  port: number | null;
+  /** Desde quando conta o prazo (1.ª vez visto ou última reabertura). */
+  aberto_desde: string;
+  /** Data-limite pela prioridade (P1 3 dias, P2 7, P3 30, P4 90); só em aberto. */
+  prazo: string | null;
+  prazo_ultrapassado: boolean;
   reteste?: Retest | null;
 }
 

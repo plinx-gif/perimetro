@@ -20,7 +20,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -154,9 +154,147 @@ def build_intel_payload(conn: Conn, version: str, public_origin: str) -> dict[st
     }
 
 
+def month_start(day: date) -> date:
+    return day.replace(day=1)
+
+
+def previous_month(day: date) -> date:
+    """Primeiro dia do mês anterior ao de ``day``: o mês que o resumo cobre."""
+    return month_start(month_start(day) - timedelta(days=1))
+
+
+def enqueue_monthly(db: Database, today: date) -> int:
+    """Põe o resumo do mês anterior na caixa de saída de cada canal ativo (ADR 0039).
+
+    Idempotente: UNIQUE (org, canal, mês). Canais criados depois desse mês não recebem
+    o resumo de um mês em que não existiam. Corre por organização, sob RLS.
+    """
+    period = previous_month(today)
+    with db.identity() as conn:
+        orgs = [r["org_id"] for r in conn.execute("SELECT org_id FROM perimetro.monthly_orgs()")]
+    queued = 0
+    for org in orgs:
+        with db.tenant(uuid.UUID(str(org))) as conn:
+            cur = conn.execute(
+                "INSERT INTO perimetro.alert_deliveries (org_id, channel_id, period) "
+                "SELECT org_id, id, %s FROM perimetro.alert_channels "
+                "WHERE enabled AND created_at < %s ON CONFLICT DO NOTHING",
+                (period, month_start(today)),
+            )
+            queued += cur.rowcount
+    return queued
+
+
+_MONTH_EVENTS = """
+SELECT e.kind, count(*) AS n,
+       percentile_cont(0.5) WITHIN GROUP (
+           ORDER BY extract(epoch FROM e.at - f.first_seen) / 86400) AS mediana
+FROM perimetro.finding_events e
+JOIN perimetro.findings f ON f.org_id = e.org_id AND f.id = e.finding_id
+WHERE e.at >= %(start)s AND e.at < %(end)s
+GROUP BY e.kind
+"""
+
+# Achados em aberto com o prazo da prioridade ultrapassado, os mais atrasados primeiro.
+_OVERDUE = """
+SELECT f.tier, f.rule, f.cve, coalesce(a.hostname, f.hostname, dm.name) AS hostname, s.port,
+       floor(extract(epoch FROM now() - (op.aberto_desde + perimetro.tier_deadline(f.tier)))
+             / 86400)::int AS dias
+FROM perimetro.findings f
+LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
+LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
+LEFT JOIN perimetro.domains dm ON dm.org_id = f.org_id AND dm.id = f.domain_id
+CROSS JOIN LATERAL (
+    SELECT perimetro.finding_opened_at(f.org_id, f.id, f.first_seen) AS aberto_desde
+) op
+WHERE f.status IN ('aberto', 'reaberto')
+  AND op.aberto_desde + perimetro.tier_deadline(f.tier) < now()
+ORDER BY f.tier, 6 DESC, 4, s.port NULLS FIRST
+"""
+
+
+def build_monthly_payload(conn: Conn, period: date, public_origin: str) -> dict[str, Any]:
+    """Resumo do mês: o que está em aberto, o que passou do prazo, o que entrou e o que
+    foi corrigido nesse mês, e o tempo mediano de correção (ADR 0039)."""
+    start = datetime(period.year, period.month, 1, tzinfo=UTC)
+    end_day = month_start(period + timedelta(days=32))
+    end = datetime(end_day.year, end_day.month, 1, tzinfo=UTC)
+    org = conn.execute(
+        "SELECT name FROM perimetro.organizations WHERE id = perimetro.current_org()"
+    ).fetchone()
+    if org is None:
+        raise SendError("organização desapareceu")
+    open_by_tier = {
+        str(r["tier"]): int(str(r["n"]))
+        for r in conn.execute(
+            "SELECT tier, count(*) AS n FROM perimetro.findings "
+            "WHERE status IN ('aberto', 'reaberto') GROUP BY tier"
+        ).fetchall()
+    }
+    events = {str(r["kind"]): r for r in conn.execute(_MONTH_EVENTS, {"start": start, "end": end})}
+    overdue = conn.execute(_OVERDUE).fetchall()
+    fixed = events.get("corrigido")
+    median = None if fixed is None or fixed["mediana"] is None else float(str(fixed["mediana"]))
+    return {
+        "tipo": "perimetro.resumo.mensal",
+        "versao": 1,
+        "mes": period.strftime("%Y-%m"),
+        "organizacao": str(org["name"]),
+        "abertos": {t: open_by_tier.get(t, 0) for t in ("P1", "P2", "P3", "P4")},
+        "prazo_ultrapassado": len(overdue),
+        "novos_no_mes": int(str(events["novo"]["n"])) if "novo" in events else 0,
+        "reabertos_no_mes": int(str(events["reaberto"]["n"])) if "reaberto" in events else 0,
+        "corrigidos_no_mes": 0 if fixed is None else int(str(fixed["n"])),
+        "dias_medianos_ate_corrigir": None if median is None else round(median, 1),
+        "atrasados": [
+            {
+                "prioridade": str(r["tier"]),
+                "regra": r["rule"],
+                "cve": r["cve"],
+                "ativo": _subject(r),
+                "dias_de_atraso": int(str(r["dias"])),
+            }
+            for r in overdue[:MAX_ITEMS]
+        ],
+        "painel": public_origin.rstrip("/") + "/",
+    }
+
+
+def _monthly_email(payload: dict[str, Any]) -> tuple[str, str]:
+    open_ = payload["abertos"]
+    subject = (
+        f"Perímetro: resumo de {payload['mes']} ({sum(open_.values())} em aberto, "
+        f"{payload['prazo_ultrapassado']} fora do prazo)"
+    )
+    median = payload["dias_medianos_ate_corrigir"]
+    lines = [
+        f"Resumo mensal de {payload['organizacao']}, {payload['mes']}.",
+        "",
+        "Em aberto: " + "   ".join(f"{t}: {n}" for t, n in open_.items()),
+        f"Fora do prazo: {payload['prazo_ultrapassado']}",
+        f"No mês: {payload['novos_no_mes']} novos, {payload['reabertos_no_mes']} reabertos, "
+        f"{payload['corrigidos_no_mes']} corrigidos",
+        "Tempo mediano até corrigir: "
+        + ("sem correções no mês" if median is None else f"{median} dias"),
+        "",
+    ]
+    if payload["atrasados"]:
+        lines.append("Fora do prazo (P1 3 dias, P2 7, P3 30, P4 90):")
+        lines += [
+            f"- [{i['prioridade']}] {i['cve'] or i['regra']} em {i['ativo']}, "
+            f"{i['dias_de_atraso']} dias de atraso"
+            for i in payload["atrasados"]
+        ]
+        lines.append("")
+    lines.append(f"Detalhes no painel: {payload['painel']}")
+    return subject, "\n".join(lines) + "\n"
+
+
 def email_text(payload: dict[str, Any]) -> tuple[str, str]:
     if payload["tipo"] == "perimetro.kev.atualizacao":
         return _intel_email(payload)
+    if payload["tipo"] == "perimetro.resumo.mensal":
+        return _monthly_email(payload)
     subject = (
         f"Perímetro: {payload['novos']} novos e {payload['reabertos']} reabertos "
         f"em {payload['dominio']}"
@@ -193,6 +331,8 @@ def _intel_email(payload: dict[str, Any]) -> tuple[str, str]:
 def _deliver(conn: Conn, cfg: Config, row: dict[str, Any]) -> None:
     if row["intel_version"] is not None:
         payload = build_intel_payload(conn, str(row["intel_version"]), cfg.public_origin)
+    elif row["period"] is not None:
+        payload = build_monthly_payload(conn, row["period"], cfg.public_origin)
     else:
         payload = build_payload(conn, row["job_id"], cfg.public_origin)
     if row["kind"] == "webhook":
@@ -213,7 +353,7 @@ def _deliver(conn: Conn, cfg: Config, row: dict[str, Any]) -> None:
 def process_one(db: Database, cfg: Config, delivery: uuid.UUID, org: uuid.UUID) -> str | None:
     with db.tenant(org) as conn:
         row = conn.execute(
-            "SELECT d.id, d.job_id, d.intel_version, d.attempts, c.id AS channel_id, "
+            "SELECT d.id, d.job_id, d.intel_version, d.period, d.attempts, c.id AS channel_id, "
             "c.kind, c.target, c.secret_sealed, c.enabled FROM perimetro.alert_deliveries d "
             "JOIN perimetro.alert_channels c ON c.org_id = d.org_id AND c.id = d.channel_id "
             "WHERE d.id = %s AND d.status = 'pendente' AND d.next_attempt <= now() "
@@ -256,6 +396,7 @@ def process_one(db: Database, cfg: Config, delivery: uuid.UUID, org: uuid.UUID) 
                     {
                         "scan": str(row["job_id"]) if row["job_id"] else None,
                         "kev": row["intel_version"],
+                        "mes": str(row["period"]) if row["period"] else None,
                         "tentativa": attempts,
                         "erro": error,
                     }
@@ -326,7 +467,14 @@ def main() -> None:  # pragma: no cover - processo de longa duração, testado n
     db = Database(db_dsn(), max_size=2)
     db.open()
     log.info("serviço de alertas pronto", extra={"lab": bool(cfg.lab_networks)})
+    next_monthly = 0.0
     while True:
+        if time.monotonic() >= next_monthly:  # uma vez por hora chega: é idempotente
+            try:
+                enqueue_monthly(db, datetime.now(UTC).date())
+            except Exception:
+                log.exception("erro ao pôr o resumo mensal na fila")
+            next_monthly = time.monotonic() + 3600
         if run_once(db, cfg) == 0:
             time.sleep(5)
 

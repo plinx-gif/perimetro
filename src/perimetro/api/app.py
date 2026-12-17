@@ -165,12 +165,17 @@ class FindingOut(StrictModel):
     score: float
     confidence: str
     status: str
+    hostname: str  # nome do ativo ou, nos achados de domínio, o nome ou o domínio
+    port: int | None  # None: achado do domínio (DNS e email)
+    # Prazo por prioridade (ADR 0039): desde que abriu (1.ª vez visto ou última reabertura)
+    # mais 3, 7, 30 ou 90 dias. Só achados em aberto têm prazo.
+    aberto_desde: datetime.datetime
+    prazo: datetime.datetime | None
+    prazo_ultrapassado: bool
     reteste: RetestOut | None = None
 
 
 class FindingDetailOut(FindingOut):
-    hostname: str | None
-    port: int | None
     first_seen: datetime.datetime
     last_seen: datetime.datetime
 
@@ -474,8 +479,20 @@ def _enqueue_scan(  # noqa: PLR0913, PLR0917 - os campos do pedido e da auditori
 # LEFT JOIN LATERAL (alias "rt") nas duas consultas de achados. Fica repetido em texto
 # fixo de propósito: nenhuma consulta é montada a partir de pedaços.
 _FINDINGS_LIST = """
-SELECT f.id, f.cve, f.rule, f.tier, f.score, f.confidence, f.status, rt.*
+SELECT f.id, f.cve, f.rule, f.tier, f.score, f.confidence, f.status, f.first_seen,
+       f.last_seen, s.port, coalesce(a.hostname, f.hostname, d.name) AS hostname,
+       coalesce(a.domain_id, f.domain_id) AS domain_id, d.name AS domain, d.status AS dstatus,
+       op.aberto_desde,
+       CASE WHEN f.status IN ('aberto', 'reaberto')
+            THEN op.aberto_desde + perimetro.tier_deadline(f.tier) END AS prazo,
+       rt.*
 FROM perimetro.findings f
+LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
+LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
+JOIN perimetro.domains d ON d.org_id = f.org_id AND d.id = coalesce(a.domain_id, f.domain_id)
+CROSS JOIN LATERAL (
+    SELECT perimetro.finding_opened_at(f.org_id, f.id, f.first_seen) AS aberto_desde
+) op
 LEFT JOIN LATERAL (
     SELECT j.id AS rt_id, j.status AS rt_status,
            (SELECT e.kind FROM perimetro.finding_events e
@@ -485,7 +502,7 @@ LEFT JOIN LATERAL (
     FROM perimetro.scan_jobs j WHERE j.org_id = f.org_id AND j.retest_of = f.id
     ORDER BY j.created_at DESC LIMIT 1
 ) rt ON true
-ORDER BY f.tier, f.score DESC LIMIT %s
+ORDER BY f.tier, f.score DESC, f.id LIMIT %s
 """
 
 
@@ -505,22 +522,32 @@ def _retest_out(row: dict[str, Any]) -> RetestOut | None:
     return RetestOut(scan_id=row["rt_id"], estado=state, resultado=result)
 
 
-def _finding_fields(model: type[BaseModel], row: dict[str, Any]) -> dict[str, Any]:
+def _finding_fields(
+    model: type[BaseModel], row: dict[str, Any], now: datetime.datetime
+) -> dict[str, Any]:
     fields = {k: v for k, v in row.items() if k in model.model_fields}
-    return {**fields, "reteste": _retest_out(row)}
+    due = row["prazo"]
+    late = isinstance(due, datetime.datetime) and due < now
+    return {**fields, "prazo_ultrapassado": late, "reteste": _retest_out(row)}
 
 
 # Nome e domínio de um achado: o do ativo (achado de serviço) ou o do próprio achado
 # (achado de domínio, ADR 0034).
 _FINDING_SUBJECT = """
 SELECT f.id, f.cve, f.rule, f.tier, f.score, f.confidence, f.status, f.first_seen,
-       f.last_seen, s.port, coalesce(a.hostname, f.hostname) AS hostname,
+       f.last_seen, s.port, coalesce(a.hostname, f.hostname, d.name) AS hostname,
        coalesce(a.domain_id, f.domain_id) AS domain_id, d.name AS domain, d.status AS dstatus,
+       op.aberto_desde,
+       CASE WHEN f.status IN ('aberto', 'reaberto')
+            THEN op.aberto_desde + perimetro.tier_deadline(f.tier) END AS prazo,
        rt.*
 FROM perimetro.findings f
 LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
 LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
 JOIN perimetro.domains d ON d.org_id = f.org_id AND d.id = coalesce(a.domain_id, f.domain_id)
+CROSS JOIN LATERAL (
+    SELECT perimetro.finding_opened_at(f.org_id, f.id, f.first_seen) AS aberto_desde
+) op
 LEFT JOIN LATERAL (
     SELECT j.id AS rt_id, j.status AS rt_status,
            (SELECT e.kind FROM perimetro.finding_events e
@@ -923,7 +950,8 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
                 _FINDINGS_LIST,
                 (limit,),
             ).fetchall()
-        return [FindingOut.model_validate(_finding_fields(FindingOut, r)) for r in rows]
+        now = datetime.datetime.now(datetime.UTC)
+        return [FindingOut.model_validate(_finding_fields(FindingOut, r, now)) for r in rows]
 
     @app.get("/v1/orgs/{org_id}/findings/{finding_id}")
     def get_finding(
@@ -933,7 +961,9 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
             row = conn.execute(_FINDING_SUBJECT, (finding_id,)).fetchone()
             if row is None:
                 raise _NOT_FOUND
-        return FindingDetailOut.model_validate(_finding_fields(FindingDetailOut, row))
+        return FindingDetailOut.model_validate(
+            _finding_fields(FindingDetailOut, row, datetime.datetime.now(datetime.UTC))
+        )
 
     @app.post(
         "/v1/orgs/{org_id}/findings/{finding_id}/retest", status_code=status.HTTP_202_ACCEPTED

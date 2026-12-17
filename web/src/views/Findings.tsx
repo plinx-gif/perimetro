@@ -12,6 +12,21 @@ const TIERS = [
 
 const ABERTOS = new Set(["aberto", "reaberto"]);
 
+const dia = new Intl.DateTimeFormat("pt-PT", { day: "numeric", month: "short", timeZone: "UTC" });
+
+/** Prazo em texto: a data, e quantos dias de atraso quando já passou. */
+function prazoTexto(f: Finding, agora: number): string {
+  if (f.prazo === null) {
+    return "—";
+  }
+  const limite = new Date(f.prazo);
+  if (!f.prazo_ultrapassado) {
+    return `até ${dia.format(limite)}`;
+  }
+  const dias = Math.max(1, Math.floor((agora - limite.getTime()) / 86_400_000));
+  return `${String(dias)} ${dias === 1 ? "dia" : "dias"} de atraso`;
+}
+
 const decimal = new Intl.NumberFormat("pt-PT", {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
@@ -41,11 +56,15 @@ function Resumo({ findings }: { findings: Finding[] }) {
   const open = findings.filter((f) => ABERTOS.has(f.status));
   const counts = TIERS.map((t) => ({ ...t, n: open.filter((f) => f.tier === t.id).length }));
   const label = counts.map((c) => `${c.id} ${c.name}: ${String(c.n)}`).join(", ");
+  const atrasados = open.filter((f) => f.prazo_ultrapassado).length;
   return (
     <div className="resumo">
       <p className="total">
         <strong>{open.length}</strong>
         <span>{open.length === 1 ? "achado em aberto" : "achados em aberto"}</span>
+        {atrasados > 0 && (
+          <span className="atraso">{atrasados === 1 ? "1 fora do prazo" : `${String(atrasados)} fora do prazo`}</span>
+        )}
       </p>
       <div>
         <Barra counts={counts} label={`Por prioridade: ${label}`} />
@@ -82,6 +101,7 @@ export function Findings({ org, onUnauthorized }: Props) {
   const { data, error, reload } = useLoad(load, onUnauthorized);
   const urls = exportUrls(org.id);
   const canRetest = org.role === "analyst" || org.role === "admin";
+  const [agora] = useState(() => Date.now());
   const [message, setMessage] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -136,8 +156,10 @@ export function Findings({ org, onUnauthorized }: Props) {
             <th>Prioridade</th>
             <th className="num">Pontuação</th>
             <th>CVE ou regra</th>
+            <th>Onde</th>
             <th>Confiança</th>
             <th>Estado</th>
+            <th>Prazo</th>
             {canRetest && <th>Ações</th>}
           </tr>
         </thead>
@@ -149,11 +171,13 @@ export function Findings({ org, onUnauthorized }: Props) {
               </td>
               <td className="num mono">{decimal.format(f.score)}</td>
               <td className="mono">{f.cve ?? f.rule ?? "—"}</td>
+              <td className="mono">{f.port === null ? f.hostname : `${f.hostname}:${String(f.port)}`}</td>
               <td>{f.confidence}</td>
               <td>
                 {f.status.replace("_", " ")}
                 {f.reteste && <span className="discreto"> · {RESULTADO[f.reteste.resultado]}</span>}
               </td>
+              <td className={f.prazo_ultrapassado ? "atraso" : undefined}>{prazoTexto(f, agora)}</td>
               {canRetest && (
                 <td>
                   <button
@@ -170,7 +194,7 @@ export function Findings({ org, onUnauthorized }: Props) {
           ))}
           {data?.length === 0 && (
             <tr>
-              <td colSpan={canRetest ? 6 : 5}>Sem achados.</td>
+              <td colSpan={canRetest ? 8 : 7}>Sem achados.</td>
             </tr>
           )}
         </tbody>

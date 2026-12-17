@@ -22,7 +22,10 @@ SELECT f.tier, f.score, f.cve, f.rule, f.confidence, f.status, f.epss, f.cvss,
        coalesce(a.hostname, f.hostname, dm.name) AS hostname,
        coalesce(host(a.ip), '') AS ip, s.port, coalesce(s.protocol, 'dns') AS protocol,
        coalesce(s.service, 'dns') AS service, coalesce(s.product, '') AS product,
-       coalesce(s.version, '') AS version
+       coalesce(s.version, '') AS version,
+       CASE WHEN f.status IN ('aberto', 'reaberto')
+            THEN perimetro.finding_opened_at(f.org_id, f.id, f.first_seen)
+                 + perimetro.tier_deadline(f.tier) END AS due
 FROM perimetro.findings f
 LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
 LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
@@ -52,6 +55,7 @@ class FindingRow:
     service: str
     product: str
     version: str
+    due: datetime | None = None  # prazo da prioridade; só em aberto (ADR 0039)
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +86,7 @@ def _row(r: dict[str, Any]) -> FindingRow:
         service=str(r["service"]),
         product=str(r["product"]),
         version=str(r["version"]),
+        due=r["due"],
     )
 
 

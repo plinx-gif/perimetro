@@ -91,7 +91,9 @@ RULE_ACTIONS = {
 _OPEN_QUERY = """
 SELECT f.tier, f.score, f.cve, f.rule, f.kev_version,
        coalesce(a.hostname, f.hostname, dm.name) AS hostname, s.port,
-       coalesce(s.product, '') AS product
+       coalesce(s.product, '') AS product,
+       perimetro.finding_opened_at(f.org_id, f.id, f.first_seen)
+           + perimetro.tier_deadline(f.tier) < now() AS overdue
 FROM perimetro.findings f
 LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
 LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
@@ -132,6 +134,7 @@ class OpenFinding:
     hostname: str
     port: int | None  # None: achado do domínio (DNS e email)
     product: str
+    overdue: bool = False  # passou o prazo da prioridade (ADR 0039)
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +181,7 @@ def _open(r: dict[str, Any]) -> OpenFinding:
         hostname=str(r["hostname"]),
         port=None if r["port"] is None else _int(r["port"]),
         product=str(r["product"] or ""),
+        overdue=bool(r["overdue"]),
     )
 
 
@@ -451,6 +455,13 @@ def _layout(report: Executive) -> list[list[Item]]:
         noun = "problema está" if kev == 1 else "problemas estão"
         page.paragraph(
             f"{kev} {noun} na lista KEV da CISA: há exploração confirmada na internet.",
+            color="texto",
+        )
+    late = sum(1 for f in report.open_findings if f.overdue)
+    if late:
+        noun = "problema passou" if late == 1 else "problemas passaram"
+        page.paragraph(
+            f"{late} {noun} o prazo da prioridade (P1 3 dias, P2 7, P3 30, P4 90).",
             color="texto",
         )
     page.paragraph(
