@@ -21,7 +21,7 @@ from perimetro.db.admin import create_organization
 from perimetro.db.keys import tenant_cipher
 from perimetro.db.session import Database
 from perimetro.intel.edge import KevRecord
-from perimetro.processor.process import CveIntel, process_result
+from perimetro.processor.process import CveIntel, _step_reason, process_result
 
 from .conftest import DbEnv
 
@@ -571,6 +571,29 @@ def test_no_origin_finding_without_cdn_or_with_a_different_site(db: Database) ->
     for s in (scan, scan2):
         sql = "SELECT count(*) FROM perimetro.findings WHERE rule = 'origem-exposta'"
         assert _one(db, s.org, sql) == 0
+
+
+def test_step_reason_shows_why_no_target_was_touched() -> None:
+    """Um passo em que o worker recusou todos os alvos (ex.: DNS rebinding) fica com o
+    motivo visível; antes aparecia "ok" sem motivo, como um passo sem achados."""
+    target = m.Target(
+        hostname="troca.rb.example.com", ip="172.31.250.100", state=S.ACTIVE, tools=(m.Tool.NMAP,)
+    )
+    refused = OutcomeMessage(
+        hostname=target.hostname,
+        ip=target.ip,
+        ran=False,
+        reason="DNS mudou desde o plano (possível rebinding)",
+    )
+    ran = OutcomeMessage(
+        hostname="b.example.com", ip="198.51.100.7", ran=True, reason="", returncode=0
+    )
+    assert _step_reason([(refused, target)], []) == (
+        "nenhum alvo analisado: DNS mudou desde o plano (possível rebinding) (troca.rb.example.com)"
+    )
+    assert _step_reason([(refused, target), (ran, target)], []) == ""
+    failed = ran.model_copy(update={"returncode": 2})
+    assert _step_reason([(failed, target)], [failed]) == "código de saída 2 em b.example.com"
 
 
 def test_end_of_life_software_from_the_banner(db: Database) -> None:

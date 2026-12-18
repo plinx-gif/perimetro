@@ -26,6 +26,7 @@ rede de saída só sua ("feeds"). Não tem a KEK, nem o broker, nem acesso aos w
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -34,7 +35,7 @@ import sys
 import time
 import urllib.parse
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -42,6 +43,7 @@ from pathlib import Path
 from perimetro.core.config import db_dsn
 from perimetro.core.errors import FeedValidationError
 from perimetro.core.logs import setup_logging
+from perimetro.core.netpolicy import IPNetwork
 from perimetro.db.session import Conn, Database
 from perimetro.intel import hibp, rdap
 from perimetro.intel.feeds import (
@@ -291,8 +293,32 @@ def check_expiry(db: Database, get: Fetcher, bootstrap_raw: bytes, now: datetime
     return expiring
 
 
-def hibp_domain_url(name: str) -> str:
-    return f"{hibp.API}/breacheddomain/{urllib.parse.quote(name, safe='.-')}"
+def hibp_domain_url(name: str, api: str = hibp.API) -> str:
+    return f"{api}/breacheddomain/{urllib.parse.quote(name, safe='.-')}"
+
+
+@dataclass(frozen=True, slots=True)
+class HibpEndpoint:
+    """Onde está a API do HIBP. Fora do laboratório é sempre a oficial; com
+    PERIMETRO_ALLOW_LAB=1 pode ser o simulador do laboratório (lab/hibp_mock.py), num IP
+    privado autorizado e com a CA de teste (ADR 0040)."""
+
+    api: str = hibp.API
+    lab_networks: tuple[IPNetwork, ...] = ()
+
+
+def hibp_endpoint(env: Mapping[str, str], tls: ssl.SSLContext) -> HibpEndpoint:
+    if env.get("PERIMETRO_ALLOW_LAB") != "1" or not env.get("PERIMETRO_LAB_HIBP_API"):
+        return HibpEndpoint()
+    ca = env.get("PERIMETRO_LAB_CA_FILE")
+    if ca:
+        tls.load_verify_locations(ca)
+    networks = tuple(
+        ipaddress.ip_network(n.strip())
+        for n in env.get("PERIMETRO_LAB_HIBP_NETWORKS", "").split(",")
+        if n.strip()
+    )
+    return HibpEndpoint(api=env["PERIMETRO_LAB_HIBP_API"].rstrip("/"), lab_networks=networks)
 
 
 def _db() -> Database:
@@ -326,6 +352,8 @@ def main(argv: list[str]) -> int:  # noqa: PLR0911, PLR0915  # pragma: no cover 
     def get(url: str) -> bytes:
         return fetch(url, tls=tls)
 
+    hibp_tls = ssl.create_default_context()
+    endpoint = hibp_endpoint(os.environ, hibp_tls)
     key_file = os.environ.get("PERIMETRO_HIBP_KEY_FILE")
     key = Path(key_file).read_text().strip() if key_file else ""
     pause = float(os.environ.get("PERIMETRO_HIBP_PAUSE_SECONDS", "6.5"))
@@ -333,15 +361,21 @@ def main(argv: list[str]) -> int:  # noqa: PLR0911, PLR0915  # pragma: no cover 
     def leaks(db: Database) -> None:
         def domain(name: str) -> bytes:
             return fetch(
-                hibp_domain_url(name),
-                tls=tls,
+                hibp_domain_url(name, endpoint.api),
+                tls=hibp_tls,
                 headers={"hibp-api-key": key},
                 limit=hibp.MAX_DOMAIN_BYTES,
                 missing_ok=True,
+                lab_networks=endpoint.lab_networks,
             )
 
         try:
-            catalog = fetch(f"{hibp.API}/breaches", tls=tls, limit=hibp.MAX_BREACHES_BYTES)
+            catalog = fetch(
+                f"{endpoint.api}/breaches",
+                tls=hibp_tls,
+                limit=hibp.MAX_BREACHES_BYTES,
+                lab_networks=endpoint.lab_networks,
+            )
             check_leaks(db, domain, catalog, datetime.now(UTC).date(), pause)
         except FeedValidationError as exc:
             log.warning("HIBP indisponível", extra={"motivo": str(exc)[:200]})

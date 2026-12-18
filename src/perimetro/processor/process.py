@@ -146,6 +146,19 @@ def _plan_targets(
     return pairs
 
 
+def _step_reason(
+    pairs: list[tuple[OutcomeMessage, m.Target]], failures: list[OutcomeMessage]
+) -> str:
+    if failures:
+        return f"código de saída {failures[0].returncode} em {failures[0].hostname}"
+    skipped = [o for o, _ in pairs if not o.ran and o.reason]
+    if skipped and not any(o.ran for o, _ in pairs):
+        # Nenhum alvo tocado (ex.: DNS rebinding apanhado pelo worker): o passo não
+        # falhou, mas o motivo tem de ficar visível no scan.
+        return f"nenhum alvo analisado: {skipped[0].reason} ({skipped[0].hostname})"
+    return ""
+
+
 def _stdout(outcome: OutcomeMessage) -> bytes:
     if outcome.stdout_b64 is None:
         return b""
@@ -678,11 +691,7 @@ def _process(  # noqa: PLR0913, PLR0917
     try:
         with db.tenant(org) as conn:
             status = "falhou" if failures else "ok"
-            reason = (
-                f"código de saída {failures[0].returncode} em {failures[0].hostname}"
-                if failures
-                else ""
-            )
+            reason = _step_reason(pairs, failures)
             conn.execute(
                 "INSERT INTO perimetro.scan_steps (org_id, job_id, tool, status, reason) "
                 "VALUES (%s, %s, %s, %s, %s)",

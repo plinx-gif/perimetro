@@ -79,17 +79,21 @@ OpenBao (MPL-2.0) ou do HashiCorp Vault e nunca chega ao anfitrião do Perímetr
 
    ```bash
    docker compose -f compose.yaml -f compose.kms.yaml run --rm --no-deps \
+     -v "$PWD/../secrets/postgres_owner.txt:/run/secrets/postgres_owner:ro" \
+     -e PERIMETRO_DB_OWNER_PASSWORD_FILE=/run/secrets/postgres_owner \
      -e PERIMETRO_KEK_PREVIOUS_FILE=/run/secrets/kek -e PERIMETRO_KEK_PREVIOUS_ID=kek-1 \
      --entrypoint python processor -I -m perimetro.db.cli migrate-kms
    ```
 
-   Corre como `perimetro_owner` (como o `rotate-kek`) e pode ser repetido. As provas
+   Corre como `perimetro_owner` (como o `rotate-kek`): a palavra-passe dele só entra
+   neste contentor efémero, nunca no processador em serviço. Pode ser repetido. As provas
    não são reescritas: só a DEK de cada organização muda de embrulho.
 5. Arrancar com o overlay: `docker compose -f compose.yaml -f compose.kms.yaml up -d`.
    Guardar a KEK antiga no cofre enquanto houver backups feitos com ela (90 dias).
 
 Rotação: `bao write -f transit/keys/perimetro/rotate` e depois `perimetro.db.cli
-rewrap-kms` (mesmo comando do passo 4, sem as variáveis da KEK anterior). As DEK passam
+rewrap-kms` (mesmo comando do passo 4, sem as variáveis da KEK anterior; o processo
+completo é provado no CI por `deploy/tests/kms_e2e.sh`, com um OpenBao real). As DEK passam
 para a versão nova sem saírem do KMS. Com o KMS em baixo, o processador tenta de novo
 como faz com a BD; o resto do Perímetro continua a funcionar.
 

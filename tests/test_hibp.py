@@ -18,7 +18,7 @@ from perimetro.db.admin import create_organization
 from perimetro.db.session import Database
 from perimetro.intel import hibp
 from perimetro.intel.fetch import fetch
-from perimetro.intel.service import check_leaks, hibp_domain_url
+from perimetro.intel.service import check_leaks, hibp_domain_url, hibp_endpoint
 
 from .conftest import DbEnv
 from .test_api import ISSUER, MASTER
@@ -215,3 +215,19 @@ def test_app_cannot_list_domains_across_tenants(db_env: DbEnv) -> None:
         pytest.raises(psycopg.errors.InsufficientPrivilege),
     ):
         conn.execute("SELECT * FROM perimetro.hibp_domains()")
+
+
+def test_lab_endpoint_only_with_allow_lab() -> None:
+    """O simulador do laboratório só substitui a API oficial com PERIMETRO_ALLOW_LAB=1:
+    uma variável esquecida em produção não desvia a chave do HIBP para outro sítio."""
+    lab = {
+        "PERIMETRO_LAB_HIBP_API": "https://hibp.lab.invalid/api/v3/",
+        "PERIMETRO_LAB_HIBP_NETWORKS": "172.31.248.60/32",
+    }
+    prod = hibp_endpoint(lab, ssl.create_default_context())
+    assert prod.api == "https://haveibeenpwned.com/api/v3"
+    assert prod.lab_networks == ()
+    on = hibp_endpoint({**lab, "PERIMETRO_ALLOW_LAB": "1"}, ssl.create_default_context())
+    assert on.api == "https://hibp.lab.invalid/api/v3"
+    assert [str(n) for n in on.lab_networks] == ["172.31.248.60/32"]
+    assert hibp_domain_url("exemplo.pt", on.api).startswith("https://hibp.lab.invalid/")

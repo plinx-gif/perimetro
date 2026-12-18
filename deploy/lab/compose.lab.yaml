@@ -97,6 +97,27 @@ services:
     networks: [edge]
     mem_limit: 256m
 
+  # Browser real (Chromium do Playwright) para o XSS armazenado e os fluxos de sessão
+  # (só com --profile browser). Sem a sandbox do Chromium porque não tem capacidades.
+  lab-browser:
+    profiles: [browser]
+    image: perimetro/browser:dev
+    build:
+      context: ..
+      dockerfile: deploy/docker/browser.Dockerfile
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    shm_size: 512m
+    tmpfs:
+      - /tmp:size=256m,mode=1777,nosuid,nodev
+      - /home/pwuser:size=256m,uid=1001,gid=1001,mode=0700
+    volumes:
+      - ./tests/browser_e2e.py:/opt/tests/browser_e2e.py:ro
+    networks: [edge]
+    mem_limit: 2g
+
   # ZAP baseline (passivo) contra o painel e o BFF pelo Caddy (só com --profile zap).
   lab-zap:
     profiles: [zap]
@@ -136,6 +157,54 @@ services:
     environment:
       PERIMETRO_ALLOW_LAB: "1"
       PERIMETRO_INTEL_OFFLINE: "1"
+      # HIBP (ADR 0040): o simulador do laboratório em vez da API paga.
+      PERIMETRO_LAB_HIBP_API: https://hibp.lab.invalid/api/v3
+      PERIMETRO_LAB_HIBP_NETWORKS: 172.31.248.60/32
+      PERIMETRO_LAB_CA_FILE: /etc/perimetro/lab-ca.crt
+    volumes:
+      - ../secrets/lab/tls/ca.crt:/etc/perimetro/lab-ca.crt:ro
+
+  # Simulador da API v3 do HIBP (lab/hibp_mock.py), na rede de saída do intel.
+  lab-hibp:
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+    image: perimetro/app:dev
+    user: "10001:10001"
+    entrypoint: ["python", "-I", "-u", "/opt/lab/hibp_mock.py"]
+    volumes:
+      - ./lab/hibp_mock.py:/opt/lab/hibp_mock.py:ro
+      - ../secrets/lab/hibp:/etc/lab/hibp:ro
+      - ../secrets/lab/tls:/etc/lab/tls:ro
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 443
+    networks:
+      feeds:
+        ipv4_address: 172.31.248.60
+        aliases: [hibp.lab.invalid]
+    mem_limit: 128m
+
+  # Servidor DNS de rebinding (lab/rebind_dns.py), na rede de saída do resolver.
+  lab-rebind:
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 32
+    image: perimetro/app:dev
+    user: "10001:10001"
+    entrypoint: ["python", "-I", "-u", "/opt/lab/rebind_dns.py"]
+    volumes:
+      - ./lab/rebind_dns.py:/opt/lab/rebind_dns.py:ro
+      - ../secrets/lab/rebind:/etc/lab/rebind:ro
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 53
+    networks:
+      dns-upstream:
+        ipv4_address: 172.31.247.53
+    mem_limit: 64m
 
   lab-webhook:
     read_only: true
@@ -193,3 +262,9 @@ services:
         ipv4_address: 172.31.250.100
         ipv6_address: "fd7a:5c2e:91b4:250::100"
     mem_limit: 128m
+
+networks:
+  # Sub-rede fixa só no laboratório: o resolver encontra o servidor de rebinding num IP fixo.
+  dns-upstream:
+    ipam:
+      config: [{subnet: 172.31.247.0/24}]

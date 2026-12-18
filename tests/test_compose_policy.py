@@ -214,6 +214,9 @@ def test_lab_overlay_only_adds_lab_switches() -> None:
             "lab-idp",
             "lab-client",
             "lab-zap",
+            "lab-browser",
+            "lab-rebind",
+            "lab-hibp",
             "lab-webhook",
         ):
             continue
@@ -228,7 +231,14 @@ def test_lab_overlay_only_adds_lab_switches() -> None:
             continue
         if name == "intel":
             assert svc == {
-                "environment": {"PERIMETRO_ALLOW_LAB": "1", "PERIMETRO_INTEL_OFFLINE": "1"}
+                "environment": {
+                    "PERIMETRO_ALLOW_LAB": "1",
+                    "PERIMETRO_INTEL_OFFLINE": "1",
+                    "PERIMETRO_LAB_HIBP_API": "https://hibp.lab.invalid/api/v3",
+                    "PERIMETRO_LAB_HIBP_NETWORKS": "172.31.248.60/32",
+                    "PERIMETRO_LAB_CA_FILE": "/etc/perimetro/lab-ca.crt",
+                },
+                "volumes": ["../secrets/lab/tls/ca.crt:/etc/perimetro/lab-ca.crt:ro"],
             }
             continue
         if name == "orchestrator":

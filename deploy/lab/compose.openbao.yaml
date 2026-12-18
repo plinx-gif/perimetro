@@ -1,0 +1,26 @@
+# Laboratório: OpenBao real (modo servidor, TLS, selado no arranque) como KMS da KEK,
+# usado com o overlay de produção compose.kms.yaml (ADR 0041). Só para
+# deploy/tests/kms_e2e.sh:
+#   docker network create --internal perimetro-kms
+#   PERIMETRO_KMS_ADDR=https://kms.lab.invalid:8200 docker compose -f compose.yaml \
+#     -f lab/compose.lab.yaml -f compose.kms.yaml -f lab/compose.openbao.yaml up -d
+services:
+  lab-kms:
+    image: openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    entrypoint: ["bao", "server", "-config=/etc/openbao/config.hcl"]
+    user: "100:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    tmpfs:
+      - /openbao/file:size=16m,uid=100,gid=1000,mode=0700
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+    volumes:
+      - ./lab/openbao:/etc/openbao:ro
+      - ../secrets/lab/tls:/etc/lab/tls:ro
+    networks:
+      perimetro-kms:
+        aliases: [kms.lab.invalid]
+    mem_limit: 256m
+
