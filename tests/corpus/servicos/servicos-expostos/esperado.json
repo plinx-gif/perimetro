@@ -1,0 +1,37 @@
+[
+ {
+  "rule": "servico-exposto-elasticsearch",
+  "cve": null,
+  "tier": "P1",
+  "confidence": "detetado",
+  "status": "aberto"
+ },
+ {
+  "rule": "servico-exposto-mongodb",
+  "cve": null,
+  "tier": "P1",
+  "confidence": "potencial",
+  "status": "aberto"
+ },
+ {
+  "rule": "servico-exposto-postgresql",
+  "cve": null,
+  "tier": "P2",
+  "confidence": "detetado",
+  "status": "aberto"
+ },
+ {
+  "rule": "servico-exposto-rdp",
+  "cve": null,
+  "tier": "P2",
+  "confidence": "detetado",
+  "status": "aberto"
+ },
+ {
+  "rule": "servico-exposto-redis",
+  "cve": null,
+  "tier": "P1",
+  "confidence": "detetado",
+  "status": "aberto"
+ }
+]

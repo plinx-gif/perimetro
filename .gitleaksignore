@@ -3,3 +3,5 @@
 b3407d6d874be6fb70410bf4c530f7eee3e86a40:src/perimetro/core/manifest.py:generic-api-key:250
 # test_alert_service.py (commit 4f9a4a5): parâmetro "key" com o tipo X25519PrivateKey e uma chave gerada no teste, não um segredo. Parâmetro renomeado depois.
 4f9a4a59ed46fa9e4adb54324f16a1eeed2261d7:tests/test_alert_service.py:generic-api-key:61
+# lab_ataques.sh (commit cea1ec0, ramo do PR #11): "sub" fixo do utilizador do Keycloak de laboratório (um UUID público do realm de teste), não um segredo. O CI faz checkout de todos os ramos (fetch-depth 0), por isso a entrada é precisa em todos.
+cea1ec034ebf882714a67cad4a629341060127d6:deploy/tests/lab_ataques.sh:generic-api-key:49

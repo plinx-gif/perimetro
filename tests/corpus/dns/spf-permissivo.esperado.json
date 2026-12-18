@@ -1,0 +1,7 @@
+[
+ {
+  "rule": "dns-spf-permissivo",
+  "tier": "P2",
+  "hostname": null
+ }
+]

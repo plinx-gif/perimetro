@@ -270,6 +270,38 @@ def apply_retention(db: Database, days: int = RETENTION_DAYS) -> dict[str, int]:
     return counts
 
 
+def expire_decisions(db: Database) -> int:
+    """Riscos aceites com o prazo passado (ADR 0045): a decisão termina como "expirou" e
+    o achado volta a "aberto", com registo na auditoria. Organização a organização, sob
+    RLS; a lista das organizações vem de uma função que só devolve ids."""
+    with db.identity() as conn:
+        rows = conn.execute("SELECT org_id FROM perimetro.orgs_with_expired_decisions()").fetchall()
+    total = 0
+    for org in (uuid.UUID(str(r["org_id"])) for r in rows):
+        with db.tenant(org) as conn:
+            ended = conn.execute(
+                "UPDATE perimetro.finding_decisions SET ended_at = now(), "
+                "ended_reason = 'expirou' WHERE ended_at IS NULL AND expires_at <= now() "
+                "RETURNING finding_id"
+            ).fetchall()
+            ids = [r["finding_id"] for r in ended]
+            conn.execute(
+                "UPDATE perimetro.findings SET status = 'aberto' "
+                "WHERE id = ANY(%s) AND status = 'risco_aceite'",
+                (ids,),
+            )
+            for finding in ids:
+                conn.execute(
+                    "INSERT INTO perimetro.audit_log (org_id, action, target) "
+                    "VALUES (%s, 'finding.aceitacao_expirou', %s)",
+                    (org, str(finding)),
+                )
+            total += len(ids)
+    if total:
+        log.info("aceitações de risco expiradas", extra={"n": total})
+    return total
+
+
 def serve(
     db: Database,
     broker: Broker,
@@ -292,6 +324,7 @@ def serve(
             if row and row["n"]:
                 log.warning("scans expirados sem resultados", extra={"n": row["n"]})
             enqueue_due(db)
+            expire_decisions(db)
             last_sweep = time.monotonic()
         if run_once(db, broker, cfg) is None:
             sleep(2)

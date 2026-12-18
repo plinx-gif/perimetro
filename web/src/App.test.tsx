@@ -66,6 +66,25 @@ describe("App", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("pede para entrar outra vez quando falta o segundo fator", async () => {
+    window.history.replaceState(null, "", "/?erro=mfa");
+    mockFetch({ "GET /auth/session": { body: { autenticado: false } } });
+    render(<App />);
+    expect((await screen.findByRole("alert")).textContent).toContain("segundo fator");
+    const link = screen.getByRole("link", { name: "Entrar" });
+    expect(link.getAttribute("href")).toBe("/auth/login?novamente=1");
+  });
+
+  it("abre no assistente enquanto não houver um scan concluído", async () => {
+    mockFetch({
+      ...signedIn,
+      [`GET /api/v1/orgs/${ORG}/scans`]: { body: [] },
+      [`GET /api/v1/orgs/${ORG}/domains`]: { body: [] },
+    });
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Primeiro scan" })).toBeTruthy();
+  });
+
   it("indica falha de login", async () => {
     window.history.replaceState(null, "", "/?erro=login");
     mockFetch({ "GET /auth/session": { body: { autenticado: false } } });
@@ -93,6 +112,8 @@ describe("App", () => {
       [`GET /api/v1/orgs/${ORG}/scans`]: { body: [] },
     });
     render(<App />);
+    await screen.findByRole("heading", { name: "Primeiro scan" });
+    fireEvent.click(screen.getByRole("button", { name: "Achados" }));
     const csv = await screen.findByRole("link", { name: "Exportar CSV" });
     expect(csv.getAttribute("href")).toBe(`/api/v1/orgs/${ORG}/findings.csv`);
     fireEvent.click(screen.getByRole("button", { name: "Domínios" }));

@@ -25,11 +25,17 @@ SELECT f.tier, f.score, f.cve, f.rule, f.confidence, f.status, f.epss, f.cvss,
        coalesce(s.version, '') AS version,
        CASE WHEN f.status IN ('aberto', 'reaberto')
             THEN perimetro.finding_opened_at(f.org_id, f.id, f.first_seen)
-                 + perimetro.tier_deadline(f.tier) END AS due
+                 + perimetro.tier_deadline(f.tier) END AS due,
+       coalesce(ac.criticality, 'normal') AS criticality, coalesce(ac.owner, '') AS owner,
+       coalesce(dc.justification, '') AS decision_why, dc.expires_at AS decision_until
 FROM perimetro.findings f
 LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
 LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
 LEFT JOIN perimetro.domains dm ON dm.org_id = f.org_id AND dm.id = f.domain_id
+LEFT JOIN perimetro.asset_context ac
+       ON ac.org_id = f.org_id AND ac.hostname = coalesce(a.hostname, f.hostname, dm.name)
+LEFT JOIN perimetro.finding_decisions dc
+       ON dc.org_id = f.org_id AND dc.finding_id = f.id AND dc.ended_at IS NULL
 ORDER BY f.tier, f.score DESC, 12, s.port NULLS FIRST, f.id
 LIMIT %s
 """
@@ -56,6 +62,10 @@ class FindingRow:
     product: str
     version: str
     due: datetime | None = None  # prazo da prioridade; só em aberto (ADR 0039)
+    criticality: str = "normal"  # contexto do ativo (ADR 0045)
+    owner: str = ""
+    decision_why: str = ""  # justificação do risco aceite ou do falso positivo
+    decision_until: datetime | None = None  # fim do risco aceite
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +97,10 @@ def _row(r: dict[str, Any]) -> FindingRow:
         product=str(r["product"]),
         version=str(r["version"]),
         due=r["due"],
+        criticality=str(r["criticality"]),
+        owner=str(r["owner"]),
+        decision_why=str(r["decision_why"]),
+        decision_until=r["decision_until"],
     )
 
 

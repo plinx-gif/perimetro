@@ -29,6 +29,10 @@ class AuthError(Exception):
     """Token ausente, inválido ou sem os requisitos exigidos. Mensagem sem detalhes."""
 
 
+class MfaRequiredError(AuthError):
+    """Token válido, mas sem o segundo fator no ``amr`` (o BFF pede um login novo)."""
+
+
 class SigningKeySource(Protocol):
     def get_signing_key_from_jwt(self, token: str) -> Any: ...
 
@@ -104,7 +108,7 @@ class TokenVerifier:
             else frozenset()
         )
         if self._require_mfa and not (amr & self._mfa_values):
-            raise AuthError("autenticação multifator exigida")
+            raise MfaRequiredError("autenticação multifator exigida")
         email = claims.get("email")
         principal = Principal(
             issuer=self._issuer,

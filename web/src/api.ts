@@ -102,6 +102,41 @@ export interface Retest {
   resultado: RetestResult;
 }
 
+export type DecisionKind = "risco_aceite" | "falso_positivo";
+
+/** Decisão em vigor sobre o achado (ADR 0045): quem, porquê e até quando. */
+export interface Decision {
+  tipo: DecisionKind;
+  justificacao: string;
+  decidido_por: string | null;
+  decidido_em: string;
+  expira_em: string | null;
+}
+
+export type Criticality = "baixa" | "normal" | "alta";
+
+/** Nome com contexto do negócio: criticidade e dono (ADR 0045). */
+export interface Asset {
+  hostname: string;
+  criticidade: Criticality;
+  dono: string;
+  achados_abertos: number;
+  pior_prioridade: string | null;
+}
+
+/** Receita de correção para uma plataforma (ADR 0046). */
+export interface Recipe {
+  plataforma: "caddy" | "nginx" | "apache" | "dns" | "geral";
+  texto: string;
+  comando: boolean;
+}
+
+export interface Correction {
+  titulo: string;
+  receitas: Recipe[];
+  nota: string;
+}
+
 export interface Finding {
   id: string;
   cve: string | null;
@@ -118,6 +153,11 @@ export interface Finding {
   prazo: string | null;
   prazo_ultrapassado: boolean;
   reteste?: Retest | null;
+  /** Prioridade do motor, antes da criticidade do ativo ("tier" já a inclui). */
+  tier_base?: string;
+  criticidade?: Criticality;
+  dono?: string;
+  decisao?: Decision | null;
 }
 
 export class ApiError extends Error {
@@ -231,6 +271,26 @@ export const api = {
     request<Finding[]>("GET", `/api/v1/orgs/${safeId(org)}/findings?limit=500`),
   retest: (org: string, finding: string) =>
     request<Scan>("POST", `/api/v1/orgs/${safeId(org)}/findings/${safeId(finding)}/retest`),
+  finding: (org: string, finding: string) =>
+    request<Finding & { correcao: Correction | null }>(
+      "GET",
+      `/api/v1/orgs/${safeId(org)}/findings/${safeId(finding)}`,
+    ),
+  decide: (org: string, finding: string, tipo: DecisionKind, justificacao: string, expiraEm: string | null) =>
+    request<Decision>("POST", `/api/v1/orgs/${safeId(org)}/findings/${safeId(finding)}/decision`, {
+      tipo,
+      justificacao,
+      expira_em: expiraEm,
+    }),
+  revokeDecision: (org: string, finding: string) =>
+    requestEmpty("DELETE", `/api/v1/orgs/${safeId(org)}/findings/${safeId(finding)}/decision`),
+  assets: (org: string) => request<Asset[]>("GET", `/api/v1/orgs/${safeId(org)}/assets`),
+  putAssetContext: (org: string, hostname: string, criticidade: Criticality, dono: string) =>
+    request<Asset>("PUT", `/api/v1/orgs/${safeId(org)}/assets/context`, {
+      hostname,
+      criticidade,
+      dono,
+    }),
 };
 
 export const exportUrls = (org: string) => ({

@@ -14,6 +14,7 @@ estrito, bandit, Semgrep, CodeQL, gitleaks, pip-audit) e revisão de código.
 | 3 | Validação adversarial com ferramentas abertas e fecho de riscos residuais | v1.1 sem achados por rever e pacote para pentest externo | Feita (v1.1.0) |
 | 4 | Ver mais e melhor (nível 2): KEV e EPSS em produção, DNS e email, segredos expostos, proteção à frente do site, ISO 27001 e NIS2 | v1.2 com cada verificação provada no laboratório | Feita (v1.2.0) |
 | 5 | Operar como serviço (nível 3): re-teste de um achado, prazos e relatório mensal, domínios parecidos e credenciais vazadas, KEK num KMS, IPv6, assinatura sem chave e pentest externo | v1.3 com cada passo provado no laboratório | Feita (v1.3.0) |
+| 6 | Do retrato ao filme (revisão externa de 17/12): instalação rápida, contexto do ativo e aceitação de risco, correção pronta e resumo semanal, expiração e fim de vida, corpus de regressão, serviços não-HTTP, fila durável e break-glass | v1.4 com cada passo provado | Feita (v1.4.0) |
 
 ## Fase 2, passo a passo
 
@@ -75,6 +76,22 @@ regra das fases anteriores: um passo, uma ADR, testes, CI e CodeQL verdes.
 | 5.4 | KEK fora do anfitrião: Transit do OpenBao ou do Vault (a chave nunca sai do KMS), passagem e rotação sem reescrever as provas | Feito (ADR 0041). Testes com Transit falso e BD real (passagem, rotação, KMS em baixo) e contra um OpenBao real no CI |
 | 5.5 | IPv6 na zona de scan: resolução AAAA, política de rede e egress por família | Feito (ADR 0042). Pares de egress por família testados num nftables real; scan real a um alvo só IPv6 no lab; worker comprometido e intruso também em IPv6 (runc e runsc) |
 | 5.6 | Assinatura das imagens sem chave (Sigstore, Rekor) agora que o repositório é público; pacote de pentest externo atualizado | Feito (ADR 0043). Identidade exata do workflow e Rekor obrigatório, verificados no próprio workflow de release; recusas testadas no CI; docs/pentest.md com a superfície do nível 3 |
+
+## Fase 6, passo a passo (v1.4)
+
+Objetivo: fechar as faltas reais apontadas pela revisão externa de 17/12/2026, depois de
+confirmadas no código ([revisao-externa-v1.4.md](revisao-externa-v1.4.md)). Mesma regra:
+um passo, uma ADR, testes, CI e CodeQL verdes.
+
+| Passo | Conteúdo | Como se prova |
+| --- | --- | --- |
+| 6.1 | Instalação num comando, com IdP incluído (Keycloak com OTP obrigatório, em `/idp/` no mesmo nome) e assistente do primeiro scan no painel; KEK em ficheiro no modo simples, com o compromisso explicado | Feito (ADR 0044). Realm e instalador testados; Keycloak real no CI com login completo (troca de palavra-passe, OTP, token com `mfa`) |
+| 6.2 | Criticidade e dono por ativo; aceitação de risco com justificação, aprovador e data de expiração, refletidas na prioridade | Feito (ADR 0045). Testes com BD real (papéis, expiração, imutabilidade, isolamento, CSV) e do painel |
+| 6.3 | Comando de correção pronto por achado (Caddy, nginx, Apache, DNS) e resumo semanal com três ações | Feito (ADR 0046). Receitas validadas no CI com Caddy, nginx e Apache reais; testes do resumo com BD real |
+| 6.4 | Expiração do domínio (RDAP) e do certificado com aviso antecipado; software em fim de vida (dados do endoflife.date, offline) | Feito (ADR 0047). Testes com respostas RDAP simuladas e BD real, catálogo regenerado no teste; E2E do lab espera o fim de vida |
+| 6.5 | Corpus de regressão das deteções no CI; teste que falha se uma tabela não tiver RLS; templates do nuclei fixos por hash do conteúdo | Feito (ADR 0048). 8 casos no corpus (serviços e DNS); catálogo do PostgreSQL verificado; SHA-256 dos templates na build |
+| 6.6 | Serviços não-HTTP que não deviam estar na Internet (Redis, MongoDB, Docker API, etcd, kubelet, Elasticsearch, RDP, SMB e afins) | Feito (ADR 0049). Catálogo de 19 serviços; portas do catálogo acrescentadas ao nmap; caso no corpus |
+| 6.7 | Fila durável (mensagens só saem depois de tratadas; scans parados retomam) e break-glass da chave mestra com Shamir | Feito (ADR 0050). BLMOVE para lista em curso por consumidor; worker retoma o passo que reclamou; Shamir em GF(2^8) com ensaio pela linha de comandos |
 
 ## Rastreabilidade das 8 lacunas da revisão red team
 

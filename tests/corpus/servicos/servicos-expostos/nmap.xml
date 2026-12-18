@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<!DOCTYPE nmaprun>
+<nmaprun><host>
+<address addr="81.92.200.10" addrtype="ipv4"/><ports>
+<port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH" version="9.6p1 Ubuntu 3ubuntu13.5"/></port>
+<port protocol="tcp" portid="445"><state state="filtered"/><service name="microsoft-ds"/></port>
+<port protocol="tcp" portid="3389"><state state="open"/><service name="ms-wbt-server" product="Microsoft Terminal Services"/></port>
+<port protocol="tcp" portid="5432"><state state="open"/><service name="postgresql" product="PostgreSQL DB" version="16.0 - 16.4"/></port>
+<port protocol="tcp" portid="6379"><state state="open"/><service name="redis" product="Redis key-value store" version="7.2.4"/></port>
+<port protocol="tcp" portid="9200"><state state="open"/><service name="http" product="Elasticsearch REST API" version="8.13.0"/></port>
+<port protocol="tcp" portid="27017"><state state="open"/><service name="unknown"/></port>
+</ports></host></nmaprun>

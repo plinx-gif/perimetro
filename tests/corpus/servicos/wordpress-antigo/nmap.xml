@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<!DOCTYPE nmaprun>
+<nmaprun><host>
+<address addr="81.92.200.10" addrtype="ipv4"/><ports>
+<port protocol="tcp" portid="443"><state state="open"/><service name="http" product="Apache httpd" version="2.2.34"><cpe>cpe:/a:apache:http_server:2.2.34</cpe></service></port>
+</ports></host></nmaprun>

@@ -3,22 +3,33 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, safeLogoutUrl, type Me, type Organization } from "./api";
 import { Marca } from "./Marca";
 import { Alerts } from "./views/Alerts";
+import { Ativos } from "./views/Ativos";
 import { Domains } from "./views/Domains";
 import { Findings } from "./views/Findings";
+import { PrimeiroScan } from "./views/PrimeiroScan";
 import { Scans } from "./views/Scans";
 
-type Tab = "dominios" | "scans" | "achados" | "alertas";
+type Tab = "inicio" | "dominios" | "scans" | "achados" | "ativos" | "alertas";
 
 const TABS: { id: Tab; label: string; adminOnly?: boolean }[] = [
+  { id: "inicio", label: "Início" },
   { id: "dominios", label: "Domínios" },
   { id: "scans", label: "Scans" },
   { id: "achados", label: "Achados" },
+  { id: "ativos", label: "Ativos" },
   { id: "alertas", label: "Alertas", adminOnly: true },
 ];
 
+type LoginError = "login" | "mfa" | null;
+
+function loginErrorFromUrl(): LoginError {
+  const value = new URLSearchParams(window.location.search).get("erro");
+  return value === "login" || value === "mfa" ? value : null;
+}
+
 type State =
   | { kind: "a-carregar" }
-  | { kind: "anonimo"; loginError: boolean }
+  | { kind: "anonimo"; loginError: LoginError }
   | { kind: "autenticado"; me: Me }
   | { kind: "erro"; message: string };
 
@@ -28,11 +39,11 @@ export function App() {
   const [tab, setTab] = useState<Tab>("achados");
 
   const onUnauthorized = useCallback(() => {
-    setState({ kind: "anonimo", loginError: false });
+    setState({ kind: "anonimo", loginError: null });
   }, []);
 
   useEffect(() => {
-    const loginError = new URLSearchParams(window.location.search).get("erro") === "login";
+    const loginError = loginErrorFromUrl();
     const ctl = { active: true };
     (async () => {
       const session = await api.session();
@@ -43,7 +54,15 @@ export function App() {
       const me = await api.me();
       if (!ctl.active) return;
       setState({ kind: "autenticado", me });
-      setOrgId(me.organizations[0]?.id ?? null);
+      const first = me.organizations.at(0);
+      setOrgId(first?.id ?? null);
+      // Sem nenhum scan concluído, o painel abre no assistente do primeiro scan.
+      if (first !== undefined) {
+        const scans = await api.scans(first.id).catch(() => null);
+        if (scans !== null && !scans.some((s) => s.status === "done")) {
+          setTab("inicio");
+        }
+      }
     })().catch((err: unknown) => {
       if (!ctl.active) return;
       if (err instanceof ApiError && err.status === 401) {
@@ -84,12 +103,21 @@ export function App() {
         <p className="discreto">
           Domínios, serviços expostos e vulnerabilidades, por ordem de urgência.
         </p>
-        {state.loginError && (
+        {state.loginError === "login" && (
           <p className="erro" role="alert">
             O início de sessão falhou. Tente de novo.
           </p>
         )}
-        <a className="botao principal" href="/auth/login">
+        {state.loginError === "mfa" && (
+          <p className="erro" role="alert">
+            Falta o segundo fator nesta sessão. Se acabou de configurar a aplicação de
+            autenticação, entre outra vez com o código que ela mostra.
+          </p>
+        )}
+        <a
+          className="botao principal"
+          href={state.loginError === "mfa" ? "/auth/login?novamente=1" : "/auth/login"}
+        >
           Entrar
         </a>
       </main>
@@ -146,11 +174,21 @@ export function App() {
               </button>
             ))}
           </nav>
+          {tab === "inicio" && (
+            <PrimeiroScan
+              org={org}
+              onUnauthorized={onUnauthorized}
+              onDone={() => {
+                setTab("achados");
+              }}
+            />
+          )}
           {tab === "dominios" && (
             <Domains org={org} onUnauthorized={onUnauthorized} />
           )}
           {tab === "scans" && <Scans org={org} onUnauthorized={onUnauthorized} />}
           {tab === "achados" && <Findings org={org} onUnauthorized={onUnauthorized} />}
+          {tab === "ativos" && <Ativos org={org} onUnauthorized={onUnauthorized} />}
           {tab === "alertas" && org.role === "admin" && (
             <Alerts org={org} onUnauthorized={onUnauthorized} />
           )}

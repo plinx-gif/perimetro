@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "perimetro"
-version = "1.3.0"
+version = "1.4.0"
 description = "Gestão da superfície de ataque externa (EASM) para PME, com segurança desde a conceção."
 readme = "README.md"
 license = "AGPL-3.0-only"

@@ -147,7 +147,8 @@ def test_only_the_source_tool_can_fix(db: Database) -> None:
     # Um scan só com nmap analisa o alvo, mas não procura estes achados.
     second = _next(db, first, (m.Tool.NMAP,))
     assert _run(db, _msg(second, m.Tool.NMAP, NMAP)) == "ok"
-    assert _status(db, first) == {CVE: "aberto", GIT: "aberto"}
+    # O nmap acrescenta o seu (nginx 1.18 em fim de vida, ADR 0047) e não fecha os outros.
+    assert _status(db, first) == {CVE: "aberto", GIT: "aberto", "software-fim-de-vida": "aberto"}
 
 
 def test_other_target_fixes_nothing(db: Database) -> None:

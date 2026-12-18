@@ -31,6 +31,7 @@ from perimetro.core.queue import (
     decode,
     encode,
 )
+from perimetro.core.reliable import ReliableQueue
 from perimetro.orchestrator.dispatch import dispatch
 from perimetro.orchestrator.planner import PlannedJob
 
@@ -65,7 +66,7 @@ def main() -> int:
         port=6379,
         username="processor",
         password=(SECRETS / "broker_processor.txt").read_text().strip(),
-        socket_timeout=10,
+        socket_timeout=60,
         driver_info=None,
     )
     job = uuid.uuid4()
@@ -124,11 +125,12 @@ def main() -> int:
         print("FALHA: plano forjado foi confirmado")
         ok = False
 
-    item = results.blpop([RESULTS_QUEUE], timeout=30)
+    item = ReliableQueue(results, RESULTS_QUEUE, "teste-e2e").take(timeout=30)
     if item is None:
         print("FALHA: o worker não devolveu relatório")
         return 1
-    report = decode(item[1], ResultMessage)
+    ReliableQueue(results, RESULTS_QUEUE, "teste-e2e").done(item)
+    report = decode(item, ResultMessage)
     print("relatório:", report.model_dump(exclude={"outcomes": {"__all__": {"stdout_b64"}}}))
     if report.job_id != str(job) or len(report.outcomes) != 1:
         print("FALHA: relatório inesperado")

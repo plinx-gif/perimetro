@@ -91,6 +91,19 @@ def test_expiry_boundaries() -> None:
     assert _rules(_obs(_tls(not_after=NOW))) == ["tls-certificado-expirado"]
 
 
+def test_expiry_warning_escalates_in_the_last_week() -> None:
+    """Aviso antecipado (ADR 0047): P3 a 30 dias, P2 (como expirado) a 7 dias."""
+
+    def kind(days: int) -> NonCveRule:
+        (issue,) = evaluate(_obs(_tls(not_after=NOW + timedelta(days=days))), "www.exemplo.pt", NOW)
+        return issue.rule_class
+
+    assert kind(30) is NonCveRule.INSECURE_CONFIG
+    assert kind(8) is NonCveRule.INSECURE_CONFIG
+    assert kind(7) is NonCveRule.CERT_EXPIRED
+    assert kind(1) is NonCveRule.CERT_EXPIRED
+
+
 @pytest.mark.parametrize(
     ("host", "names", "ok"),
     [

@@ -98,6 +98,7 @@ def execute_step(  # noqa: PLR0913 - argumentos só por nome
     revocations: RevocationStore | None = None,
     allow_lab: bool = False,
     now: datetime | None = None,
+    resumed: Callable[[str], bool] | None = None,
 ) -> StepReport:
     """Executa um passo. ``allow_lab`` vem da configuração local do worker (nunca do
     plano): um plano em modo lab, mesmo assinado, é recusado num worker de produção."""
@@ -113,7 +114,10 @@ def execute_step(  # noqa: PLR0913 - argumentos só por nome
     if revoked.is_revoked(manifest.nonce):
         raise StepError("plano revogado")
     remaining = max(1, manifest.expires_at - int((now or datetime.now(UTC)).timestamp()))
-    if not nonces.claim(f"{manifest.nonce}:{tool.value}", remaining + 60):
+    step_key = f"{manifest.nonce}:{tool.value}"
+    # ``resumed``: só para mensagens da lista em curso do próprio worker (ADR 0050). O
+    # passo já foi reclamado por ele antes de morrer e nunca chegou a ter resultado.
+    if not nonces.claim(step_key, remaining + 60) and not (resumed and resumed(step_key)):
         raise StepError("passo já executado para este plano (replay)")
 
     outcomes: list[TargetOutcome] = []

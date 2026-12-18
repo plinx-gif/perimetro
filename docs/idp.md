@@ -1,5 +1,8 @@
 # Configuração do IdP (referência Keycloak)
 
+Se não tem um IdP, o instalador rápido traz um Keycloak já configurado com estas regras
+(e mais apertadas: OTP obrigatório para todos): ver [instalacao-rapida.md](instalacao-rapida.md).
+
 O Perímetro delega a autenticação num IdP OIDC (ADR 0007 e 0013). Configuração mínima
 num realm Keycloak; o Entra ID tem equivalentes diretos.
 

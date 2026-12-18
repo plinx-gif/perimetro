@@ -1,0 +1,1 @@
+{"host": "81.92.200.10", "port": "443", "scheme": "https", "status_code": 200, "webserver": "nginx/1.18.0", "tls": {"tls_version": "tls13", "not_after": "2099-01-01T00:00:00Z", "self_signed": true, "subject_cn": "www.exemplo.pt", "subject_an": ["www.exemplo.pt", "exemplo.pt"], "issuer_cn": "www.exemplo.pt"}, "header": {}}
