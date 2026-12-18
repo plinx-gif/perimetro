@@ -36,6 +36,7 @@ from perimetro.core.queue import (
     encode,
     role_queue,
 )
+from perimetro.core.reliable import ReliableQueue
 from perimetro.orchestrator.resolution import DnsResolver, Resolver
 from perimetro.scanners.runner import run
 from perimetro.worker.execute import Runner, StepError, StepReport, WorkerRole, execute_step
@@ -110,6 +111,7 @@ def main() -> None:  # pragma: no cover - processo de longa duração, testado n
         runner=run,
         allow_lab=os.environ.get("PERIMETRO_ALLOW_LAB") == "1",
         max_tasks=int(os.environ.get("PERIMETRO_MAX_TASKS", str(DEFAULT_MAX_TASKS))),
+        consumer=os.environ.get("PERIMETRO_CONSUMER") or None,
     )
     # Sai de propósito: o Compose recria o processo com /tmp (tmpfs) vazio e memória
     # limpa. Um worker comprometido por um alvo não sobrevive a N tarefas.
@@ -126,30 +128,26 @@ def serve(  # noqa: PLR0913 - argumentos só por nome
     allow_lab: bool = False,
     max_tasks: int = DEFAULT_MAX_TASKS,
     idle_polls: int | None = None,
+    consumer: str | None = None,
+    wait: float = 30,
 ) -> int:
     """Consome a fila do papel até ``max_tasks`` passos (aceites ou recusados).
 
+    Primeiro retoma o passo que ficou a meio se o processo anterior morreu (ADR 0050).
     ``idle_polls`` limita as esperas sem mensagens (só para testes). Devolve o número de
     passos processados.
     """
     if not 1 <= max_tasks <= 10_000:
         raise ValueError("max_tasks fora do intervalo")
-    nonces = RedisNonceStore(client)
+    name = consumer or role.value
+    queue = ReliableQueue(client, role_queue(role.value), name)
+    nonces = RedisNonceStore(client, owner=name)
     revocations = RedisRevocationReader(client)
-    queue = role_queue(role.value)
     log.info("worker pronto", extra={"papel": role.value, "max_tasks": max_tasks})
-    processed = 0
-    idle = 0
-    while processed < max_tasks:
-        item = client.blpop([queue], timeout=30)
-        if item is None:
-            idle += 1
-            if idle_polls is not None and idle >= idle_polls:
-                break
-            continue
-        processed += 1
+
+    def handle(raw: bytes, *, resumed: bool) -> None:
         try:
-            msg = decode(item[1], StepMessage)
+            msg = decode(raw, StepMessage)
             report = execute_step(
                 token=msg.token,
                 tool=msg.tool,
@@ -160,11 +158,31 @@ def serve(  # noqa: PLR0913 - argumentos só por nome
                 runner=runner,
                 revocations=revocations,
                 allow_lab=allow_lab,
+                resumed=nonces.held_by_me if resumed else None,
             )
         except (StepError, ValidationError, ValueError) as exc:
             log.warning("passo recusado", extra={"erro": type(exc).__name__})
+        else:
+            client.rpush(RESULTS_QUEUE, encode(report_message(report)))
+        # Só depois de o resultado estar no broker: se o processo morrer antes desta
+        # linha, o passo é retomado no arranque seguinte.
+        queue.done(raw)
+
+    processed = 0
+    for raw in queue.pending():
+        log.warning("a retomar passo interrompido", extra={"papel": role.value})
+        processed += 1
+        handle(raw, resumed=True)
+    idle = 0
+    while processed < max_tasks:
+        item = queue.take(timeout=wait)
+        if item is None:
+            idle += 1
+            if idle_polls is not None and idle >= idle_polls:
+                break
             continue
-        client.rpush(RESULTS_QUEUE, encode(report_message(report)))
+        processed += 1
+        handle(item, resumed=False)
     return processed
 
 

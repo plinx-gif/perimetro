@@ -30,7 +30,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from perimetro.bff.oidc import LoginRequest, OidcClient, OidcError
+from perimetro.bff.oidc import LoginRequest, MfaMissingError, OidcClient, OidcError
 from perimetro.bff.ratelimit import Decision, RateLimits, session_key
 from perimetro.bff.sessions import SessionData, SessionStore, seal, unseal
 
@@ -167,7 +167,9 @@ def create_bff(services: BffServices) -> FastAPI:  # noqa: PLR0915 - registo das
     # --- Login, callback, sessão e logout -------------------------------------------
 
     @app.get("/auth/login")
-    def login() -> Response:
+    def login(request: Request) -> Response:
+        # ?novamente=1: o login anterior não trouxe o segundo fator (MfaMissingError).
+        again = request.query_params.get("novamente") == "1"
         request_ = LoginRequest.new()
         payload = json.dumps(
             {
@@ -178,7 +180,9 @@ def create_bff(services: BffServices) -> FastAPI:  # noqa: PLR0915 - registo das
             }
         ).encode()
         token = seal(services.login_key, b"login", payload).hex()
-        response = RedirectResponse(services.oidc.authorization_url(request_), status_code=303)
+        response = RedirectResponse(
+            services.oidc.authorization_url(request_, reauthenticate=again), status_code=303
+        )
         # Lax: o regresso do IdP é uma navegação de outro site; Strict perdia o cookie.
         _set_cookie(response, LOGIN_COOKIE, token, LOGIN_TTL, "lax")
         return response
@@ -200,11 +204,11 @@ def create_bff(services: BffServices) -> FastAPI:  # noqa: PLR0915 - registo das
         except (KeyError, TypeError, ValueError):
             return None
 
-    def login_failed(request: Request, reason: str) -> Response:
+    def login_failed(request: Request, reason: str, code: str = "login") -> Response:
         security_log.warning(
             "login recusado", extra={"ip": _client_ip(request), "motivo": reason[:200]}
         )
-        response = RedirectResponse("/?erro=login", status_code=303)
+        response = RedirectResponse(f"/?erro={code}", status_code=303)
         _clear_cookie(response, LOGIN_COOKIE, "lax")
         return response
 
@@ -222,6 +226,8 @@ def create_bff(services: BffServices) -> FastAPI:  # noqa: PLR0915 - registo das
         try:
             tokens = services.oidc.exchange_code(params.get("code", ""), pending)
             principal = services.oidc.verify_id_token(tokens.id_token, pending)
+        except MfaMissingError as exc:
+            return login_failed(request, str(exc), "mfa")
         except OidcError as exc:
             return login_failed(request, str(exc))
         session_id = services.sessions.create(

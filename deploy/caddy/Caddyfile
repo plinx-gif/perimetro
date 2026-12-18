@@ -3,6 +3,7 @@
 #
 # Rotas:
 #   /api/*, /auth/*  -> BFF (sessão por cookie; o BFF fala com a API pela rede core)
+#   /idp/*           -> Keycloak, só com o IdP incluído (compose.idp.yaml, ADR 0044)
 #   resto            -> ficheiros estáticos do painel (build Vite); rotas sem extensão -> index.html
 # A API nunca é exposta diretamente.
 {
@@ -51,6 +52,9 @@
 	}
 
 	import seguranca
+
+	# Vazio sem o IdP incluído; com ele, /idp/* vai para o Keycloak (deploy/caddy/idp.caddy).
+	import /etc/caddy/idp.d/*.caddy
 
 	@dinamico path /api/* /auth/*
 	handle @dinamico {

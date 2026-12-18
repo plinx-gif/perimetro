@@ -40,6 +40,10 @@ HEADER = (
     "nis2",  # medidas do art. 21.º, n.º 2, da Diretiva NIS2 (DL 125/2025)
     "prazo",  # data-limite pela prioridade, só em aberto (ADR 0039)
     "fora_do_prazo",
+    "criticidade",  # contexto do ativo (ADR 0045)
+    "dono",
+    "justificacao",  # do risco aceite ou do falso positivo
+    "aceite_ate",
 )
 
 
@@ -67,6 +71,10 @@ def _fields(r: FindingRow, now: datetime) -> tuple[object, ...]:
         m.nis2_text(),
         "" if r.due is None else r.due.isoformat(timespec="seconds"),
         "sim" if r.due is not None and r.due < now else "nao",
+        r.criticality,
+        r.owner,
+        r.decision_why,
+        "" if r.decision_until is None else r.decision_until.isoformat(timespec="seconds"),
     )
 
 

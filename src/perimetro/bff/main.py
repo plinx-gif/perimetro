@@ -27,11 +27,14 @@ PURGE_INTERVAL = 600
 
 
 def _discover(http: httpx.Client, issuer: str) -> ProviderMetadata:
-    for attempt in range(30):
+    # Com o IdP incluído (ADR 0044) o emissor passa pelo Caddy, que pode ainda estar a
+    # obter o certificado ACME no primeiro arranque: a espera é configurável.
+    attempts = max(1, int(os.environ.get("PERIMETRO_IDP_WAIT_SECONDS", "60")) // 2)
+    for attempt in range(attempts):
         try:
             return discover(http, issuer)
         except (OidcError, httpx.HTTPError):
-            if attempt == 29:
+            if attempt == attempts - 1:
                 raise
             log.warning("IdP ainda indisponível; nova tentativa em 2 s")
             time.sleep(2)

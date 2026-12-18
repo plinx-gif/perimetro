@@ -16,16 +16,49 @@ Escolhas de segurança (ver especificação):
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
 
 from perimetro.core.errors import InvalidTargetError
 from perimetro.core.manifest import Manifest, Tool
 from perimetro.core.netpolicy import parse_ip
+from perimetro.scanners.exposed import EXTRA_PORTS
 
 # Ritmo, portas, tags e versão dos templates vêm de ``manifest.parameters`` (assinados e
 # com tetos validados). Aqui só ficam as exclusões, que nenhum plano pode desligar.
 NUCLEI_TEMPLATES_ROOT = "/opt/perimetro/nuclei-templates"
 NUCLEI_EXCLUDED_TAGS = "dos,fuzz,intrusive,bruteforce,osint"
 NUCLEI_EXCLUDED_PROTOCOLS = "code,headless,javascript,file"
+
+
+NMAP_SERVICES = Path("/usr/share/nmap/nmap-services")
+
+
+@cache
+def top_tcp_ports(count: int, services_file: Path) -> tuple[int, ...]:
+    """As ``count`` portas TCP mais frequentes do nmap-services: as mesmas de
+    ``--top-ports``, que não se pode juntar a ``-p`` (o nmap escolhe-as dentro da lista)."""
+    rows: list[tuple[float, int]] = []
+    for line in services_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) < 3 or not fields[1].endswith("/tcp"):
+            continue
+        try:
+            rows.append((float(fields[2]), int(fields[1].split("/")[0])))
+        except ValueError:
+            continue
+    rows.sort(key=lambda r: (-r[0], r[1]))
+    return tuple(port for _, port in rows[:count])
+
+
+def nmap_ports(count: int, services_file: Path | None = None) -> str:
+    """Lista para ``-p``: as mais frequentes mais as dos serviços que não deviam estar
+    expostos (ADR 0049), várias fora das 1000 mais comuns."""
+    top = top_tcp_ports(count, services_file or NMAP_SERVICES)
+    ports = sorted(set(top) | set(EXTRA_PORTS))
+    return "T:" + ",".join(map(str, ports))
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,8 +101,8 @@ def nmap_service_scan(manifest: Manifest, hostname: str, ip: str) -> Command:
             "-sV",
             "-Pn",
             "-n",
-            "--top-ports",
-            str(manifest.parameters.top_ports),
+            "-p",
+            nmap_ports(manifest.parameters.top_ports),
             "--max-rate",
             str(manifest.parameters.rate_pps),
             "--host-timeout",

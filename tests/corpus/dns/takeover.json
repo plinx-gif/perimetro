@@ -1,0 +1,89 @@
+{
+ "descricao": "Subdomínio com CNAME para uma app do Azure que já não existe.",
+ "dominio": "exemplo.pt",
+ "nomes": [
+  "www.exemplo.pt",
+  "loja.exemplo.pt"
+ ],
+ "registos": [
+  [
+   "exemplo.pt",
+   "TXT",
+   [
+    "v=spf1 include:spf.protection.outlook.com -all"
+   ]
+  ],
+  [
+   "spf.protection.outlook.com",
+   "TXT",
+   [
+    "v=spf1 ip4:40.92.0.0/15 -all"
+   ]
+  ],
+  [
+   "_dmarc.exemplo.pt",
+   "TXT",
+   [
+    "v=DMARC1; p=reject; rua=mailto:dmarc@exemplo.pt"
+   ]
+  ],
+  [
+   "exemplo.pt",
+   "MX",
+   [
+    "exemplo-pt.mail.protection.outlook.com"
+   ]
+  ],
+  [
+   "selector1._domainkey.exemplo.pt",
+   "TXT",
+   [
+    "v=DKIM1; k=rsa; p=MIIBIjANBg"
+   ]
+  ],
+  [
+   "_mta-sts.exemplo.pt",
+   "TXT",
+   [
+    "v=STSv1; id=20261201"
+   ]
+  ],
+  [
+   "_smtp._tls.exemplo.pt",
+   "TXT",
+   [
+    "v=TLSRPTv1; rua=mailto:tls@exemplo.pt"
+   ]
+  ],
+  [
+   "exemplo.pt",
+   "DS",
+   [
+    "12345 13 2 ABCDEF"
+   ]
+  ],
+  [
+   "exemplo.pt",
+   "CAA",
+   [
+    "0 issue \"letsencrypt.org\""
+   ]
+  ],
+  [
+   "www.exemplo.pt",
+   "A",
+   [
+    "81.92.200.10"
+   ]
+  ],
+  [
+   "loja.exemplo.pt",
+   "CNAME",
+   [
+    "exemplo-loja-antiga.azurewebsites.net"
+   ]
+  ]
+ ],
+ "sem_dados": [],
+ "erro": []
+}

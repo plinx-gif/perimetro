@@ -1,0 +1,1 @@
+{"template-id": "tech-detect", "info": {"name": "tech-detect", "severity": "info", "tags": ["tech"], "classification": {"cve-id": null, "cvss-score": null}}, "ip": "81.92.200.10", "port": "443", "matched-at": "https://81.92.200.10:443/", "extracted-results": []}

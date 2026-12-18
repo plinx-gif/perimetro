@@ -349,7 +349,7 @@ def test_processor_retries_when_the_kms_is_down(db: Database, db_env: DbEnv, tok
     fake.fail = 503
     raw = _msg(scan, m.Tool.NUCLEI, NUCLEI).model_dump_json().encode()
     waits: list[int] = []
-    assert handle_message(db, KEYRING, kms, raw, sleep=waits.append) == "erro"
+    assert handle_message(db, KEYRING, kms, raw, sleep=waits.append) == "adiado"
     assert waits == [2, 4, 8]
     # O KMS volta: a mesma mensagem é processada (o passo não ficou gravado).
     fake.fail = None

@@ -59,6 +59,10 @@ RULE_ACTIONS = {
     "http-hsts-em-falta": "Ativar HSTS (Strict-Transport-Security com max-age de pelo "
     "menos 180 dias)",
     "http-csp-em-falta": "Definir uma Content-Security-Policy no site",
+    # Prazos de terceiros (ADR 0047).
+    "software-fim-de-vida": "Atualizar o software em fim de vida para uma versão com "
+    "suporte: deixou de receber correções de segurança",
+    "dominio-a-expirar": "Renovar o registo do domínio e ativar a renovação automática",
     # Equipamento de borda com entradas no KEV (ADR 0033).
     "produto_borda_kev": "Confirmar a versão do equipamento de borda e aplicar as correções "
     "do fabricante: tem vulnerabilidades exploradas ativamente",
@@ -239,6 +243,11 @@ def action_text(f: OpenFinding) -> str:
         return (
             "Revogar a chave exposta no código público do site, criar uma nova e usá-la "
             "só no servidor"
+        )
+    if rule.startswith("servico-exposto-"):  # ADR 0049
+        return (
+            "Fechar à Internet o serviço interno exposto (firewall e bind à rede interna) "
+            "e dar acesso só por VPN"
         )
     return RULE_ACTIONS.get(rule, f"Rever e corrigir: {rule or 'achado sem regra'}")
 

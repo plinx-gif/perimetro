@@ -33,6 +33,7 @@ from perimetro.core.queue import (
     decode,
     encode,
 )
+from perimetro.core.reliable import ReliableQueue
 from perimetro.core.verification import DnsTxtLookup, VerificationChallenge
 from perimetro.orchestrator.dispatch import dispatch
 from perimetro.orchestrator.planner import plan_job
@@ -170,10 +171,11 @@ def scan_lab(
     pending = set(sent)
     deadline = time.monotonic() + 20 * 60
     while pending and time.monotonic() < deadline:
-        item = results.blpop([RESULTS_QUEUE], timeout=30)
+        item = ReliableQueue(results, RESULTS_QUEUE, "teste-e2e").take(timeout=30)
         if item is None:
             continue
-        report = decode(item[1], ResultMessage)
+        ReliableQueue(results, RESULTS_QUEUE, "teste-e2e").done(item)
+        report = decode(item, ResultMessage)
         if report.job_id != str(job):
             continue
         pending.discard(report.tool)
@@ -216,7 +218,7 @@ def main() -> int:
         port=6379,
         username="processor",
         password=(SECRETS / "broker_processor.txt").read_text().strip(),
-        socket_timeout=30,
+        socket_timeout=60,
         driver_info=None,
     )
     ok = True

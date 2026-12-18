@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<!DOCTYPE nmaprun>
+<nmaprun><host>
+<address addr="81.92.200.10" addrtype="ipv4"/><ports>
+<port protocol="tcp" portid="443"><state state="open"/><service name="http" product="nginx" version="1.18.0"><cpe>cpe:/a:igor_sysoev:nginx:1.18.0</cpe></service></port>
+</ports></host></nmaprun>

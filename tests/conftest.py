@@ -62,3 +62,16 @@ def db_env() -> Iterator[DbEnv]:
             conn.execute(
                 sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(dbname))
             )
+
+
+@pytest.fixture(autouse=True)
+def _nmap_services(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sem o nmap instalado (CI, máquinas de desenvolvimento), os comandos do nmap usam a
+    amostra do nmap-services em tests/fixtures (ADR 0049)."""
+    from pathlib import Path
+
+    from perimetro.scanners import commands
+
+    if not commands.NMAP_SERVICES.exists():
+        sample = Path(__file__).parent / "fixtures" / "nmap-services"
+        monkeypatch.setattr(commands, "NMAP_SERVICES", sample)

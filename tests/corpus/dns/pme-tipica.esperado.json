@@ -1,0 +1,32 @@
+[
+ {
+  "rule": "dns-caa-em-falta",
+  "tier": "P4",
+  "hostname": null
+ },
+ {
+  "rule": "dns-dkim-nao-encontrado",
+  "tier": "P4",
+  "hostname": null
+ },
+ {
+  "rule": "dns-dmarc-sem-protecao",
+  "tier": "P3",
+  "hostname": null
+ },
+ {
+  "rule": "dns-dmarc-sem-relatorios",
+  "tier": "P4",
+  "hostname": null
+ },
+ {
+  "rule": "dns-dnssec-inativo",
+  "tier": "P4",
+  "hostname": null
+ },
+ {
+  "rule": "dns-mta-sts-em-falta",
+  "tier": "P4",
+  "hostname": null
+ }
+]

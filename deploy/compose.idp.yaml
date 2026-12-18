@@ -1,0 +1,123 @@
+# Opcional: IdP incluído (Keycloak com MFA obrigatória), para quem não tem um IdP OIDC
+# (ADR 0044). Usado pelo instalador rápido (deploy/scripts/instalar.sh):
+#
+#   docker compose -f compose.yaml -f compose.idp.yaml up -d
+#
+# O Keycloak fica no mesmo nome do painel, em https://<site>/idp/, com o certificado ACME
+# do Caddy: um só registo DNS e um só certificado. A consola de administração não é
+# publicada (o Caddy responde 404 em /idp/admin); administra-se com
+#   docker compose ... exec idp /opt/keycloak/bin/kcadm.sh ...
+#
+# Não há conta de administração do realm "master": o realm "perimetro" é importado no
+# primeiro arranque a partir de ../secrets/idp/realm-perimetro.json, que o instalador gera
+# e apaga depois da importação (tem a palavra-passe temporária do primeiro utilizador).
+#
+# A API e o BFF validam o emissor em https. Chegam ao Keycloak pelo Caddy, que tem o nome
+# do site como alias na rede edge (sem depender de hairpin NAT no router da PME).
+services:
+  idp-db:
+    image: postgres:16.15-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    user: "70:70"
+    environment:
+      POSTGRES_USER: keycloak
+      POSTGRES_DB: keycloak
+      POSTGRES_PASSWORD_FILE: /run/secrets/idp_db
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --data-checksums"
+    command: ["postgres", "-c", "password_encryption=scram-sha-256", "-c", "listen_addresses=*"]
+    secrets: [idp_db]
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+      - /var/run/postgresql:size=1m,uid=70,gid=70,mode=2775
+    volumes:
+      - idp-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "keycloak", "-h", "127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [idp]
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 1.0
+
+  idp:
+    image: keycloak/keycloak:26.4.7@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007
+    # O Keycloak reconstrói a configuração no arranque: a raiz não pode ser só de leitura.
+    # Compensação: sem capacidades, sem novos privilégios, utilizador sem root, rede
+    # própria para a BD e só o Caddy à frente.
+    read_only: false
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    user: "1000:1000"
+    entrypoint: ["/opt/perimetro/idp-start.sh"]
+    environment:
+      PERIMETRO_SITE: ${PERIMETRO_SITE:?nome público do painel}
+      KC_LOG_LEVEL: warn
+      JAVA_OPTS_KC_HEAP: "-XX:MaxRAMPercentage=60"
+    volumes:
+      - ./idp/start.sh:/opt/perimetro/idp-start.sh:ro
+      - ./idp/criar_utilizador.sh:/opt/perimetro/criar_utilizador.sh:ro
+      - ../secrets/idp:/run/perimetro-idp:ro
+    tmpfs:
+      - /tmp:size=64m,mode=1777,nosuid,nodev
+    secrets: [idp_db]
+    depends_on:
+      idp-db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /idp/health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+    networks:
+      idp: {}
+      edge: {ipv4_address: 172.31.254.40}
+    pids_limit: 512
+    mem_limit: 1024m
+    cpus: 1.0
+
+  caddy:
+    environment:
+      PERIMETRO_IDP_UPSTREAM: 172.31.254.40:8080
+    volumes:
+      - ./caddy/idp.caddy:/etc/caddy/idp.d/idp.caddy:ro
+    networks:
+      edge:
+        ipv4_address: 172.31.254.30
+        # A API e o BFF resolvem o nome público para o Caddy (emissor em https).
+        aliases: ["${PERIMETRO_SITE:?nome público do painel}"]
+
+  api:
+    environment:
+      PERIMETRO_OIDC_ISSUER: https://${PERIMETRO_SITE}/idp/realms/perimetro
+      PERIMETRO_OIDC_JWKS_URL: https://${PERIMETRO_SITE}/idp/realms/perimetro/protocol/openid-connect/certs
+    depends_on:
+      idp: {condition: service_healthy}
+
+  bff:
+    environment:
+      PERIMETRO_OIDC_ISSUER: https://${PERIMETRO_SITE}/idp/realms/perimetro
+      # O 1.º certificado ACME pode demorar: o BFF espera pelo emissor até 10 min.
+      PERIMETRO_IDP_WAIT_SECONDS: "600"
+    healthcheck:
+      start_period: 600s
+      start_interval: 5s
+    depends_on:
+      idp: {condition: service_healthy}
+
+networks:
+  idp:
+    internal: true
+    ipam:
+      config: [{subnet: 172.31.247.0/24}]
+
+volumes:
+  idp-db-data: {}
+
+secrets:
+  idp_db: {file: ../secrets/idp_db.txt}

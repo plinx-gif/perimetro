@@ -348,7 +348,6 @@ def test_idp_error_and_wrong_pkce(env: Env) -> None:
     "override",
     [
         {"nonce": "outro-nonce"},
-        {"amr": ["pwd"]},
         {"aud": "outro-cliente"},
         {"iss": "https://outro.invalid"},
         {"exp": 1},
@@ -358,6 +357,21 @@ def test_idp_error_and_wrong_pkce(env: Env) -> None:
 def test_id_token_claims_are_enforced(env: Env, override: dict[str, Any]) -> None:
     env.idp.id_token_overrides = override
     assert _failed(login(env))
+
+
+def test_login_without_second_factor_asks_to_log_in_again(env: Env) -> None:
+    """OTP configurado durante o login (Keycloak): o token sai sem "mfa" no amr. Sem
+    sessão, e o painel recebe ?erro=mfa para mandar entrar outra vez (ADR 0044)."""
+    env.idp.id_token_overrides = {"amr": ["pwd"]}
+    r = login(env)
+    assert r.status_code == 303 and r.headers["location"] == "/?erro=mfa"
+    assert not any(h.startswith(SESSION_COOKIE) for h in r.headers.get_list("set-cookie"))
+    plain = parse_qs(
+        urlsplit(env.client.get("/auth/login", follow_redirects=False).headers["location"]).query
+    )
+    assert "prompt" not in plain
+    again = env.client.get("/auth/login?novamente=1", follow_redirects=False)
+    assert parse_qs(urlsplit(again.headers["location"]).query)["prompt"] == ["login"]
 
 
 def test_id_token_with_wrong_signature_is_rejected(env: Env) -> None:

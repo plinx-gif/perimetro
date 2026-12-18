@@ -23,7 +23,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
 
-from perimetro.api.auth import AuthError, Principal, TokenVerifier
+from perimetro.api.auth import AuthError, MfaRequiredError, Principal, TokenVerifier
 
 MAX_TOKEN_LENGTH = 8192
 MAX_RESPONSE_BYTES = 64 * 1024
@@ -32,6 +32,12 @@ TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 
 class OidcError(Exception):
     """Falha na interação com o IdP. A mensagem é genérica (vai para os registos)."""
+
+
+class MfaMissingError(OidcError):
+    """Login sem o segundo fator no ``amr``. Acontece no Keycloak quando o OTP é
+    configurado durante o próprio login (ADR 0044): o fator ainda não foi usado. O BFF
+    manda entrar outra vez com ``prompt=login``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +150,9 @@ class OidcClient:
         self._http = http
         self._id_tokens = id_tokens
 
-    def authorization_url(self, login: LoginRequest) -> str:
+    def authorization_url(self, login: LoginRequest, *, reauthenticate: bool = False) -> str:
+        """``reauthenticate``: ``prompt=login`` (OIDC Core 3.1.2.1), para o IdP pedir os
+        fatores outra vez mesmo com sessão SSO aberta (ver MfaMissingError)."""
         params = {
             "response_type": "code",
             "client_id": self._settings.client_id,
@@ -155,6 +163,8 @@ class OidcClient:
             "code_challenge": login.code_challenge,
             "code_challenge_method": "S256",
         }
+        if reauthenticate:
+            params["prompt"] = "login"
         separator = "&" if urlsplit(self._metadata.authorization_endpoint).query else "?"
         return self._metadata.authorization_endpoint + separator + urlencode(params)
 
@@ -218,6 +228,8 @@ class OidcClient:
             raise OidcError("resposta de token sem id_token")
         try:
             principal, claims = self._id_tokens.verify_claims(id_token)
+        except MfaRequiredError as exc:
+            raise MfaMissingError(f"id_token recusado: {exc}") from exc
         except AuthError as exc:
             raise OidcError(f"id_token recusado: {exc}") from exc
         nonce = claims.get("nonce")

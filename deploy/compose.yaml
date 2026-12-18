@@ -12,7 +12,7 @@
 #   core-dns     interna: orquestrador e API consultam o resolver (TXT e planeamento).
 #   edge         Caddy (único serviço publicado), BFF e saída da API e do BFF para o IdP.
 #   alerts       saída do serviço de alertas (webhooks em https:443 e SMTP); só ele lá está.
-#   feeds        saída do serviço intel (KEV da CISA, EPSS e, com chave, HIBP, em https:443); só ele lá está.
+#   feeds        saída do serviço intel (KEV da CISA, EPSS e, com chave, HIBP, RDAP dos registos de domínios, em https:443); só ele lá está.
 #                O Caddy só encaminha para o BFF; a API não é exposta.
 #
 # Nenhum serviço monta o socket Docker. Segredos via Docker secrets (ficheiros 0600).

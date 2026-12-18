@@ -123,4 +123,121 @@ describe("Findings", () => {
     expect(screen.getByText("www.exemplo.pt")).toBeTruthy();
     vi.useRealTimers();
   });
+
+  it("mostra a subida pela criticidade, o dono e a decisão em vigor", async () => {
+    serve([
+      { ...finding("a", "P1", "aberto"), tier_base: "P2", criticidade: "alta", dono: "Loja online" },
+      {
+        ...finding("b", "P3", "risco_aceite"),
+        decisao: {
+          tipo: "risco_aceite",
+          justificacao: "Servidor sai de produção em janeiro.",
+          decidido_por: "ana@exemplo.pt",
+          decidido_em: "2026-12-01T10:00:00Z",
+          expira_em: "2027-01-31T00:00:00Z",
+        },
+      },
+    ]);
+    render(<Findings org={ORG} onUnauthorized={() => undefined} />);
+    expect(await screen.findByText("Subiu de P2: ativo de criticidade alta")).toBeTruthy();
+    expect(screen.getByText(/Loja online/)).toBeTruthy();
+    const decisao = screen.getByText(/aceite até 31\/01\/2027 · ana@exemplo.pt/);
+    expect(decisao.getAttribute("title")).toBe("Servidor sai de produção em janeiro.");
+    // Quem só vê não decide nem revoga.
+    expect(screen.queryByRole("button", { name: "Decidir" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Revogar decisão" })).toBeNull();
+  });
+
+  it("o administrador aceita o risco com justificação e prazo", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init: RequestInit) => {
+        const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : null;
+        calls.push({ url, method: init.method ?? "GET", body });
+        const reply = init.method === "POST" ? {} : [finding("0b9c2f9e-6a4b-4c51-9a8f-000000000003", "P2", "aberto")];
+        return Promise.resolve(new Response(JSON.stringify(reply), { status: init.method === "POST" ? 201 : 200 }));
+      }),
+    );
+    render(<Findings org={{ ...ORG, role: "admin" }} onUnauthorized={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Decidir" }));
+    const submit = screen.getByRole("button", { name: "Registar decisão" });
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/Justificação/), {
+      target: { value: "Servidor sai de produção em janeiro." },
+    });
+    fireEvent.change(screen.getByLabelText(/Volta a abrir em/), { target: { value: "2027-01-31" } });
+    fireEvent.click(submit);
+    expect(await screen.findByText("Risco aceite e registado.")).toBeTruthy();
+    expect(calls).toContainEqual({
+      url: `/api/v1/orgs/${ORG.id}/findings/0b9c2f9e-6a4b-4c51-9a8f-000000000003/decision`,
+      method: "POST",
+      body: {
+        tipo: "risco_aceite",
+        justificacao: "Servidor sai de produção em janeiro.",
+        expira_em: "2027-01-31",
+      },
+    });
+  });
+
+  it("o falso positivo não leva prazo", async () => {
+    const bodies: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) => {
+        if (typeof init.body === "string") bodies.push(JSON.parse(init.body));
+        const reply = init.method === "POST" ? {} : [finding("0b9c2f9e-6a4b-4c51-9a8f-000000000004", "P2", "aberto")];
+        return Promise.resolve(new Response(JSON.stringify(reply), { status: 200 }));
+      }),
+    );
+    render(<Findings org={{ ...ORG, role: "admin" }} onUnauthorized={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Decidir" }));
+    fireEvent.click(screen.getByLabelText("Falso positivo"));
+    expect(screen.queryByLabelText(/Volta a abrir em/)).toBeNull();
+    fireEvent.change(screen.getByLabelText(/Justificação/), { target: { value: "Banner falso, versão real é a 2.4.62." } });
+    fireEvent.click(screen.getByRole("button", { name: "Registar decisão" }));
+    expect(await screen.findByText("Marcado como falso positivo.")).toBeTruthy();
+    expect(bodies).toEqual([
+      { tipo: "falso_positivo", justificacao: "Banner falso, versão real é a 2.4.62.", expira_em: null },
+    ]);
+  });
+
+  it("quem só vê abre a correção pronta e copia a configuração", async () => {
+    const id = "0b9c2f9e-6a4b-4c51-9a8f-000000000005";
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        const body = url.endsWith(id)
+          ? {
+              ...finding(id, "P3", "aberto"),
+              correcao: {
+                titulo: "Ativar HSTS em www.exemplo.pt",
+                nota: "Comece com max-age=300.",
+                receitas: [
+                  { plataforma: "nginx", texto: "add_header Strict-Transport-Security \"max-age=31536000\" always;", comando: false },
+                  { plataforma: "geral", texto: "1. Teste.\n2. Aplique.", comando: false },
+                ],
+              },
+            }
+          : [finding(id, "P3", "aberto")];
+        return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+      }),
+    );
+    render(<Findings org={ORG} onUnauthorized={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Como corrigir" }));
+    expect(await screen.findByRole("heading", { name: "Ativar HSTS em www.exemplo.pt" })).toBeTruthy();
+    expect(screen.getByText("Comece com max-age=300.")).toBeTruthy();
+    // Os passos gerais não têm botão de copiar; a configuração do nginx tem.
+    const copy = screen.getAllByRole("button", { name: "Copiar" });
+    expect(copy).toHaveLength(1);
+    const [button] = copy;
+    if (button === undefined) throw new Error("sem botão");
+    fireEvent.click(button);
+    expect(await screen.findByRole("button", { name: "Copiado" })).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith('add_header Strict-Transport-Security "max-age=31536000" always;');
+    fireEvent.click(screen.getByRole("button", { name: "Fechar" }));
+    expect(screen.queryByRole("heading", { name: "Ativar HSTS em www.exemplo.pt" })).toBeNull();
+  });
 });
