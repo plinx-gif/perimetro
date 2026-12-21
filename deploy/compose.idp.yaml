@@ -45,7 +45,7 @@ services:
     cpus: 1.0
 
   idp:
-    image: keycloak/keycloak:26.4.7@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007
+    image: keycloak/keycloak:26.8.2-5@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406
     # O Keycloak reconstrói a configuração no arranque: a raiz não pode ser só de leitura.
     # Compensação: sem capacidades, sem novos privilégios, utilizador sem root, rede
     # própria para a BD e só o Caddy à frente.
