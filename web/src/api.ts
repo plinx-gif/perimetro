@@ -169,6 +169,13 @@ export interface FindingDetail extends Finding {
   first_seen: string;
   last_seen: string;
   correcao: Correction | null;
+  /** Há prova guardada; o conteúdo pede-se à parte (ADR 0053). */
+  tem_prova?: boolean;
+}
+
+/** Prova de um achado, já limpa e com os valores sensíveis mascarados na origem. */
+export interface Evidence {
+  campos: { nome: string; valores: string[] }[];
 }
 
 /** Controlo posto em causa por achados em aberto (ADR 0037). Não é uma declaração de conformidade. */
@@ -296,6 +303,8 @@ export const api = {
       "GET",
       `/api/v1/orgs/${safeId(org)}/findings/${safeId(finding)}`,
     ),
+  evidence: (org: string, finding: string) =>
+    request<Evidence>("POST", `/api/v1/orgs/${safeId(org)}/findings/${safeId(finding)}/evidence`),
   decide: (org: string, finding: string, tipo: DecisionKind, justificacao: string, expiraEm: string | null) =>
     request<Decision>("POST", `/api/v1/orgs/${safeId(org)}/findings/${safeId(finding)}/decision`, {
       tipo,

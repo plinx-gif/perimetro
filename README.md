@@ -36,7 +36,7 @@ com a correção pronta a copiar.
 - **Só analisa o que é seu.** Sem registo TXT confirmado não há scan, e nenhum scanner escolhe
   o próprio alvo.
 - **Os dados ficam consigo.** Corre no seu servidor. As provas são cifradas com uma chave por
-  organização e o login exige MFA.
+  organização, cada abertura no painel fica na auditoria e o login exige MFA.
 
 ## Experimentar em dois minutos
 

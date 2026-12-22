@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -27,6 +28,7 @@ from perimetro.core.reliable import ReliableQueue
 from perimetro.core.vault import kek_from_env
 from perimetro.db.session import Database
 from perimetro.intel.store import DbIntel
+from perimetro.processor.evidence import serve_evidence
 from perimetro.processor.process import Intel, NoIntel, process_result
 from perimetro.worker.service import connect
 
@@ -103,12 +105,17 @@ def main() -> None:  # pragma: no cover - processo de longa duração, testado n
     keyring = load_keyring(Path(os.environ["PERIMETRO_KEYRING_DIR"]))
     # KEK no ficheiro ou no KMS (ADR 0041); a anterior só durante uma rotação (ADR 0020).
     master = kek_from_env(os.environ)
-    # 3 ligações: a transação do tenant e a leitura dos feeds (KEV, EPSS) ao mesmo tempo.
-    db = Database(db_dsn(), max_size=3)
+    # 4 ligações: a transação do tenant e a leitura dos feeds (KEV, EPSS) ao mesmo tempo, e
+    # os pedidos de provas do painel.
+    db = Database(db_dsn(), max_size=4)
     db.open()  # recusa arrancar se o papel ou o esquema violarem a ADR 0005
     # Feeds KEV e EPSS carregados pelo serviço intel (ADR 0033). Sem eles na BD, a
     # prioridade usa só CVSS e regras, como antes.
     intel = DbIntel(db.identity)
+    # Provas pedidas pelo painel (ADR 0053): só este processo as consegue decifrar.
+    threading.Thread(
+        target=serve_evidence, args=(db, master, threading.Event()), name="provas", daemon=True
+    ).start()
     log.info("processador pronto")
     serve(
         ReliableQueue(client, RESULTS_QUEUE, os.environ.get("PERIMETRO_CONSUMER") or "processor"),

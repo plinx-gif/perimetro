@@ -18,6 +18,7 @@ import datetime
 import ipaddress
 import logging
 import secrets
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -26,7 +27,8 @@ from enum import IntEnum
 from typing import Annotated, Any, Literal
 
 import psycopg
-from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, status
 from fastapi.exception_handlers import (
     http_exception_handler,
@@ -39,10 +41,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from perimetro.api.auth import AuthError, Principal, TokenVerifier
+from perimetro.core.crypto import CryptoError
 from perimetro.core.domain import is_within_scope, normalize_hostname
 from perimetro.core.errors import InvalidDomainError
+from perimetro.core.evidence import readable_fields, seal_context
 from perimetro.core.limits import MAX_SCANS_PER_DAY, SCAN_QUOTA_LOCK, scan_quota_key
-from perimetro.core.sealed import seal
+from perimetro.core.sealed import open_sealed, seal
 from perimetro.core.verification import (
     TxtLookup,
     VerificationChallenge,
@@ -87,6 +91,7 @@ class Services:
     # recusa criar webhooks (503). A API nunca tem a chave privada.
     alert_public_key: X25519PublicKey | None = None
     lab: bool = False  # aceita destinos de alerta do laboratório (.invalid)
+    evidence_wait: float = 8.0  # segundos à espera de que o processador abra uma prova
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,6 +243,17 @@ class FindingDetailOut(FindingOut):
     last_seen: datetime.datetime
     # Como corrigir (ADR 0046); None quando não há receita para a regra.
     correcao: CorrectionOut | None = None
+    # Há prova guardada (ADR 0053). O conteúdo pede-se à parte e exige analista.
+    tem_prova: bool = False
+
+
+class EvidenceFieldOut(StrictModel):
+    nome: str
+    valores: list[str]
+
+
+class EvidenceOut(StrictModel):
+    campos: list[EvidenceFieldOut]
 
 
 class ControlOut(StrictModel):
@@ -593,6 +609,47 @@ def _retest_out(row: dict[str, Any]) -> RetestOut | None:
     return RetestOut(scan_id=row["rt_id"], estado=state, resultado=result)
 
 
+_NO_EVIDENCE = HTTPException(
+    status.HTTP_409_CONFLICT, "este achado não tem prova guardada (apagada ao fim de 90 dias)"
+)
+_EVIDENCE_UNAVAILABLE = HTTPException(
+    status.HTTP_503_SERVICE_UNAVAILABLE, "a prova não pôde ser aberta agora; tente outra vez"
+)
+_EVIDENCE_ERRORS = {
+    "sem_prova": _NO_EVIDENCE,
+    "limite": HTTPException(
+        status.HTTP_429_TOO_MANY_REQUESTS, "limite de provas abertas por hora atingido"
+    ),
+    "recusada": HTTPException(status.HTTP_403_FORBIDDEN, "papel insuficiente"),
+}
+
+
+def _wait_evidence(
+    services: Services, actor: Actor, org_id: uuid.UUID, request_id: uuid.UUID
+) -> bytes:
+    """Espera pela resposta do processador, com uma transação curta por consulta (nunca
+    prende uma ligação à BD), e apaga o conteúdo selado assim que o recebe."""
+    deadline = time.monotonic() + services.evidence_wait
+    while True:
+        with services.db.tenant(org_id, actor.user_id) as conn:
+            row = conn.execute(
+                "SELECT status, sealed FROM perimetro.evidence_requests WHERE id = %s",
+                (request_id,),
+            ).fetchone()
+            if row is not None and isinstance(row["sealed"], bytes):
+                conn.execute(
+                    "UPDATE perimetro.evidence_requests SET sealed = NULL WHERE id = %s",
+                    (request_id,),
+                )
+                return row["sealed"]
+        if row is None or row["status"] != "pendente":
+            state = "erro" if row is None else str(row["status"])
+            raise _EVIDENCE_ERRORS.get(state, _EVIDENCE_UNAVAILABLE)
+        if time.monotonic() >= deadline:
+            raise _EVIDENCE_UNAVAILABLE
+        time.sleep(0.15)
+
+
 def _finding_fields(
     model: type[BaseModel], row: dict[str, Any], now: datetime.datetime
 ) -> dict[str, Any]:
@@ -631,7 +688,8 @@ SELECT f.id, f.cve, f.rule, f.tier, f.score, f.confidence, f.status, f.first_see
        CASE WHEN f.status IN ('aberto', 'reaberto')
             THEN op.aberto_desde + perimetro.tier_deadline(f.tier) END AS prazo,
        f.tier_base, coalesce(ac.criticality, 'normal') AS criticidade,
-       coalesce(ac.owner, '') AS dono, rt.*, dc.*
+       coalesce(ac.owner, '') AS dono,
+       f.evidence_enc IS NOT NULL AS tem_prova, rt.*, dc.*
 FROM perimetro.findings f
 LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
 LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
@@ -1141,6 +1199,40 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
                 "correcao": correction,
             }
         )
+
+    @app.post("/v1/orgs/{org_id}/findings/{finding_id}/evidence")
+    def open_evidence(
+        org_id: OrgId, finding_id: uuid.UUID, actor: ActorDep, request: Request
+    ) -> EvidenceOut:
+        """Prova de um achado (ADR 0053). A API não tem a KEK: pede ao processador que a
+        decifre e a sele para uma chave que só existe durante este pedido. POST, porque
+        cada abertura fica na auditoria."""
+        svc = _services(request)
+        private = X25519PrivateKey.generate()
+        public = private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        request_id = uuid.uuid4()
+        with org_transaction(svc, actor, org_id, Role.ANALYST) as conn:
+            row = conn.execute(
+                "SELECT evidence_enc IS NOT NULL AS has FROM perimetro.findings WHERE id = %s",
+                (finding_id,),
+            ).fetchone()
+            if row is None:
+                raise _NOT_FOUND
+            if not row["has"]:
+                raise _NO_EVIDENCE
+            conn.execute(
+                "INSERT INTO perimetro.evidence_requests "
+                "(id, org_id, finding_id, requested_by, recipient) VALUES (%s, %s, %s, %s, %s)",
+                (request_id, org_id, finding_id, actor.user_id, public),
+            )
+            audit(conn, request, org_id, actor, "finding.prova_pedida", str(finding_id))
+        blob = _wait_evidence(svc, actor, org_id, request_id)
+        try:
+            plain = open_sealed(private, seal_context(request_id, org_id, finding_id), blob)
+            fields = readable_fields(plain)
+        except (CryptoError, ValueError):
+            raise _EVIDENCE_UNAVAILABLE from None
+        return EvidenceOut(campos=[EvidenceFieldOut(nome=n, valores=v) for n, v in fields])
 
     @app.post(
         "/v1/orgs/{org_id}/findings/{finding_id}/retest", status_code=status.HTTP_202_ACCEPTED

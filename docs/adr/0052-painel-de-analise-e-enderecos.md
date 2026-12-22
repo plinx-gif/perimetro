@@ -37,4 +37,4 @@ decide não reconhece. E não havia forma de enviar a um colega o endereço de u
   sessão da ADR 0028.
 - A lista de achados usa container queries, que existem em todos os browsers suportados
   desde 2023.
-- As provas continuam fora do painel: a API não as expõe (ADR 0012).
+- As provas ficaram fora do painel nesta decisão. A ADR 0053 mostra-as, a pedido.

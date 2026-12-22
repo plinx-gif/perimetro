@@ -39,6 +39,7 @@ indicado), Fase X (ainda não existe o componente), N/A (não aplicável).
 | V13 | Dependências fixadas por hash e imagens por digest | Feito | `requirements/*.lock`, Dockerfiles, Dependabot com cooldown | Proveniência SLSA (depois do MVP) |
 | V13 | SBOM CycloneDX das imagens e do painel; imagens assinadas pelo digest com SBOM atestado | Feito | ADR 0023, `deploy/release/`, `tests/test_check_sbom.py`, `deploy/tests/signing.sh` (CI) | Registo de transparência público quando o repositório for público |
 | V14 Proteção de dados | Cifra das provas em repouso; retenção de 90 dias; backups cifrados para chave pública; rotação da KEK | Feito | ADR 0008, ADR 0020, `tests/test_retention.py`, `deploy/tests/backup_restore.sh` | Prazo do registo de auditoria fica a cargo de cada instalação |
+| V14 | Acesso às provas só a pedido, para analistas e administradores, com auditoria e limite por hora; a API não tem a KEK | Feito | ADR 0053, `tests/test_evidence.py`, `deploy/tests/api_e2e.py` | |
 | V15 Código e arquitetura seguros | Modelo de ameaças, ADR, SAST, SCA, contentores | Feito | `docs/threat-model.md`, `docs/adr/`, CI (Semgrep, CodeQL, bandit, pip-audit, Trivy, Hadolint) | |
 | V16 Registos e erros | Registos JSON sem injeção e sem segredos | Feito | `core/logs.py`, `tests/test_logs.py` | Envio para fora do anfitrião (depois do MVP) |
 | V16 | Eventos de segurança (autenticação e autorização falhadas) | Feito | `test_auth_failures_are_logged_without_token` | |
