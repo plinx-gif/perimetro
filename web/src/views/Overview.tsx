@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 
 import { api, exportUrls, type Asset, type Finding, type Organization } from "../api";
 import {
-  TableScroll, Block,
+  Block,
   DistBar,
   Loading,
   Meter,
@@ -10,6 +10,7 @@ import {
   PageHeader,
   Prio,
   TIERS,
+  TableScroll,
   dayTime,
   decimal,
   plural,
@@ -27,6 +28,7 @@ interface Props {
 }
 
 const ABERTOS = new Set(["aberto", "reaberto"]);
+const MAX_SCANS = 100;
 const QUEUE = 8;
 const TOP_ASSETS = 8;
 const SCAN_STATUS: Record<string, string> = {
@@ -197,8 +199,9 @@ export function Overview({ org, onUnauthorized, onNavigate }: Props) {
   const urls = exportUrls(org.id);
   const [agora] = useState(() => Date.now());
 
-  // Sem nenhum scan concluído, a visão geral é o assistente do primeiro scan (ADR 0044).
-  if (scans.data && !scans.data.some((s) => s.status === "done")) {
+  // Sem nenhum scan concluído, a visão geral é o assistente do primeiro scan (ADR 0044). A API
+  // devolve só os 100 scans mais recentes: com a lista cheia, pode haver um concluído antes.
+  if (scans.data && !scans.data.some((s) => s.status === "done") && scans.data.length < MAX_SCANS) {
     return (
       <PrimeiroScan
         org={org}
@@ -349,52 +352,52 @@ export function Overview({ org, onUnauthorized, onNavigate }: Props) {
                   <Deadlines open={open} agora={agora} />
                 </div>
               </Block>
-            <Block
-              title="Atividade"
-              aside={
-                <button
-                  type="button"
-                  className="texto"
-                  onClick={() => {
-                    onNavigate("scans");
-                  }}
-                >
-                  Scans
-                </button>
-              }
-            >
-              <ul className="lista-simples">
-                <li>
-                  <span className="principal">Scans em curso</span>
-                  <strong>{scans.data ? running.length : "—"}</strong>
-                </li>
-                <li>
-                  <span className="principal">Próximo scan agendado</span>
-                  <span>{nextRun ? dayTime(nextRun) : "nenhum"}</span>
-                </li>
-                <li>
-                  <span className="principal">Domínios verificados</span>
-                  <span>
-                    {domains.data ? `${String(verified)} de ${String(domains.data.length)}` : "—"}
-                  </span>
-                </li>
-                {scans.error && (
+              <Block
+                title="Atividade"
+                aside={
+                  <button
+                    type="button"
+                    className="texto"
+                    onClick={() => {
+                      onNavigate("scans");
+                    }}
+                  >
+                    Scans
+                  </button>
+                }
+              >
+                <ul className="lista-simples">
                   <li>
-                    <span className="principal erro">{scans.error}</span>
+                    <span className="principal">Scans em curso</span>
+                    <strong>{scans.data ? running.length : "—"}</strong>
                   </li>
-                )}
-                {scans.data?.slice(0, 4).map((s) => (
-                  <li key={s.id}>
-                    <span className="principal">
-                      <span className="mono">{names.get(s.domain_id) ?? "—"}</span>
-                      <span className="discreto"> · {plural(s.hostnames.length, "nome", "nomes")}</span>
-                      {s.retest_of && <span className="discreto"> · re-teste</span>}
+                  <li>
+                    <span className="principal">Próximo scan agendado</span>
+                    <span>{nextRun ? dayTime(nextRun) : "nenhum"}</span>
+                  </li>
+                  <li>
+                    <span className="principal">Domínios verificados</span>
+                    <span>
+                      {domains.data ? `${String(verified)} de ${String(domains.data.length)}` : "—"}
                     </span>
-                    <span className={`estado estado-${s.status}`}>{SCAN_STATUS[s.status] ?? s.status}</span>
                   </li>
-                ))}
-              </ul>
-            </Block>
+                  {scans.error && (
+                    <li>
+                      <span className="principal erro">{scans.error}</span>
+                    </li>
+                  )}
+                  {scans.data?.slice(0, 4).map((s) => (
+                    <li key={s.id}>
+                      <span className="principal">
+                        <span className="mono">{names.get(s.domain_id) ?? "—"}</span>
+                        <span className="discreto"> · {plural(s.hostnames.length, "nome", "nomes")}</span>
+                        {s.retest_of && <span className="discreto"> · re-teste</span>}
+                      </span>
+                      <span className={`estado estado-${s.status}`}>{SCAN_STATUS[s.status] ?? s.status}</span>
+                    </li>
+                  ))}
+                </ul>
+              </Block>
             </div>
           </div>
 

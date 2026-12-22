@@ -57,6 +57,16 @@ describe("Visão geral", () => {
     expect(go).toHaveBeenCalledWith("achados");
   });
 
+  it("não volta ao assistente quando os 100 scans mais recentes falharam", async () => {
+    serve(
+      [finding("1000", "P2")],
+      Array.from({ length: 100 }, (_, i) => ({ id: `s${String(i)}`, domain_id: "d", status: "failed", reason: "", hostnames: ["a"], steps: [] })),
+    );
+    render(<Overview org={ORG} onUnauthorized={() => undefined} onNavigate={() => undefined} />);
+    await screen.findByText("Fila de correção");
+    expect(figure("Em aberto")).toBe("1");
+  });
+
   it("não chama 'sem problemas' ao que não conseguiu carregar", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("{}", { status: 503 }))));
     render(<Overview org={ORG} onUnauthorized={() => undefined} onNavigate={() => undefined} />);
