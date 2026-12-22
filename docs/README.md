@@ -24,6 +24,7 @@
 - [Guia de contribuição](../CONTRIBUTING.md)
 - [Decisões de arquitetura (ADR)](adr/README.md)
 - [Laboratório](laboratorio.md): scans reais a alvos próprios
+- [Domínio real e grátis](dominio-real.md): um comando faz o scan antes e depois a um domínio teu
 - [Plano de fases](projeto/fases.md) e [revisão externa da v1.3](projeto/revisao-externa-v1.4.md)
 
 ### Pentesters autónomos no laboratório
