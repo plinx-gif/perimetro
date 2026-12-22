@@ -56,3 +56,4 @@ substitui-se por outra que a declare obsoleta.
 | [0048](0048-corpus-de-regressao-e-integridade.md) | Corpus de regressão das deteções, catálogo de RLS para tabelas futuras e templates nuclei verificados por SHA-256 | Aceite |
 | [0049](0049-servicos-nao-http-expostos.md) | Serviços não-HTTP que não deviam estar abertos à Internet: catálogo de 19, portas acrescentadas ao nmap, correção e controlos | Aceite |
 | [0050](0050-fila-duravel-e-break-glass.md) | Fila durável no broker (lista em curso por consumidor, retoma no arranque) e break-glass da KEK com partilha de Shamir | Aceite |
+| [0051](0051-redesign-do-painel-e-dos-relatorios.md) | Painel como consola de trabalho (navegação lateral, visão geral), relatórios editoriais com capa e índice, novo relatório da superfície de ataque | Aceite |

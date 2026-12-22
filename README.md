@@ -27,8 +27,8 @@ a gravidade. Cada achado traz uma explicação curta do porquê da prioridade.
 5. O processador valida os resultados contra o plano, guarda-os na base de dados e
    calcula a prioridade.
 6. O utilizador vê os resultados no painel web, com o que mudou desde o scan anterior
-   (novo, reaberto, corrigido), e pode exportar CSV, o relatório técnico ou o relatório
-   executivo em PDF.
+   (novo, reaberto, corrigido), e pode exportar CSV e três relatórios em PDF:
+   executivo, técnico e da superfície de ataque.
 7. Os scans podem ser agendados (diário, semanal ou mensal) e os problemas novos geram
    alertas por email ou webhook assinado.
 8. O serviço intel descarrega o KEV e o EPSS a cada 6 horas e reavalia o que já se
@@ -141,6 +141,10 @@ export PERIMETRO_TEST_ADMIN_DSN="host=localhost user=postgres password=... dbnam
 
 # Painel
 cd web && npm ci && npm run lint && npm run typecheck && npm test && npm run build
+
+# Ver o painel e os PDF com dados fictícios, sem base de dados (depois do build):
+node tools/painel-preview/servidor.mjs        # http://127.0.0.1:8787/?volume=normal
+python tools/painel-preview/relatorios.py /tmp/pdf normal
 ```
 
 Os testes com contentores reais precisam de root, Docker e nftables:
