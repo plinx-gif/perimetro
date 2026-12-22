@@ -1,6 +1,6 @@
 # Browser do laboratório (Chromium do Playwright), só para o teste de XSS armazenado e
 # dos fluxos de sessão (deploy/tests/browser_e2e.py). Nunca em produção.
-FROM mcr.microsoft.com/playwright/python:v1.56.0-noble@sha256:a7f6cf3ae520c9d670ad956572c13747ed5abdbba5123a01526f873ed1662528
+FROM mcr.microsoft.com/playwright/python:v1.66.0-noble@sha256:3bf4f79ee1a783259b966e0b6f5ec2275c50090afdcb08b12bb4cc03d53396d0
 ENV PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 COPY requirements/browser.lock /tmp/browser.lock
 # A imagem base traz os browsers (versão igual à do pacote) mas não o pacote Python.

@@ -3,6 +3,13 @@
 Resumo por versão. As notas completas, com os passos de atualização, estão em
 [docs/releases](docs/releases). O projeto segue o [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1](docs/releases/v1.5.1.md) (dezembro de 2026)
+
+- Corrige a instalação rápida com o Keycloak incluído, que nas versões 1.4.0 e 1.5.0 ficava à
+  espera de uma verificação de saúde com o caminho errado e não chegava ao fim.
+- Keycloak 26.8.3, com as correções de segurança publicadas desde a 26.4.7, Redis 8.12 e
+  dependências de desenvolvimento em dia.
+
 ## [1.5.0](docs/releases/v1.5.0.md) (dezembro de 2026)
 
 - Painel e relatórios redesenhados: visão geral com evolução e mapa de EPSS por CVSS, análise do

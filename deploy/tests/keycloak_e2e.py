@@ -130,7 +130,7 @@ def has_session(client: httpx.Client) -> bool:
 def happy_and_mfa() -> None:
     with httpx.Client(follow_redirects=False, timeout=30) as c:
         r = login(c, "admin-kc")
-        if not has_session(c) and "erro=login" in r.headers.get("location", ""):
+        if not has_session(c) and "erro=mfa" in r.headers.get("location", ""):
             # Visto no CI: logo a seguir ao arranque, o Keycloak 26 emitiu uma vez o código
             # sem pedir o TOTP (OTP condicional). O BFF recusa esse id_token (amr sem mfa),
             # que é o controlo do Perímetro; regista-se e repete-se com um cliente novo.

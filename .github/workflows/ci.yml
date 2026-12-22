@@ -28,7 +28,7 @@ jobs:
     # A palavra-passe só existe dentro do runner e é descartada com ele.
     services:
       postgres:
-        image: postgres:16.15-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+        image: postgres:16.16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
         env:
           POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
         ports:
@@ -277,7 +277,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/scan"
           for img in perimetro/app:dev perimetro/worker:dev perimetro/egress:dev perimetro/unbound:dev \
                      perimetro/postgres:dev perimetro/web:dev \
-                     redis:8.4-alpine@sha256:0c0e8ac24792a847348f32f0f319315f450ce05b497cc5ca73aaaa60021e3b45; do
+                     redis:8.12-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2; do
             name=$(echo "$img" | tr '/:@' '___')
             docker pull -q "$img" 2>/dev/null || true
             docker save "$img" -o "$RUNNER_TEMP/scan/$name.tar"

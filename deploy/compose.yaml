@@ -51,7 +51,7 @@ x-core-env: &core-env
 services:
   broker-scan:
     <<: *hardening
-    image: redis:8.4-alpine@sha256:0c0e8ac24792a847348f32f0f319315f450ce05b497cc5ca73aaaa60021e3b45
+    image: redis:8.12-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     user: "999:1000"
     # AOF persistente: nonces, revogações e o limite de 24 h por IP sobrevivem a um
     # reinício do broker (sem isso, um plano ainda válido podia ser repetido).
