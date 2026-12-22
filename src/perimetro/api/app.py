@@ -214,6 +214,10 @@ class FindingOut(StrictModel):
     criticidade: str
     dono: str
     decisao: DecisionOut | None = None
+    # Sinais que explicam a prioridade (ADR 0051), só de leitura.
+    kev: bool
+    epss: float | None  # probabilidade de exploração, 0 a 1
+    cvss: float | None  # gravidade, 0 a 10
 
 
 class RecipeOut(StrictModel):
@@ -535,7 +539,8 @@ def _enqueue_scan(  # noqa: PLR0913, PLR0917 - os campos do pedido e da auditori
 # fixo de propósito: nenhuma consulta é montada a partir de pedaços.
 _FINDINGS_LIST = """
 SELECT f.id, f.cve, f.rule, f.tier, f.score, f.confidence, f.status, f.first_seen,
-       f.last_seen, f.kev_version, s.port, coalesce(a.hostname, f.hostname, d.name) AS hostname,
+       f.last_seen, f.kev_version, f.epss, f.cvss, s.port,
+       coalesce(a.hostname, f.hostname, d.name) AS hostname,
        coalesce(a.domain_id, f.domain_id) AS domain_id, d.name AS domain, d.status AS dstatus,
        op.aberto_desde,
        CASE WHEN f.status IN ('aberto', 'reaberto')
@@ -596,6 +601,7 @@ def _finding_fields(
     return {
         **fields,
         "prazo_ultrapassado": late,
+        "kev": row["kev_version"] is not None,
         "reteste": _retest_out(row),
         "decisao": _decision_out(row),
     }
@@ -617,7 +623,8 @@ def _decision_out(row: dict[str, Any]) -> DecisionOut | None:
 # (achado de domínio, ADR 0034).
 _FINDING_SUBJECT = """
 SELECT f.id, f.cve, f.rule, f.tier, f.score, f.confidence, f.status, f.first_seen,
-       f.last_seen, f.kev_version, s.port, coalesce(a.hostname, f.hostname, d.name) AS hostname,
+       f.last_seen, f.kev_version, f.epss, f.cvss, s.port,
+       coalesce(a.hostname, f.hostname, d.name) AS hostname,
        coalesce(a.domain_id, f.domain_id) AS domain_id, d.name AS domain, d.status AS dstatus,
        op.aberto_desde,
        CASE WHEN f.status IN ('aberto', 'reaberto')

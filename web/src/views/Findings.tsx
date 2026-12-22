@@ -249,7 +249,7 @@ function matches(f: Finding, query: string): boolean {
 /** Sinais de exploração por baixo da pontuação, quando a API os devolve. */
 function signals(f: Finding): string | null {
   const parts: string[] = [];
-  if (typeof f.epss === "number") parts.push(`EPSS ${decimal.format(f.epss * 100)}%`);
+  if (typeof f.epss === "number") parts.push(`EPSS ${decimal.format(f.epss * 100)} %`);
   if (typeof f.cvss === "number") parts.push(`CVSS ${decimal.format(f.cvss)}`);
   return parts.length > 0 ? parts.join(" · ") : null;
 }
@@ -356,6 +356,9 @@ export function Findings({ org, onUnauthorized }: Props) {
         description="Ordenados por prioridade: primeiro o que está na lista KEV da CISA, depois a probabilidade de exploração (EPSS) e a gravidade (CVSS)."
         actions={
           <>
+            <button type="button" onClick={reload}>
+              Recarregar
+            </button>
             <a className="botao" href={urls.csv} download>
               Exportar CSV
             </a>
@@ -376,7 +379,7 @@ export function Findings({ org, onUnauthorized }: Props) {
           <input
             type="search"
             aria-label="Procurar por CVE, regra, nome, porta ou dono"
-            placeholder="CVE, regra, nome, porta ou dono"
+            placeholder="CVE, regra, nome ou dono"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -429,9 +432,6 @@ export function Findings({ org, onUnauthorized }: Props) {
           <span className="contagem" aria-live="polite">
             {data ? `${plural(shown.length, "achado", "achados")}${filtered ? ` de ${String(all.length)}` : ""}` : ""}
           </span>
-          <button type="button" className="texto" onClick={reload}>
-            Recarregar
-          </button>
         </div>
         {data === null && !error ? (
           <Loading what="os achados" />
@@ -498,7 +498,7 @@ export function Findings({ org, onUnauthorized }: Props) {
                             </span>
                           )}
                         </td>
-                        <td className={f.prazo_ultrapassado ? "atraso" : undefined}>{prazoTexto(f, agora)}</td>
+                        <td className={f.prazo_ultrapassado ? "prazo-celula atraso" : "prazo-celula"}>{prazoTexto(f, agora)}</td>
                         <td className="acoes">
                           <button type="button" className="texto" aria-expanded={fix?.id === f.id} onClick={() => void showFix(f)}>
                             Como corrigir

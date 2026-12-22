@@ -1535,3 +1535,53 @@ tr.detalhe:hover > td {
 .segredo .linha {
   margin-top: var(--e2);
 }
+
+/* Acabamento: identificadores, prazos e sinais nunca partem a meio. */
+td .linha-ident,
+td .mono {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+td.prazo-celula,
+td.num .sub {
+  white-space: nowrap;
+}
+.filtros input[type="search"] {
+  width: 15rem;
+}
+.grelha-larga {
+  margin-top: var(--e5);
+}
+
+/* A coluna escura acompanha a página toda (também em capturas e impressão em ecrã). */
+.app {
+  position: relative;
+}
+.app::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 232px;
+  background: var(--rail);
+}
+.rail {
+  z-index: 1;
+}
+.veredicto {
+  flex-wrap: wrap;
+}
+td.nowrap {
+  white-space: nowrap;
+}
+@media (max-width: 860px) {
+  .app::before {
+    display: none;
+  }
+  .rail nav > div {
+    display: contents;
+  }
+  .veredicto {
+    flex-direction: column;
+    gap: var(--e1);
+  }
+}

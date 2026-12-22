@@ -248,7 +248,7 @@ export function Scans({ org, onUnauthorized }: Props) {
                           {p.last_result ? ` · ${p.last_result}` : ""}
                         </span>
                       </td>
-                      <td>{dayTime(p.next_run)}</td>
+                      <td className="nowrap">{dayTime(p.next_run)}</td>
                       {canScan && (
                         <td className="acoes">
                           <button

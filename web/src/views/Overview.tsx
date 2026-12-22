@@ -28,7 +28,7 @@ interface Props {
 
 const ABERTOS = new Set(["aberto", "reaberto"]);
 const QUEUE = 8;
-const TOP_ASSETS = 6;
+const TOP_ASSETS = 8;
 const SCAN_STATUS: Record<string, string> = {
   queued: "em fila",
   running: "a correr",
@@ -150,6 +150,8 @@ function ExposedAssets({ assets }: { assets: Asset[] }) {
         <thead>
           <tr>
             <th>Nome</th>
+            <th>Criticidade</th>
+            <th>Dono</th>
             <th>Pior</th>
             <th className="num">Em aberto</th>
             <th aria-hidden="true" />
@@ -159,12 +161,10 @@ function ExposedAssets({ assets }: { assets: Asset[] }) {
           {ranked.map((a) => (
             <tr key={a.hostname}>
               <td>
-                <span className="mono">{a.hostname}</span>
-                <span className="sub">
-                  criticidade {a.criticidade}
-                  {a.dono ? ` · ${a.dono}` : ""}
-                </span>
+                <span className="linha-ident">{a.hostname}</span>
               </td>
+              <td>{a.criticidade}</td>
+              <td>{a.dono || <span className="discreto">sem dono</span>}</td>
               <td>{a.pior_prioridade ? <Prio tier={a.pior_prioridade} /> : "—"}</td>
               <td className="num">{a.achados_abertos}</td>
               <td className="barras-celula">
@@ -346,32 +346,6 @@ export function Overview({ org, onUnauthorized, onNavigate }: Props) {
                   <Deadlines open={open} agora={agora} />
                 </div>
               </Block>
-            </div>
-          </div>
-
-          <div className="grelha-dupla">
-            <Block
-              title="Ativos mais expostos"
-              aside={
-                <button
-                  type="button"
-                  className="texto"
-                  onClick={() => {
-                    onNavigate("ativos");
-                  }}
-                >
-                  Inventário
-                </button>
-              }
-            >
-              {assets.error ? (
-                <div className="bloco-corpo erro">{assets.error}</div>
-              ) : assets.data === null ? (
-                <Loading what="os ativos" />
-              ) : (
-                <ExposedAssets assets={assets.data} />
-              )}
-            </Block>
             <Block
               title="Atividade"
               aside={
@@ -417,6 +391,32 @@ export function Overview({ org, onUnauthorized, onNavigate }: Props) {
                   </li>
                 ))}
               </ul>
+            </Block>
+            </div>
+          </div>
+
+          <div className="grelha-larga">
+            <Block
+              title="Ativos mais expostos"
+              aside={
+                <button
+                  type="button"
+                  className="texto"
+                  onClick={() => {
+                    onNavigate("ativos");
+                  }}
+                >
+                  Inventário
+                </button>
+              }
+            >
+              {assets.error ? (
+                <div className="bloco-corpo erro">{assets.error}</div>
+              ) : assets.data === null ? (
+                <Loading what="os ativos" />
+              ) : (
+                <ExposedAssets assets={assets.data} />
+              )}
             </Block>
           </div>
         </>
