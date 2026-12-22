@@ -55,6 +55,10 @@ sudo deploy/scripts/novo_utilizador.sh ana@empresa.pt analyst   # viewer, analys
 Cria a conta com palavra-passe temporária (envie-a por um canal à parte) e OTP
 obrigatório, e dá o papel na organização.
 
+Se a instalação foi feita com uma versão anterior à v1.5.1, corra uma vez
+`sudo deploy/scripts/atualizar_idp.sh` depois de atualizar. Sem isso, o Keycloak responde 401
+ao `novo_utilizador.sh`; os logins não são afetados.
+
 ## O que fica de fora do modo simples
 
 - A KEK que protege as provas fica num ficheiro (`secrets/kek.b64`), lido só pelo

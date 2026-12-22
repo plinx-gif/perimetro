@@ -17,7 +17,7 @@ perdia tempo.
    (anfitrião, rede e segredos, identidade, imagens e arranque, organização). Valida os
    argumentos antes de mexer no anfitrião, pode ser corrido outra vez e não reescreve
    segredos.
-2. IdP incluído por omissão (`deploy/compose.idp.yaml`): Keycloak 26.4.7 e uma BD
+2. IdP incluído por omissão (`deploy/compose.idp.yaml`): Keycloak 26.8.3 (26.4.7 até à v1.5.0) e uma BD
    PostgreSQL própria (rede interna `idp`), fixados por digest. O Keycloak fica em
    `https://<site>/idp/`, atrás do mesmo Caddy e com o mesmo certificado ACME: um só
    registo DNS. A API e o BFF chegam ao emissor pelo Caddy, que tem o nome do site como

@@ -13,6 +13,19 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 KC_IMAGE=$(grep -m1 -o 'keycloak/keycloak:[^ ]*' "$ROOT/deploy/compose.idp.yaml")
 PG_IMAGE=$(grep -m1 -o 'postgres:16[^ ]*' "$ROOT/deploy/compose.idp.yaml")
+# A sonda é a do Compose, tal e qual: o instalador espera por ela (up --wait). Uma cópia
+# aqui já escondeu um caminho errado no Compose, e com ele a instalação nunca acabava.
+SONDA=$("${PYTHON:-python3}" -I - "$ROOT/deploy/compose.idp.yaml" <<'PY'
+import json
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read().split("\n  idp:\n", 1)[1]
+kind, command = json.loads(re.search(r"^      test: (\[.*\])$", text, re.M).group(1))
+assert kind == "CMD-SHELL"
+print(command)
+PY
+)
 SITE=perimetro.exemplo.pt
 NET=perimetro-idp-teste
 WORK=$(mktemp -d)
@@ -38,10 +51,11 @@ arrancar() {
     -e "PERIMETRO_SITE=$SITE" -e KC_LOG_LEVEL=warn \
     -v "$ROOT/deploy/idp/start.sh:/opt/perimetro/idp-start.sh:ro" \
     -v "$ROOT/deploy/idp/criar_utilizador.sh:/opt/perimetro/criar_utilizador.sh:ro" \
+    -v "$ROOT/deploy/idp/ambito_admin.sh:/opt/perimetro/ambito_admin.sh:ro" \
     -v "$WORK/secrets/idp:/run/perimetro-idp:ro" \
     -v "$WORK/secrets/idp_db.txt:/run/secrets/idp_db:ro" "$KC_IMAGE" >/dev/null
   for _ in $(seq 1 90); do
-    if docker exec idp-teste bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000 && printf "GET /health/ready HTTP/1.0\r\n\r\n" >&3 && grep -q UP <&3' 2>/dev/null; then
+    if docker exec idp-teste sh -c "$SONDA" 2>/dev/null; then
       return 0
     fi
     sleep 2
@@ -101,9 +115,26 @@ ok "conta nova criada com troca e OTP obrigatórios; o cliente de gestão não a
 
 # Segunda volta: sem o ficheiro do realm (como depois do instalador), arranca com o que
 # já está na BD e o fluxo de login continua o mesmo.
+# Tira-se também o âmbito kc-admin-api ao cliente de gestão, como num realm criado antes
+# da v1.5.1, para provar atualizar_idp.sh.
 rm -f "$WORK/secrets/idp/realm-perimetro.json"
+bd() { docker exec idp-db psql -U keycloak -d keycloak -qAt -v ON_ERROR_STOP=1 -c "$1"; }
+[ "$(bd "WITH fora AS (DELETE FROM client_scope_client
+      WHERE client_id = (SELECT id FROM client WHERE client_id = 'perimetro-gestao')
+        AND scope_id IN (SELECT id FROM client_scope WHERE name = 'kc-admin-api') RETURNING 1)
+    SELECT count(*) FROM fora")" = 1 ] || falha "o cliente de gestão não tinha o âmbito kc-admin-api"
 arrancar
 pedir /idp/realms/perimetro/.well-known/openid-configuration | grep -q "\"issuer\":\"https://$SITE/idp" \
   || falha "realm perdido depois de apagar o ficheiro de importação"
 ok "reinício sem o ficheiro do realm: realm mantido"
+
+conta() { docker exec -e "NOVO_EMAIL=$1" -e NOVO_TEMP=temporaria-123456 idp-teste /opt/perimetro/criar_utilizador.sh; }
+if conta rui@exemplo.pt >/dev/null 2>&1; then falha "conta criada sem o âmbito kc-admin-api"; fi
+docker exec idp-teste /opt/perimetro/ambito_admin.sh >"$WORK/ambito.log" 2>&1 \
+  || { tail -20 "$WORK/ambito.log"; falha "ambito_admin.sh"; }
+SUB=$(conta rui@exemplo.pt)
+[[ "$SUB" =~ ^[0-9a-f-]{36}$ ]] || falha "conta não criada depois de ambito_admin.sh: $SUB"
+[ "$(bd "SELECT count(*) FROM client WHERE client_id LIKE 'temp-ambito-%'")" = 0 ] \
+  || falha "o cliente temporário ficou no realm master"
+ok "realm de uma versão anterior: ambito_admin.sh repõe a criação de contas e apaga o cliente temporário"
 echo "IdP incluído: tudo verificado"

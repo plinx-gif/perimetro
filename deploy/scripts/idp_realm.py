@@ -182,6 +182,9 @@ def build_realm(  # noqa: PLR0913, PLR0917 - os valores gerados pelo instalador
                 "serviceAccountsEnabled": True,
                 "redirectUris": [],
                 "webOrigins": [],
+                # Desde o 26.8.2 (CVE-2026-19688) a API de administração só aceita tokens
+                # emitidos para ela: é o âmbito "kc-admin-api" que lhes dá essa audiência.
+                "defaultClientScopes": ["basic", "roles", "kc-admin-api"],
             },
         ],
         "users": [

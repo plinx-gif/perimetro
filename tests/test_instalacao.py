@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -85,6 +86,8 @@ def test_management_client_only_manages_users() -> None:
     assert gestao["enabled"] and gestao["serviceAccountsEnabled"]
     assert not gestao["standardFlowEnabled"] and not gestao["directAccessGrantsEnabled"]
     assert gestao["redirectUris"] == []
+    # Sem este âmbito, o Keycloak 26.8.2+ responde 401 na API de administração.
+    assert "kc-admin-api" in gestao["defaultClientScopes"]
     (role,) = realm["roles"]["realm"]
     assert role["composites"] == {"client": {"realm-management": ["manage-users", "view-users"]}}
     account = next(u for u in realm["users"] if u.get("serviceAccountClientId"))
@@ -93,6 +96,20 @@ def test_management_client_only_manages_users() -> None:
     assert not next(c for c in _realm()["clients"] if c["clientId"] == "perimetro-gestao")[
         "enabled"
     ]
+
+
+def test_idp_healthcheck_asks_the_path_keycloak_serves() -> None:
+    """O instalador espera por esta sonda (up --wait): com o caminho errado, nunca acaba."""
+    start = (ROOT / "deploy/idp/start.sh").read_text()
+    prefix = re.search(r"--http-management-relative-path=(\S+)", start)
+    assert prefix is not None
+    path = prefix[1].rstrip("/") + "/health/ready"
+    for name in ("deploy/compose.idp.yaml", "deploy/lab/compose.keycloak.yaml"):
+        probe = re.search(r"CMD-SHELL.*127\.0\.0\.1/9000.*", (ROOT / name).read_text())
+        assert probe is not None, name
+        assert "' 200 '" in probe[0], f"{name}: a sonda tem de ver o código HTTP"
+        if name == "deploy/compose.idp.yaml":
+            assert f"GET {path} HTTP" in probe[0]
 
 
 def test_client_is_confidential_with_pkce_and_exact_redirect() -> None:
