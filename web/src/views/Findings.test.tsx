@@ -240,4 +240,26 @@ describe("Findings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fechar" }));
     expect(screen.queryByRole("heading", { name: "Ativar HSTS em www.exemplo.pt" })).toBeNull();
   });
+
+  it("filtra por estado, prioridade, prazo e texto, e mostra os sinais", async () => {
+    serve([
+      { ...finding("a", "P1", "aberto"), cve: "CVE-2024-3400", kev: true, epss: 0.943, cvss: 10, prazo_ultrapassado: true },
+      { ...finding("b", "P2", "aberto"), hostname: "loja.exemplo.pt" },
+      finding("c", "P3", "corrigido"),
+    ]);
+    render(<Findings org={ORG} onUnauthorized={() => undefined} />);
+    expect(await screen.findByText("EPSS 94,3 % · CVSS 10,0")).toBeTruthy();
+    expect(screen.getByText("KEV")).toBeTruthy();
+    const rows = () => document.querySelectorAll("td .prio").length;
+    expect(rows()).toBe(3);
+    fireEvent.click(screen.getByRole("button", { name: "Em aberto" }));
+    expect(rows()).toBe(2);
+    fireEvent.click(screen.getByLabelText("Só fora do prazo"));
+    expect(rows()).toBe(1);
+    fireEvent.click(screen.getByLabelText("Só fora do prazo"));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "LOJA 443" } });
+    expect(rows()).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: /^P1/ }));
+    expect(screen.getByText("Nenhum achado corresponde aos filtros.")).toBeTruthy();
+  });
 });

@@ -1,6 +1,7 @@
-import { useCallback, useState, type SyntheticEvent } from "react";
+import { Fragment, useCallback, useState, type SyntheticEvent } from "react";
 
-import { api, parseHostnames, type Frequency, type Organization } from "../api";
+import { api, parseHostnames, type Frequency, type Organization, type ScanStep } from "../api";
+import { TableScroll, Block, Loading, Notice, PageHeader, dayTime, plural } from "../ui";
 import { ScanChanges } from "./ScanChanges";
 import { errorMessage, useLoad } from "./useLoad";
 
@@ -22,6 +23,12 @@ const STATUS: Record<string, string> = {
   failed: "falhou",
 };
 
+function stepClass(p: ScanStep): string | undefined {
+  if (p.status === "failed" || p.status === "falhou" || p.status === "erro") return "falhou";
+  if (p.status === "ok" || p.status === "done") return "ok";
+  return undefined;
+}
+
 export function Scans({ org, onUnauthorized }: Props) {
   const loadScans = useCallback(() => api.scans(org.id), [org.id]);
   const loadDomains = useCallback(() => api.domains(org.id), [org.id]);
@@ -37,6 +44,7 @@ export function Scans({ org, onUnauthorized }: Props) {
   const canScan = org.role === "analyst" || org.role === "admin";
   const verified = domains.data?.filter((d) => d.status === "verified") ?? [];
   const names = new Map(domains.data?.map((d) => [d.id, d.name]));
+  const active = scans.data?.filter((s) => s.status === "queued" || s.status === "running").length ?? 0;
 
   const create = async (event: SyntheticEvent) => {
     event.preventDefault();
@@ -65,159 +73,215 @@ export function Scans({ org, onUnauthorized }: Props) {
 
   return (
     <section aria-labelledby="titulo-scans">
-      <h2 id="titulo-scans">Scans</h2>
-      {message && <p role="status">{message}</p>}
-      {scans.error && (
-        <p className="erro" role="alert">
-          {scans.error}
-        </p>
-      )}
-      {canScan && (
-        <form onSubmit={(e) => void create(e)} className="coluna">
-          <label>
-            Domínio verificado{" "}
-            <select
-              value={domainId}
-              onChange={(e) => {
-                setDomainId(e.target.value);
-              }}
-              required
-            >
-              <option value="">—</option>
-              {verified.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Nomes a analisar (dentro do domínio, um por linha)
-            <textarea
-              value={hosts}
-              onChange={(e) => {
-                setHosts(e.target.value);
-              }}
-              rows={3}
-              maxLength={65536}
-              spellCheck={false}
-            />
-          </label>
-          <label>
-            Repetir{" "}
-            <select
-              value={repeat}
-              onChange={(e) => {
-                const value = e.target.value;
-                setRepeat(value === "diario" || value === "semanal" || value === "mensal" ? value : "");
-              }}
-            >
-              <option value="">não</option>
-              <option value="diario">diário</option>
-              <option value="semanal">semanal</option>
-              <option value="mensal">mensal</option>
-            </select>
-          </label>
-          <button type="submit">Pedir scan</button>
-        </form>
-      )}
-      <button type="button" onClick={scans.reload}>
-        Recarregar
-      </button>
-      <table>
-        <thead>
-          <tr>
-            <th>Domínio</th>
-            <th>Nomes</th>
-            <th>Estado</th>
-            <th>Passos</th>
-            <th>Alterações</th>
-          </tr>
-        </thead>
-        <tbody>
-          {scans.data?.map((s) => (
-            <tr key={s.id}>
-              <td>{names.get(s.domain_id) ?? "—"}</td>
-              <td>{s.hostnames.join(", ")}</td>
-              <td>
-                {STATUS[s.status] ?? s.status}
-                {s.reason && <span className="discreto"> ({s.reason})</span>}
-              </td>
-              <td>{s.steps.map((p) => `${p.tool}: ${p.status}`).join(" · ") || "—"}</td>
-              <td>
-                {s.status === "done" ? (
-                  <button
-                    type="button"
-                    aria-expanded={open === s.id}
-                    onClick={() => {
-                      setOpen(open === s.id ? null : s.id);
+      <PageHeader
+        id="titulo-scans"
+        context="Operação"
+        title="Scans"
+        description="Cada scan descobre os serviços expostos dos nomes pedidos, procura vulnerabilidades e compara com os scans anteriores."
+        actions={
+          <button type="button" onClick={scans.reload}>
+            Recarregar
+          </button>
+        }
+      />
+      {message && <Notice kind="info">{message}</Notice>}
+      {scans.error && <Notice kind="erro">{scans.error}</Notice>}
+      <div className="grelha-operacao">
+        <Block
+          title="Histórico"
+          note={scans.data ? `${plural(scans.data.length, "scan", "scans")}${active ? ` · ${String(active)} em curso` : ""}` : undefined}
+        >
+          {scans.data === null && !scans.error ? (
+            <Loading what="os scans" />
+          ) : (
+            <TableScroll label="Tabela de scans">
+              <table className="t-scans">
+                <thead>
+                  <tr>
+                    <th>Domínio e nomes</th>
+                    <th>Estado</th>
+                    <th>Passos</th>
+                    <th>
+                      <span className="sr">Alterações</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {scans.data?.map((s) => (
+                    <Fragment key={s.id}>
+                      <tr className={open === s.id ? "aberta" : undefined}>
+                        <td>
+                          <span className="linha-ident">{names.get(s.domain_id) ?? "—"}</span>
+                          {s.retest_of && <span className="discreto"> · re-teste</span>}
+                          <span className="sub quebra">{s.hostnames.join(", ")}</span>
+                        </td>
+                        <td>
+                          <span className={`estado estado-${s.status}`}>{STATUS[s.status] ?? s.status}</span>
+                          {s.reason && <span className="sub">{s.reason}</span>}
+                        </td>
+                        <td>
+                          {s.steps.length === 0 ? (
+                            <span className="discreto">—</span>
+                          ) : (
+                            <ul className="passos-scan" aria-label="Passos">
+                              {s.steps.map((p, i) => (
+                                <li key={`${p.tool}-${String(i)}`} className={stepClass(p)} title={p.reason || undefined}>
+                                  {p.tool}: {p.status}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </td>
+                        <td className="acoes">
+                          {s.status === "done" ? (
+                            <button
+                              type="button"
+                              className="texto"
+                              aria-expanded={open === s.id}
+                              onClick={() => {
+                                setOpen(open === s.id ? null : s.id);
+                              }}
+                            >
+                              {open === s.id ? "Fechar" : "Alterações"}
+                            </button>
+                          ) : null}
+                        </td>
+                      </tr>
+                      {open === s.id && (
+                        <tr className="detalhe">
+                          <td colSpan={4}>
+                            <ScanChanges org={org.id} scan={s.id} onUnauthorized={onUnauthorized} />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  ))}
+                  {scans.data?.length === 0 && (
+                    <tr>
+                      <td colSpan={4}>
+                        <div className="vazio">Sem scans.</div>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </TableScroll>
+          )}
+        </Block>
+
+        <div className="comandos">
+          {canScan && (
+            <Block title="Novo scan">
+              <form onSubmit={(e) => void create(e)} className="formulario bloco-corpo">
+                <label className="campo">
+                  Domínio verificado
+                  <select
+                    value={domainId}
+                    onChange={(e) => {
+                      setDomainId(e.target.value);
+                    }}
+                    required
+                  >
+                    <option value="">—</option>
+                    {verified.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="campo">
+                  Nomes a analisar (dentro do domínio, um por linha)
+                  <textarea
+                    value={hosts}
+                    onChange={(e) => {
+                      setHosts(e.target.value);
+                    }}
+                    rows={4}
+                    maxLength={65536}
+                    spellCheck={false}
+                  />
+                </label>
+                <label className="campo">
+                  Repetir
+                  <select
+                    value={repeat}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setRepeat(value === "diario" || value === "semanal" || value === "mensal" ? value : "");
                     }}
                   >
-                    {open === s.id ? "Fechar" : "Ver"}
-                  </button>
-                ) : (
-                  "—"
-                )}
-              </td>
-            </tr>
-          ))}
-          {scans.data?.length === 0 && (
-            <tr>
-              <td colSpan={5}>Sem scans.</td>
-            </tr>
+                    <option value="">não</option>
+                    <option value="diario">diário</option>
+                    <option value="semanal">semanal</option>
+                    <option value="mensal">mensal</option>
+                  </select>
+                </label>
+                <div>
+                  <button type="submit">Pedir scan</button>
+                </div>
+              </form>
+            </Block>
           )}
-        </tbody>
-      </table>
-      <h3>Scans agendados</h3>
-      {schedules.error && (
-        <p className="erro" role="alert">
-          {schedules.error}
-        </p>
-      )}
-      <table>
-        <thead>
-          <tr>
-            <th>Domínio</th>
-            <th>Frequência</th>
-            <th>Próximo</th>
-            <th>Último resultado</th>
-            {canScan && <th>Ação</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {schedules.data?.map((p) => (
-            <tr key={p.id}>
-              <td>{names.get(p.domain_id) ?? "—"}</td>
-              <td>{p.enabled ? FREQUENCY[p.frequency] : "parado"}</td>
-              <td>{new Date(p.next_run).toLocaleString("pt-PT")}</td>
-              <td>{p.last_result || "—"}</td>
-              {canScan && (
-                <td>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      api
-                        .deleteSchedule(org.id, p.domain_id)
-                        .then(schedules.reload)
-                        .catch((err: unknown) => {
-                          setMessage(errorMessage(err));
-                        });
-                    }}
-                  >
-                    Remover
-                  </button>
-                </td>
-              )}
-            </tr>
-          ))}
-          {schedules.data?.length === 0 && (
-            <tr>
-              <td colSpan={canScan ? 5 : 4}>Sem agendamentos.</td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-      {open && <ScanChanges org={org.id} scan={open} onUnauthorized={onUnauthorized} />}
+          <Block title="Agendados">
+            {schedules.error && <div className="bloco-corpo erro" role="alert">{schedules.error}</div>}
+            <TableScroll label="Scans agendados">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Domínio</th>
+                    <th>Próximo</th>
+                    {canScan && (
+                      <th>
+                        <span className="sr">Ação</span>
+                      </th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {schedules.data?.map((p) => (
+                    <tr key={p.id}>
+                      <td>
+                        <span className="linha-ident">{names.get(p.domain_id) ?? "—"}</span>
+                        <span className="sub">
+                          {p.enabled ? FREQUENCY[p.frequency] : "parado"}
+                          {p.last_result ? ` · ${p.last_result}` : ""}
+                        </span>
+                      </td>
+                      <td className="nowrap">{dayTime(p.next_run)}</td>
+                      {canScan && (
+                        <td className="acoes">
+                          <button
+                            type="button"
+                            className="texto perigo"
+                            onClick={() => {
+                              api
+                                .deleteSchedule(org.id, p.domain_id)
+                                .then(schedules.reload)
+                                .catch((err: unknown) => {
+                                  setMessage(errorMessage(err));
+                                });
+                            }}
+                          >
+                            Remover
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                  {schedules.data?.length === 0 && (
+                    <tr>
+                      <td colSpan={canScan ? 3 : 2}>
+                        <div className="vazio">Sem agendamentos.</div>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </TableScroll>
+          </Block>
+        </div>
+      </div>
     </section>
   );
 }

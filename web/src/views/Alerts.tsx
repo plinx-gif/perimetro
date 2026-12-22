@@ -1,6 +1,7 @@
 import { useCallback, useState, type SyntheticEvent } from "react";
 
 import { api, type AlertKind, type Organization, type Tier } from "../api";
+import { TableScroll, Block, CopyButton, Loading, Notice, PageHeader } from "../ui";
 import { errorMessage, useLoad } from "./useLoad";
 
 interface Props {
@@ -61,112 +62,131 @@ export function Alerts({ org, onUnauthorized }: Props) {
 
   return (
     <section aria-labelledby="titulo-alertas">
-      <h2 id="titulo-alertas">Alertas</h2>
-      <p className="discreto">
-        Quando um scan encontra achados novos ou reabertos, o Perímetro avisa
-        estes canais. Os webhooks levam a assinatura HMAC-SHA256 no cabeçalho
-        X-Perimetro-Assinatura.
-      </p>
-      {message && <p role="status">{message}</p>}
+      <PageHeader
+        id="titulo-alertas"
+        context="Configuração"
+        title="Alertas"
+        description={
+          <>
+            Quando um scan encontra achados novos ou reabertos, o Perímetro avisa estes canais.
+            Os webhooks levam a assinatura HMAC-SHA256 no cabeçalho <code>X-Perimetro-Assinatura</code>.
+          </>
+        }
+      />
+      {message && <Notice kind="info">{message}</Notice>}
       {secret && (
-        <p>
-          Segredo do webhook: <code data-testid="segredo">{secret}</code>
-        </p>
+        <div className="segredo">
+          <strong>Segredo do webhook: mostrado só agora.</strong>
+          <code data-testid="segredo">{secret}</code>
+          <p className="linha">
+            <CopyButton text={secret} label="Copiar segredo" />
+            <span className="discreto">Guarde-o no recetor para validar a assinatura.</span>
+          </p>
+        </div>
       )}
-      {error && (
-        <p className="erro" role="alert">
-          {error}
-        </p>
-      )}
-      <form onSubmit={(e) => void add(e)} className="linha">
-        <label>
-          Tipo{" "}
-          <select
-            value={kind}
-            onChange={(e) => {
-              setKind(e.target.value === "email" ? "email" : "webhook");
-            }}
-          >
-            <option value="webhook">Webhook</option>
-            <option value="email">Email</option>
-          </select>
-        </label>
-        <label>
-          Destino{" "}
-          <input
-            value={target}
-            onChange={(e) => {
-              setTarget(e.target.value);
-            }}
-            placeholder={
-              kind === "webhook"
-                ? "https://hooks.exemplo.pt/…"
-                : "seguranca@exemplo.pt"
-            }
-            maxLength={512}
-            required
-            autoComplete="off"
-            spellCheck={false}
-          />
-        </label>
-        <label>
-          Prioridades{" "}
-          <select
-            value={tier}
-            onChange={(e) => {
-              const found = TIERS.find((t) => t.value === e.target.value);
-              if (found) setTier(found.value);
-            }}
-          >
-            {TIERS.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button type="submit">Adicionar</button>
-      </form>
-      <table>
-        <thead>
-          <tr>
-            <th>Tipo</th>
-            <th>Destino</th>
-            <th>Prioridades</th>
-            <th>Último envio</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {data?.map((c) => (
-            <tr key={c.id}>
-              <td>{c.kind === "webhook" ? "Webhook" : "Email"}</td>
-              <td className="quebra">{c.target}</td>
-              <td>
-                {TIERS.find((t) => t.value === c.min_tier)?.label ?? c.min_tier}
-              </td>
-              <td>
-                {c.last_status
-                  ? (STATUS[c.last_status] ?? c.last_status)
-                  : "nenhum"}
-                {c.last_error ? (
-                  <span className="discreto"> ({c.last_error})</span>
-                ) : null}
-              </td>
-              <td>
-                <button type="button" onClick={() => void remove(c.id)}>
-                  Remover
-                </button>
-              </td>
-            </tr>
-          ))}
-          {data?.length === 0 && (
-            <tr>
-              <td colSpan={5}>Ainda não há canais de alerta.</td>
-            </tr>
+      {error && <Notice kind="erro">{error}</Notice>}
+      <div className="grelha-operacao">
+        <Block title="Canais">
+          {data === null && !error ? (
+            <Loading what="os canais" />
+          ) : (
+            <TableScroll label="Canais de alerta">
+              <table className="t-canais">
+                <thead>
+                  <tr>
+                    <th>Destino</th>
+                    <th>Prioridades</th>
+                    <th>Último envio</th>
+                    <th>
+                      <span className="sr">Ação</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data?.map((c) => (
+                    <tr key={c.id}>
+                      <td>
+                        <span className="linha-ident quebra">{c.target}</span>
+                        <span className="sub">{c.kind === "webhook" ? "Webhook" : "Email"}</span>
+                      </td>
+                      <td>{TIERS.find((t) => t.value === c.min_tier)?.label ?? c.min_tier}</td>
+                      <td>
+                        <span className={c.last_status === "falhou" ? "erro" : undefined}>
+                          {c.last_status ? (STATUS[c.last_status] ?? c.last_status) : "nenhum"}
+                        </span>
+                        {c.last_error ? <span className="sub">({c.last_error})</span> : null}
+                      </td>
+                      <td className="acoes">
+                        <button type="button" className="texto perigo" onClick={() => void remove(c.id)}>
+                          Remover
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {data?.length === 0 && (
+                    <tr>
+                      <td colSpan={4}>
+                        <div className="vazio">Ainda não há canais de alerta.</div>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </TableScroll>
           )}
-        </tbody>
-      </table>
+        </Block>
+        <div className="comandos">
+          <Block title="Novo canal">
+            <form onSubmit={(e) => void add(e)} className="formulario bloco-corpo">
+              <label className="campo">
+                Tipo
+                <select
+                  value={kind}
+                  onChange={(e) => {
+                    setKind(e.target.value === "email" ? "email" : "webhook");
+                  }}
+                >
+                  <option value="webhook">Webhook</option>
+                  <option value="email">Email</option>
+                </select>
+              </label>
+              <label className="campo">
+                Destino
+                <input
+                  value={target}
+                  onChange={(e) => {
+                    setTarget(e.target.value);
+                  }}
+                  placeholder={kind === "webhook" ? "https://hooks.exemplo.pt/…" : "seguranca@exemplo.pt"}
+                  maxLength={512}
+                  required
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </label>
+              <label className="campo">
+                Prioridades
+                <select
+                  value={tier}
+                  onChange={(e) => {
+                    const found = TIERS.find((t) => t.value === e.target.value);
+                    if (found) setTier(found.value);
+                  }}
+                >
+                  {TIERS.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div>
+                <button type="submit">Adicionar</button>
+              </div>
+            </form>
+          </Block>
+        </div>
+      </div>
     </section>
   );
 }

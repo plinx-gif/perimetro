@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type SyntheticEvent } from "react";
 
 import { api, exportUrls, parseHostnames, type Domain, type Organization, type Scan } from "../api";
+import { CopyButton, Notice, PageHeader } from "../ui";
 import { errorMessage, useLoad } from "./useLoad";
 
 interface Props {
@@ -114,9 +115,14 @@ export function PrimeiroScan({ org, onUnauthorized, onDone }: Props) {
   const error = domains.error ?? scans.error;
   const urls = exportUrls(org.id);
   return (
-    <section aria-labelledby="titulo-inicio">
-      <h2 id="titulo-inicio">Primeiro scan</h2>
-      <ol className="passos">
+    <section aria-labelledby="titulo-inicio" className="assistente">
+      <PageHeader
+        id="titulo-inicio"
+        context="Começar"
+        title="Primeiro scan"
+        description="Do domínio ao primeiro relatório em cinco passos. O Perímetro só analisa o que a organização provar que é seu."
+      />
+      <ol className="passos" aria-label="Passos">
         {ORDER.map((s) => (
           <li
             key={s}
@@ -127,17 +133,15 @@ export function PrimeiroScan({ org, onUnauthorized, onDone }: Props) {
           </li>
         ))}
       </ol>
-      {message && <p role="status">{message}</p>}
-      {error && (
-        <p className="erro" role="alert">
-          {error}
-        </p>
-      )}
+      {message && <Notice kind="info">{message}</Notice>}
+      {error && <Notice kind="erro">{error}</Notice>}
+      <div className="bloco">
+        <div className="bloco-corpo">
 
       {step === "dominio" &&
         (isAdmin ? (
-          <form onSubmit={(e) => void addDomain(e)} className="linha">
-            <label>
+          <form onSubmit={(e) => void addDomain(e)} className="linha fim">
+            <label className="campo">
               Domínio da organização{" "}
               <input
                 value={name}
@@ -165,16 +169,19 @@ export function PrimeiroScan({ org, onUnauthorized, onDone }: Props) {
             Publique este registo no DNS do domínio (no painel do seu fornecedor de DNS). Só
             analisamos domínios cuja posse está provada.
           </p>
-          <dl className="registo">
+          <dl className="zona">
             <dt>Nome</dt>
-            <dd>
-              <code>{pending.txt_record_name}</code>
+            <dd>{pending.txt_record_name}</dd>
+            <dd className="copiar">
+              <CopyButton text={pending.txt_record_name} label="Copiar nome" />
             </dd>
             <dt>Tipo</dt>
             <dd>TXT</dd>
+            <dd className="copiar" />
             <dt>Valor</dt>
-            <dd>
-              <code>{pending.txt_record_value}</code>
+            <dd>{pending.txt_record_value}</dd>
+            <dd className="copiar">
+              <CopyButton text={pending.txt_record_value} label="Copiar valor" />
             </dd>
           </dl>
           {isAdmin && (
@@ -197,8 +204,8 @@ export function PrimeiroScan({ org, onUnauthorized, onDone }: Props) {
       )}
       {step === "scan" && verified && (
         canScan ? (
-          <form onSubmit={(e) => void startScan(e)} className="coluna">
-            <label>
+          <form onSubmit={(e) => void startScan(e)} className="formulario">
+            <label className="campo">
               Nomes a analisar (um por linha), dentro de {verified.name}
               <textarea
                 rows={4}
@@ -209,9 +216,11 @@ export function PrimeiroScan({ org, onUnauthorized, onDone }: Props) {
                 spellCheck={false}
               />
             </label>
-            <button type="submit" className="principal">
-              Começar o scan
-            </button>
+            <div>
+              <button type="submit" className="principal">
+                Começar o scan
+              </button>
+            </div>
           </form>
         ) : (
           <p>Peça a um analista ou administrador para começar o primeiro scan.</p>
@@ -238,6 +247,8 @@ export function PrimeiroScan({ org, onUnauthorized, onDone }: Props) {
           </p>
         </div>
       )}
+        </div>
+      </div>
     </section>
   );
 }

@@ -30,7 +30,7 @@ utilizador (o email indicado) e uma palavra-passe temporária, que só aparece d
 | 4 | Constrói as imagens e arranca tudo | 5 a 10 min |
 | 5 | Cria a organização e o primeiro administrador | segundos |
 
-Depois, no painel, o separador "Início" guia o primeiro scan:
+Depois, no painel, a "Visão geral" guia o primeiro scan:
 
 1. registar o domínio;
 2. publicar o registo TXT que o painel mostra (o painel verifica sozinho de 15 em 15

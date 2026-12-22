@@ -158,6 +158,10 @@ export interface Finding {
   criticidade?: Criticality;
   dono?: string;
   decisao?: Decision | null;
+  /** Sinais de exploração, quando a API os devolve (opcionais: o painel funciona sem eles). */
+  kev?: boolean;
+  epss?: number | null;
+  cvss?: number | null;
 }
 
 export class ApiError extends Error {
@@ -297,6 +301,7 @@ export const exportUrls = (org: string) => ({
   csv: `/api/v1/orgs/${safeId(org)}/findings.csv`,
   pdf: `/api/v1/orgs/${safeId(org)}/report.pdf`,
   executive: `/api/v1/orgs/${safeId(org)}/report-executivo.pdf`,
+  surface: `/api/v1/orgs/${safeId(org)}/report-superficie.pdf`,
 });
 
 /** Só aceita o URL de logout se for da própria origem ou https (nunca javascript:). */

@@ -59,6 +59,7 @@ from perimetro.reports.data import MAX_EXPORT_ROWS, Export, load_export
 from perimetro.reports.executive import load_executive, render_executive
 from perimetro.reports.pdf import MAX_PDF_ROWS, render_pdf
 from perimetro.reports.remediation import remedy_for
+from perimetro.reports.surface import load_surface, render_surface
 
 
 class Role(IntEnum):
@@ -214,6 +215,10 @@ class FindingOut(StrictModel):
     criticidade: str
     dono: str
     decisao: DecisionOut | None = None
+    # Sinais que explicam a prioridade (ADR 0051), só de leitura.
+    kev: bool
+    epss: float | None  # probabilidade de exploração, 0 a 1
+    cvss: float | None  # gravidade, 0 a 10
 
 
 class RecipeOut(StrictModel):
@@ -535,7 +540,8 @@ def _enqueue_scan(  # noqa: PLR0913, PLR0917 - os campos do pedido e da auditori
 # fixo de propósito: nenhuma consulta é montada a partir de pedaços.
 _FINDINGS_LIST = """
 SELECT f.id, f.cve, f.rule, f.tier, f.score, f.confidence, f.status, f.first_seen,
-       f.last_seen, f.kev_version, s.port, coalesce(a.hostname, f.hostname, d.name) AS hostname,
+       f.last_seen, f.kev_version, f.epss, f.cvss, s.port,
+       coalesce(a.hostname, f.hostname, d.name) AS hostname,
        coalesce(a.domain_id, f.domain_id) AS domain_id, d.name AS domain, d.status AS dstatus,
        op.aberto_desde,
        CASE WHEN f.status IN ('aberto', 'reaberto')
@@ -596,6 +602,7 @@ def _finding_fields(
     return {
         **fields,
         "prazo_ultrapassado": late,
+        "kev": row["kev_version"] is not None,
         "reteste": _retest_out(row),
         "decisao": _decision_out(row),
     }
@@ -617,7 +624,8 @@ def _decision_out(row: dict[str, Any]) -> DecisionOut | None:
 # (achado de domínio, ADR 0034).
 _FINDING_SUBJECT = """
 SELECT f.id, f.cve, f.rule, f.tier, f.score, f.confidence, f.status, f.first_seen,
-       f.last_seen, f.kev_version, s.port, coalesce(a.hostname, f.hostname, d.name) AS hostname,
+       f.last_seen, f.kev_version, f.epss, f.cvss, s.port,
+       coalesce(a.hostname, f.hostname, d.name) AS hostname,
        coalesce(a.domain_id, f.domain_id) AS domain_id, d.name AS domain, d.status AS dstatus,
        op.aberto_desde,
        CASE WHEN f.status IN ('aberto', 'reaberto')
@@ -1349,6 +1357,18 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
             export = load_export(conn, MAX_PDF_ROWS)
             audit(conn, request, org_id, actor, "export.pdf", f"{len(export.rows)} achados")
         return _download(render_pdf(export), "application/pdf", export, "pdf")
+
+    @app.get("/v1/orgs/{org_id}/report-superficie.pdf", response_class=PdfResponse)
+    def export_surface(org_id: OrgId, actor: ActorDep, request: Request) -> Response:
+        with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
+            report = load_surface(conn)
+            audit(conn, request, org_id, actor, "export.superficie", f"{len(report.rows)} linhas")
+        name = f"perimetro-superficie-{report.generated_at.strftime('%Y%m%d')}.pdf"
+        return Response(
+            content=render_surface(report),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
 
     @app.get("/v1/orgs/{org_id}/report-executivo.pdf", response_class=PdfResponse)
     def export_executive(org_id: OrgId, actor: ActorDep, request: Request) -> Response:

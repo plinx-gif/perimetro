@@ -67,6 +67,10 @@ def new_context(browser: Browser, user: str) -> BrowserContext:
     return ctx
 
 
+# Todas as secções do painel mostram dados que um atacante pode influenciar.
+TABS = ("Visão geral", "Achados", "Ativos", "Scans", "Domínios", "Alertas")
+
+
 def login(page: Page) -> None:
     page.goto(f"{SITE}/")
     page.get_by_role("link", name="Entrar").first.click()
@@ -88,16 +92,18 @@ def stored_xss(browser: Browser) -> None:
     dialogs: list[str] = []
     page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
     login(page)
-    header = page.locator("header").inner_text()
+    header = page.locator("aside.rail").inner_text()
     check(XSS_EMAIL in header, "email com payload do IdP mostrado como texto")
-    options = page.locator("header select option").all_inner_texts()
+    options = page.locator("aside.rail select option").all_inner_texts()
     check(
         all(name in options for name in XSS_ORGS),
         f"nomes de organização com payload mostrados como texto ({len(options)} opções)",
     )
-    for value in page.locator("header select option").evaluate_all("els => els.map(e => e.value)"):
-        page.locator("header select").select_option(value)
-        for tab in ("Domínios", "Scans", "Achados", "Alertas"):
+    for value in page.locator("aside.rail select option").evaluate_all(
+        "els => els.map(e => e.value)"
+    ):
+        page.locator("aside.rail select").select_option(value)
+        for tab in TABS:
             page.get_by_role("button", name=tab, exact=True).click()
             page.wait_for_timeout(400)
     # Formulários: o que um admin malicioso escreve no painel.
@@ -113,7 +119,7 @@ def stored_xss(browser: Browser) -> None:
         page.wait_for_timeout(800)
     page.reload()
     page.get_by_role("button", name="Terminar sessão").wait_for()
-    for tab in ("Domínios", "Scans", "Achados", "Alertas"):
+    for tab in TABS:
         page.get_by_role("button", name=tab, exact=True).click()
         page.wait_for_timeout(400)
         check(injected(page) == 0, f"{tab}: nenhum elemento injetado no DOM")

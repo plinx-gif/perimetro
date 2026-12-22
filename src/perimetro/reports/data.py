@@ -27,11 +27,13 @@ SELECT f.tier, f.score, f.cve, f.rule, f.confidence, f.status, f.epss, f.cvss,
             THEN perimetro.finding_opened_at(f.org_id, f.id, f.first_seen)
                  + perimetro.tier_deadline(f.tier) END AS due,
        coalesce(ac.criticality, 'normal') AS criticality, coalesce(ac.owner, '') AS owner,
+       coalesce(dm.name, '') AS domain,
        coalesce(dc.justification, '') AS decision_why, dc.expires_at AS decision_until
 FROM perimetro.findings f
 LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
 LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
-LEFT JOIN perimetro.domains dm ON dm.org_id = f.org_id AND dm.id = f.domain_id
+LEFT JOIN perimetro.domains dm
+       ON dm.org_id = f.org_id AND dm.id = coalesce(a.domain_id, f.domain_id)
 LEFT JOIN perimetro.asset_context ac
        ON ac.org_id = f.org_id AND ac.hostname = coalesce(a.hostname, f.hostname, dm.name)
 LEFT JOIN perimetro.finding_decisions dc
@@ -66,6 +68,7 @@ class FindingRow:
     owner: str = ""
     decision_why: str = ""  # justificação do risco aceite ou do falso positivo
     decision_until: datetime | None = None  # fim do risco aceite
+    domain: str = ""  # domínio a que o nome pertence (para as receitas de DNS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +104,7 @@ def _row(r: dict[str, Any]) -> FindingRow:
         owner=str(r["owner"]),
         decision_why=str(r["decision_why"]),
         decision_until=r["decision_until"],
+        domain=str(r["domain"]),
     )
 
 

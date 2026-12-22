@@ -433,6 +433,13 @@ def main() -> int:
         and report.content.rstrip().endswith(b"%%EOF"),
         "relatório PDF gerado",
     )
+    surface = c.get(f"/v1/orgs/{org}/report-superficie.pdf", headers=auth("admin-a"))
+    check(
+        surface.status_code == 200
+        and surface.content.startswith(b"%PDF-1.7")
+        and surface.content.rstrip().endswith(b"%%EOF"),
+        "relatório da superfície de ataque gerado",
+    )
     executive = c.get(f"/v1/orgs/{org}/report-executivo.pdf", headers=auth("admin-a"))
     # Conteúdo das páginas; os streams das fontes embutidas têm /Length1 e ficam de fora.
     first_page = b""
