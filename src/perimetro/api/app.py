@@ -59,6 +59,7 @@ from perimetro.reports.data import MAX_EXPORT_ROWS, Export, load_export
 from perimetro.reports.executive import load_executive, render_executive
 from perimetro.reports.pdf import MAX_PDF_ROWS, render_pdf
 from perimetro.reports.remediation import remedy_for
+from perimetro.reports.surface import load_surface, render_surface
 
 
 class Role(IntEnum):
@@ -1356,6 +1357,18 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
             export = load_export(conn, MAX_PDF_ROWS)
             audit(conn, request, org_id, actor, "export.pdf", f"{len(export.rows)} achados")
         return _download(render_pdf(export), "application/pdf", export, "pdf")
+
+    @app.get("/v1/orgs/{org_id}/report-superficie.pdf", response_class=PdfResponse)
+    def export_surface(org_id: OrgId, actor: ActorDep, request: Request) -> Response:
+        with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
+            report = load_surface(conn)
+            audit(conn, request, org_id, actor, "export.superficie", f"{len(report.rows)} linhas")
+        name = f"perimetro-superficie-{report.generated_at.strftime('%Y%m%d')}.pdf"
+        return Response(
+            content=render_surface(report),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
 
     @app.get("/v1/orgs/{org_id}/report-executivo.pdf", response_class=PdfResponse)
     def export_executive(org_id: OrgId, actor: ActorDep, request: Request) -> Response:

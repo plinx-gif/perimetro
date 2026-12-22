@@ -21,10 +21,10 @@ from perimetro.db.session import Conn
 from perimetro.reports.compliance import summarize
 from perimetro.reports.pdf import (
     A4_PORTRAIT,
-    CONFIDENTIAL_NOTE,
     TIER_NAMES,
     TIERS,
     Canvas,
+    Cover,
     Item,
     Rect,
     Rule,
@@ -286,41 +286,51 @@ def verdict(counts: dict[str, int]) -> str:
 # --- Composição ---------------------------------------------------------------------
 
 
+_COL_TIER = 26.0
+_COL_TEXT = 66.0
+_COL_SCORE = 44.0
+
+
+def _actions_header(page: Canvas) -> None:
+    y = page.y - 9
+    page.add(Text("F2", 7, page.margin, y, "N.º", color="meta"))
+    page.add(Text("F2", 7, page.margin + _COL_TIER, y, "Prio.", color="meta"))
+    page.add(Text("F2", 7, page.margin + _COL_TEXT, y, "Ação", color="meta"))
+    page.right_text(page.right - _COL_SCORE, y, "Ativos", "F2", 7, "meta")
+    page.right_text(page.right, y, "Pontuação", "F2", 7, "meta")
+    page.y = y - 5
+    page.add(Rule(page.margin, page.y, page.right, page.y, 0.8, "tinta"))
+
+
 def _action(page: Canvas, number: int, act: Action) -> None:
-    """Uma ação, como linha de tabela: número, prioridade, frase, onde e etiquetas."""
-    col_tier = page.margin + 24
-    col_text = page.margin + 66
-    width = page.right - col_text
+    """Uma ação, como linha de tabela: número, prioridade, frase, onde e, à direita,
+    quantos ativos resolve e a pontuação. Nunca se parte entre páginas."""
+    col_text = page.margin + _COL_TEXT
+    width = page.right - col_text - 90
     title = wrap(act.text, "F2", 10, width)
     shown = ", ".join(act.hosts[:HOSTS_PER_ACTION])
     more = len(act.hosts) - HOSTS_PER_ACTION
     where = wrap(f"Onde: {shown}{f' e mais {more}' if more > 0 else ''}", "F3", 7.5, width)
-    tags = [
-        f"{len(act.hosts)} ativo{'s' if len(act.hosts) != 1 else ''}",
-        f"pontuação {decimal_pt(act.score)}",
-    ]
-    height = 14 * len(title) + 11 * len(where) + 24
-    page.space(height)
-    top = page.y
-    page.add(Text("F4", 12, page.margin, top - 12, str(number), color="suave"))
-    page.tier_marker(col_tier, top - 11, act.tier, 8.5)
-    y = top - 11
+    height = 13.5 * len(title) + 11 * len(where) + (11 if act.kev else 0) + 14
+    if page.space(height):
+        _actions_header(page)
+    base = page.y - 17
+    page.add(Text("F4", 12, page.margin, base, str(number), color="tinta"))
+    page.tier_marker(page.margin + _COL_TIER, base, act.tier, 8.5)
+    y = base
     for line in title:
         page.add(Text("F2", 10, col_text, y, line, color="tinta"))
-        y -= 14
-    y += 2
+        y -= 13.5
+    page.right_text(page.right - _COL_SCORE, base, str(len(act.hosts)), "F1", 9.5, "tinta")
+    page.right_text(page.right, base, decimal_pt(act.score), "F1", 9.5, "tinta")
     for line in where:
         page.add(Text("F3", 7.5, col_text, y, line, color="meta"))
         y -= 11
-    x = col_text
     if act.kev:
-        kev = "Exploração confirmada (lista KEV)"
-        page.add(Text("F2", 7.5, x, y, kev, color="tinta"))
-        x += text_width(kev, "F2", 7.5) + 10
-    page.add(Text("F1", 7.5, x, y, "  ·  ".join(tags), color="meta"))
-    page.y = y - 9
+        page.add(Text("F2", 7.5, col_text, y, "Exploração confirmada (lista KEV)", color="P1"))
+        y -= 11
+    page.y = y + 1
     page.add(Rule(page.margin, page.y, page.right, page.y, 0.4, "linha-clara"))
-    page.gap(2)
 
 
 _PLOT = 96.0  # altura do gráfico de evolução, em pontos
@@ -402,7 +412,7 @@ def _controls(page: Canvas, findings: Sequence[OpenFinding]) -> None:
             y -= 12
         n = f"{s.open_findings} problema{'s' if s.open_findings != 1 else ''}"
         page.add(Text("F1", 7.5, page.right - text_width(n, "F1", 7.5), top, n, color="meta"))
-        page.y = y - 4
+        page.y = y + 5
         page.add(Rule(page.margin, page.y, page.right, page.y, 0.4, "linha-clara"))
     if len(found) > CONTROLS_SHOWN:
         page.gap(4)
@@ -441,69 +451,96 @@ def _glossary(page: Canvas) -> None:
     page.y = top - 50
 
 
+_MAIN = 156.0  # onde começa a coluna principal do sumário
+
+
+def _summary(page: Canvas, report: Executive, counts: dict[str, int]) -> None:
+    """Números na margem; na coluna principal o veredicto, em grande, e o contexto."""
+    found = report.open_findings
+    kev = sum(1 for f in found if f.kev)
+    late = sum(1 for f in found if f.overdue)
+    hosts = len({f.hostname for f in found})
+    total = sum(counts.values())
+    page.section("Sumário executivo")
+    top = page.y
+    end = page.figures(
+        [
+            (
+                str(total),
+                "problemas em aberto" if total != 1 else "problema em aberto",
+                f"em {hosts} de {report.assets} ativos analisados",
+            ),
+            (str(late), "fora do prazo", "P1 3 dias, P2 7, P3 30, P4 90"),
+            (str(kev), "com exploração confirmada", "lista KEV da CISA"),
+            (str(report.fixed_30d), "corrigidos", "nos últimos 30 dias"),
+        ],
+        132,
+    )
+    page.y = top - 4
+    page.paragraph(verdict(counts), font="F4", size=17, color="tinta", indent=_MAIN, leading=23)
+    page.gap(10)
+    if kev:
+        noun = "problema está" if kev == 1 else "problemas estão"
+        page.paragraph(
+            f"{kev} {noun} na lista KEV da CISA: há exploração confirmada na internet.",
+            indent=_MAIN,
+        )
+    if late:
+        noun = "problema passou" if late == 1 else "problemas passaram"
+        page.paragraph(
+            f"{late} {noun} o prazo da prioridade (P1 3 dias, P2 7, P3 30, P4 90).",
+            indent=_MAIN,
+            width=page.inner - _MAIN,
+        )
+    page.paragraph(
+        f"Nos últimos 30 dias foram corrigidos {report.fixed_30d} problemas.", indent=_MAIN
+    )
+    if report.truncated:
+        page.paragraph(
+            f"Nota: contam-se só os primeiros {len(found)} problemas em aberto.",
+            color="meta",
+            indent=_MAIN,
+        )
+    page.gap(16)
+    page.priority_bar(counts, page.margin + _MAIN, page.inner - _MAIN)
+    page.y = min(page.y, end)
+
+
 def _layout(report: Executive) -> list[list[Item]]:
     page = Canvas(A4_PORTRAIT, "Relatório executivo", report.organization, margin=50)
     counts = {t: 0 for t in TIERS}
     for f in report.open_findings:
         counts[f.tier] = counts.get(f.tier, 0) + 1
-    kev = sum(1 for f in report.open_findings if f.kev)
-    hosts = len({f.hostname for f in report.open_findings})
-    total = sum(counts.values())
+    _summary(page, report, counts)
 
-    page.title(
-        "Relatório executivo",
-        [
-            ("Organização", fit(report.organization, 60)),
-            ("Gerado a", long_date(report.generated_at)),
-            ("Âmbito", f"{report.assets} ativos com autorização verificada"),
-        ],
+    page.section(
+        "Evolução nos últimos scans",
+        "Acima do eixo o que entrou em cada scan, abaixo o que ficou corrigido.",
     )
-    page.headline(
-        total,
-        "problemas em aberto" if total != 1 else "problema em aberto",
-        f"em {hosts} de {report.assets} ativos analisados",
-        counts,
-    )
-    page.paragraph(verdict(counts), font="F4", size=12.5, color="tinta", leading=18)
-    page.gap(4)
-    if kev:
-        noun = "problema está" if kev == 1 else "problemas estão"
-        page.paragraph(
-            f"{kev} {noun} na lista KEV da CISA: há exploração confirmada na internet.",
-            color="texto",
-        )
-    late = sum(1 for f in report.open_findings if f.overdue)
-    if late:
-        noun = "problema passou" if late == 1 else "problemas passaram"
-        page.paragraph(
-            f"{late} {noun} o prazo da prioridade (P1 3 dias, P2 7, P3 30, P4 90).",
-            color="texto",
-        )
-    page.paragraph(
-        f"Nos últimos 30 dias foram corrigidos {report.fixed_30d} problemas.", color="texto"
-    )
-    if report.truncated:
-        page.paragraph(
-            f"Nota: contam-se só os primeiros {len(report.open_findings)} problemas em aberto.",
-            color="meta",
-        )
-
-    page.section("O que corrigir primeiro")
-    actions = top_actions(report.open_findings)
-    if not actions:
-        page.paragraph("Nada a fazer neste momento.")
-    else:
-        page.add(Rule(page.margin, page.y, page.right, page.y, 0.4, "linha-clara"))
-    for number, act in enumerate(actions, start=1):
-        _action(page, number, act)
-
-    page.section("Evolução nos últimos scans")
     if not report.scans:
         page.paragraph("Ainda não há scans terminados.")
     else:
         _evolution(page, report.scans)
 
-    page.section("ISO 27001 e NIS2")
+    actions = top_actions(report.open_findings)
+    page.section(
+        "O que corrigir primeiro",
+        "Cada linha é uma correção e pode resolver vários problemas. A ordem é a da "
+        "prioridade e, dentro dela, a da pontuação.",
+        new_page=bool(actions),
+    )
+    if not actions:
+        page.paragraph("Nada a fazer neste momento.")
+    else:
+        _actions_header(page)
+    for number, act in enumerate(actions, start=1):
+        _action(page, number, act)
+
+    page.section(
+        "ISO 27001 e NIS2",
+        "Controlos postos em causa pelos problemas em aberto, do mais urgente para o menos.",
+        new_page=bool(actions),
+    )
     _controls(page, report.open_findings)
 
     page.section("Como ler este relatório")
@@ -515,7 +552,18 @@ def _layout(report: Executive) -> list[list[Item]]:
         size=8.5,
         color="meta",
     )
-    return page.finish(CONFIDENTIAL_NOTE)
+    return page.finish(
+        Cover(
+            "Relatório executivo",
+            "Exposição externa e prioridades de correção",
+            (
+                ("Organização", fit(report.organization, 60)),
+                ("Gerado a", long_date(report.generated_at)),
+                ("Âmbito", f"{report.assets} ativos com autorização verificada"),
+                ("Destina-se a", "Direção e responsáveis pelo serviço"),
+            ),
+        )
+    )
 
 
 def render_executive(report: Executive) -> bytes:
