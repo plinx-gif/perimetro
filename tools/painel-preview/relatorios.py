@@ -303,6 +303,19 @@ def main() -> None:
         surface.append(
             SurfaceRow("static.exemplo.pt", "192.0.2.250", NOW - timedelta(days=200), NOW, None)
         )
+        # Fechado entretanto: vai para "Não visto no último scan".
+        surface.append(
+            SurfaceRow(
+                "static.exemplo.pt",
+                "192.0.2.250",
+                NOW - timedelta(days=200),
+                NOW - timedelta(days=21),
+                8080,
+                "tcp",
+                "http",
+                current=False,
+            )
+        )
     surface.sort(key=lambda s: (s.hostname, s.port or 0))
     domains = (
         ()

@@ -2,8 +2,8 @@
 (ADR 0051).
 
 Responde a "o que está exposto", não a "o que está mal": nomes, endereços, serviços e
-versões, com o que apareceu de novo. Os problemas ficam no relatório técnico; aqui só
-aparece quantos estão em aberto em cada serviço.
+versões, com o que apareceu de novo e o que deixou de se ver. Os problemas ficam no
+relatório técnico; aqui só aparece quantos estão em aberto em cada serviço.
 
 Usa o mesmo escritor de PDF dos outros relatórios (sem rede, sem ficheiros, sem conteúdo
 ativo) e lê dentro da transação RLS da organização.
@@ -43,11 +43,22 @@ SELECT name, status, verified_at FROM perimetro.domains ORDER BY name LIMIT 500
 """
 
 # Um ativo é um par nome e IP. Sem serviços vistos, fica uma linha com a porta a nulo.
+# A base de dados guarda serviços que já fecharam: só conta como à vista o que o último
+# scan concluído a esse nome voltou a ver (ou o que nenhum scan concluído contrariou).
 _SURFACE_QUERY = """
+WITH checked AS (
+    SELECT c.hostname, max(j.created_at) AS at
+    FROM perimetro.scan_coverage c
+    JOIN perimetro.scan_jobs j ON j.org_id = c.org_id AND j.id = c.job_id
+    WHERE j.status = 'done' AND c.tool = 'nmap'
+    GROUP BY c.hostname
+)
 SELECT a.hostname, host(a.ip) AS ip, a.first_seen, a.last_seen AS asset_seen,
        s.port, coalesce(s.protocol, '') AS protocol, coalesce(s.service, '') AS service,
        coalesce(s.product, '') AS product, coalesce(s.version, '') AS version,
        s.last_seen AS service_seen,
+       (k.at IS NULL OR a.last_seen >= k.at) AS asset_current,
+       (k.at IS NULL OR s.last_seen >= k.at) AS service_current,
        coalesce(ac.criticality, 'normal') AS criticality, coalesce(ac.owner, '') AS owner,
        count(f.id) AS open_findings, min(f.tier) AS worst
 FROM perimetro.assets a
@@ -55,7 +66,8 @@ LEFT JOIN perimetro.services s ON s.org_id = a.org_id AND s.asset_id = a.id
 LEFT JOIN perimetro.findings f ON f.org_id = s.org_id AND f.service_id = s.id
        AND f.status IN ('aberto', 'reaberto')
 LEFT JOIN perimetro.asset_context ac ON ac.org_id = a.org_id AND ac.hostname = a.hostname
-GROUP BY a.id, s.id, ac.criticality, ac.owner
+LEFT JOIN checked k ON k.hostname = a.hostname
+GROUP BY a.id, s.id, ac.criticality, ac.owner, k.at
 ORDER BY a.hostname, a.ip, s.port NULLS FIRST, s.protocol
 LIMIT %s
 """
@@ -76,6 +88,8 @@ class SurfaceRow:
     owner: str = ""
     open_findings: int = 0
     worst: str = ""
+    current: bool = True  # visto no último scan concluído a este nome
+    asset_current: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +123,8 @@ def _row(r: dict[str, Any]) -> SurfaceRow:
         owner=str(r["owner"]),
         open_findings=int(r["open_findings"]),
         worst=str(r["worst"] or ""),
+        current=bool(r["asset_current"] if r["port"] is None else r["service_current"]),
+        asset_current=bool(r["asset_current"]),
     )
 
 
@@ -137,6 +153,22 @@ def load_surface(conn: Conn, limit: int = MAX_SURFACE_ROWS) -> Surface:
     )
 
 
+def split_current(rows: Sequence[SurfaceRow]) -> tuple[list[SurfaceRow], list[SurfaceRow]]:
+    """Separa o que está à vista do que o último scan já não viu. Um nome que continua a
+    responder mas perdeu todos os serviços fica no inventário, sem serviços."""
+    seen = [r for r in rows if r.current]
+    gone = [r for r in rows if not r.current]
+    kept = {(r.hostname, r.ip) for r in seen}
+    for r in gone:
+        if r.asset_current and (r.hostname, r.ip) not in kept:
+            kept.add((r.hostname, r.ip))
+            seen.append(
+                SurfaceRow(r.hostname, r.ip, r.first_seen, r.last_seen, None, owner=r.owner)
+            )
+    # Ordenação estável: dentro de cada nome e IP mantém-se a ordem da consulta.
+    return sorted(seen, key=lambda r: (r.hostname, r.ip)), gone
+
+
 # --- Composição ---------------------------------------------------------------------
 
 _INVENTORY: tuple[Column, ...] = (
@@ -158,6 +190,14 @@ _NEW: tuple[Column, ...] = (
     Column("Primeira vez visto a", "F3", 120, right=True),
 )
 
+_GONE: tuple[Column, ...] = (
+    Column("Nome", "F3", 280),
+    Column("IP", "F3", 150),
+    Column("Porta", "F3", 80, right=True),
+    Column("Serviço", "F1", 130),
+    Column("Visto pela última vez a", "F3", 130, right=True),
+)
+
 _DOMAINS: tuple[Column, ...] = (
     Column("Domínio", "F3", 330),
     Column("Posse", "F1", 200),
@@ -171,6 +211,10 @@ _STATUS = {
     "failed": "verificação falhou",
     "revoked": "revogada",
 }
+
+
+def _n(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
 
 
 def _ports(page: Canvas, services: Sequence[SurfaceRow], indent: float) -> None:
@@ -195,30 +239,37 @@ def _ports(page: Canvas, services: Sequence[SurfaceRow], indent: float) -> None:
     rest = len(ranked) - PORTS_SHOWN
     if rest > 0:
         page.gap(4)
-        page.text(f"E mais {rest} portas, no inventário.", size=8, color="meta", indent=indent)
+        page.text(
+            f"E mais {_n(rest, 'porta', 'portas')}, no inventário.",
+            size=8,
+            color="meta",
+            indent=indent,
+        )
 
 
-def _summary(page: Canvas, report: Surface, services: Sequence[SurfaceRow]) -> None:
-    names = {r.hostname for r in report.rows}
+def _summary(page: Canvas, report: Surface, rows: Sequence[SurfaceRow]) -> None:
+    services = [r for r in rows if r.port is not None]
+    names = {r.hostname for r in rows}
+    addresses = len({r.ip for r in rows})
     verified = sum(1 for d in report.domains if d.status == "verified")
     page.section(
         "O que está à vista",
         "Nomes, endereços e serviços que qualquer pessoa na Internet consegue alcançar, "
-        "segundo os scans feitos.",
+        "segundo o último scan concluído a cada nome.",
     )
     top = page.y
     end = page.figures(
         [
             (
                 str(len(names)),
-                "nomes",
-                f"em {verified} domínio{'s' if verified != 1 else ''} com posse provada",
+                "nome" if len(names) == 1 else "nomes",
+                f"em {_n(verified, 'domínio', 'domínios')} com posse provada",
             ),
-            (str(len({r.ip for r in report.rows})), "endereços IP", ""),
+            (str(addresses), "endereço IP" if addresses == 1 else "endereços IP", ""),
             (
                 str(len(services)),
-                "serviços abertos",
-                f"em {len({r.port for r in services})} portas",
+                "serviço aberto" if len(services) == 1 else "serviços abertos",
+                f"em {_n(len({r.port for r in services}), 'porta', 'portas')}",
             ),
         ],
         150,
@@ -231,10 +282,10 @@ def _summary(page: Canvas, report: Surface, services: Sequence[SurfaceRow]) -> N
     page.y = min(page.y, end)
 
 
-def _recent(page: Canvas, report: Surface) -> None:
+def _recent(page: Canvas, report: Surface, current: Sequence[SurfaceRow]) -> None:
     since = report.generated_at - timedelta(days=NEW_DAYS)
     fresh: dict[tuple[str, str], list[SurfaceRow]] = {}
-    for r in report.rows:
+    for r in current:
         if r.first_seen >= since:
             fresh.setdefault((r.hostname, r.ip), []).append(r)
     page.section(
@@ -255,7 +306,6 @@ def _inventory(page: Canvas, rows: Sequence[SurfaceRow]) -> None:
         "Inventário",
         "Um serviço por linha, agrupado por nome. A coluna Aberto conta os problemas em "
         "aberto nesse serviço; o detalhe está no relatório técnico.",
-        new_page=True,
     )
     page.table_header(_INVENTORY)
     previous: tuple[str, str] | None = None
@@ -286,24 +336,26 @@ def _inventory(page: Canvas, rows: Sequence[SurfaceRow]) -> None:
         previous = key
 
 
-def _layout(report: Surface) -> list[list[Item]]:
-    page = Canvas(A4_LANDSCAPE, "Relatório da superfície de ataque", report.organization)
-    services = [r for r in report.rows if r.port is not None]
-    _summary(page, report, services)
-    _recent(page, report)
-    if report.rows:
-        _inventory(page, report.rows)
-        if report.truncated:
-            page.gap(6)
-            page.paragraph(
-                f"Atenção: o inventário inclui só as primeiras {len(report.rows)} linhas.",
-                size=8.5,
-                color="meta",
-            )
+def _gone(page: Canvas, rows: Sequence[SurfaceRow]) -> None:
+    if not rows:
+        return
+    page.section(
+        "Não visto no último scan",
+        "Já esteve à vista, mas o último scan concluído a este nome não o encontrou: foi "
+        "fechado, mudou de endereço ou não respondeu.",
+    )
+    page.table_header(_GONE)
+    for r in sorted(rows, key=lambda r: r.last_seen, reverse=True):
+        port = "" if r.port is None else f"{r.port}/{r.protocol}"
+        service = "sem serviços" if r.port is None else r.service
+        page.table_row(_GONE, [r.hostname, r.ip, port, service, iso_day(r.last_seen)])
+
+
+def _domains(page: Canvas, report: Surface, current: Sequence[SurfaceRow]) -> None:
     page.section("Domínios", "Só se analisam nomes de domínios cuja posse foi provada.")
     if report.domains:
         page.table_header(_DOMAINS)
-        names = {r.hostname for r in report.rows}
+        names = {r.hostname for r in current}
         for d in report.domains:
             seen = sum(1 for n in names if n == d.name or n.endswith("." + d.name))
             page.table_row(
@@ -312,6 +364,25 @@ def _layout(report: Surface) -> list[list[Item]]:
             )
     else:
         page.paragraph("Sem domínios registados.")
+
+
+def _layout(report: Surface) -> list[list[Item]]:
+    page = Canvas(A4_LANDSCAPE, "Relatório da superfície de ataque", report.organization)
+    current, gone = split_current(report.rows)
+    services = sum(1 for r in current if r.port is not None)
+    _summary(page, report, current)
+    if report.truncated:
+        page.gap(6)
+        page.paragraph(
+            f"Atenção: as contas e o inventário incluem só as primeiras {len(report.rows)} linhas.",
+            size=8.5,
+            color="meta",
+        )
+    _recent(page, report, current)
+    _gone(page, gone)
+    _domains(page, report, current)
+    if current:
+        _inventory(page, current)
     return page.finish(
         Cover(
             "Relatório da superfície de ataque",
@@ -319,7 +390,11 @@ def _layout(report: Surface) -> list[list[Item]]:
             (
                 ("Organização", fit(report.organization, 80)),
                 ("Gerado a", long_date(report.generated_at)),
-                ("Âmbito", f"{len(report.domains)} domínios, {len(services)} serviços"),
+                (
+                    "Âmbito",
+                    f"{_n(len(report.domains), 'domínio', 'domínios')}, "
+                    f"{_n(services, 'serviço', 'serviços')}",
+                ),
                 ("Destina-se a", "Responsáveis pela infraestrutura"),
             ),
         )

@@ -34,7 +34,11 @@ com o inventário do que está visível na Internet.
 6. O relatório técnico tem uma ficha por problema, com as receitas da ADR 0046 e as
    referências ISO, NIS2 e NVD. Mostra no máximo 40 fichas, por ordem de prioridade, e diz
    quantas ficaram de fora. As provas continuam fora do documento.
-7. Nenhuma dependência nova. A única fonte acrescentada é a IBM Plex Sans Medium, do mesmo
+7. O relatório da superfície só conta como à vista o que o último scan concluído a cada
+   nome voltou a ver. A base de dados guarda também serviços já fechados; esses saem das
+   contas e do inventário e ficam em "Não visto no último scan". Um alvo que não respondeu
+   ou um scan falhado não muda nada, a mesma regra dos achados corrigidos (ADR 0015).
+8. Nenhuma dependência nova. A única fonte acrescentada é a IBM Plex Sans Medium, do mesmo
    commit das outras.
 
 ## Consequências
