@@ -1,4 +1,4 @@
-import { Fragment, type SyntheticEvent, useCallback, useState } from "react";
+import { Fragment, type SyntheticEvent, useCallback, useMemo, useState } from "react";
 
 import {
   ApiError,
@@ -10,21 +10,15 @@ import {
   type Organization,
   type Retest,
 } from "../api";
+import { CopyButton, DistBar, Loading, Notice, PageHeader, Prio, TIERS, decimal, plural } from "../ui";
 import { errorMessage, useLoad } from "./useLoad";
-
-const TIERS = [
-  { id: "P1", name: "Urgente" },
-  { id: "P2", name: "Alta" },
-  { id: "P3", name: "Média" },
-  { id: "P4", name: "Baixa" },
-] as const;
 
 const ABERTOS = new Set(["aberto", "reaberto"]);
 
 const dia = new Intl.DateTimeFormat("pt-PT", { day: "numeric", month: "short", timeZone: "UTC" });
 
 /** Prazo em texto: a data, e quantos dias de atraso quando já passou. */
-function prazoTexto(f: Finding, agora: number): string {
+export function prazoTexto(f: Finding, agora: number): string {
   if (f.prazo === null) {
     return "—";
   }
@@ -68,30 +62,6 @@ function decisaoTexto(f: Finding): string | null {
   return `${d.tipo === "risco_aceite" ? "aceite" : "falso positivo"}${prazo}${quem}`;
 }
 
-const decimal = new Intl.NumberFormat("pt-PT", {
-  minimumFractionDigits: 1,
-  maximumFractionDigits: 1,
-});
-
-/** Barra segmentada em SVG: larguras por atributos (a CSP proíbe estilos inline). */
-function Barra({ counts, label }: { counts: { id: string; n: number }[]; label: string }) {
-  const total = counts.reduce((sum, c) => sum + c.n, 0);
-  const parts = counts.filter((c) => c.n > 0);
-  const gap = 0.4;
-  const usable = 100 - gap * Math.max(parts.length - 1, 0);
-  const rects = parts.map((c, i) => {
-    const before = parts.slice(0, i).reduce((sum, p) => sum + p.n, 0);
-    return { id: c.id, x: (usable * before) / total + gap * i, width: (usable * c.n) / total };
-  });
-  return (
-    <svg className="barra" viewBox="0 0 100 12" preserveAspectRatio="none" role="img" aria-label={label}>
-      {rects.map((r) => (
-        <rect key={r.id} className={`fundo-${r.id.toLowerCase()}`} x={r.x} y={0} width={r.width} height={12} />
-      ))}
-    </svg>
-  );
-}
-
 /** Número de achados em aberto e a distribuição por prioridade (barra segmentada). */
 function Resumo({ findings }: { findings: Finding[] }) {
   const open = findings.filter((f) => ABERTOS.has(f.status));
@@ -100,16 +70,16 @@ function Resumo({ findings }: { findings: Finding[] }) {
   const atrasados = open.filter((f) => f.prazo_ultrapassado).length;
   return (
     <div className="resumo">
-      <p className="total">
+      <div className="total">
         <strong>{open.length}</strong>
         <span>{open.length === 1 ? "achado em aberto" : "achados em aberto"}</span>
         {atrasados > 0 && (
           <span className="atraso">{atrasados === 1 ? "1 fora do prazo" : `${String(atrasados)} fora do prazo`}</span>
         )}
-      </p>
-      <div>
-        <Barra counts={counts} label={`Por prioridade: ${label}`} />
-        <ul className="legenda" aria-hidden="true">
+      </div>
+      <div className="resumo-barra">
+        <DistBar counts={counts} label={`Por prioridade: ${label}`} />
+        <ul className="distribuicao" aria-hidden="true">
           {counts.map((c) => (
             <li key={c.id}>
               <span className={`prio prio-${c.id.toLowerCase()}`}>
@@ -140,19 +110,16 @@ const PLATAFORMA: Record<Correction["receitas"][number]["plataforma"], string> =
   geral: "Passos",
 };
 
+const ESTADO: Record<string, string> = {
+  aberto: "aberto",
+  reaberto: "reaberto",
+  corrigido: "corrigido",
+  risco_aceite: "risco aceite",
+  falso_positivo: "falso positivo",
+};
+
 /** A correção pronta: o que fazer e a configuração por servidor, para copiar. */
 export function Correcao({ correction, onClose }: { correction: Correction | null; onClose: () => void }) {
-  const [copied, setCopied] = useState<number | null>(null);
-
-  async function copy(i: number, text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(i);
-    } catch {
-      setCopied(null);
-    }
-  }
-
   if (correction === null) {
     return (
       <div className="correcao">
@@ -166,21 +133,18 @@ export function Correcao({ correction, onClose }: { correction: Correction | nul
   return (
     <div className="correcao">
       <h3>{correction.titulo}</h3>
-      {correction.receitas.map((r, i) => (
-        <div key={r.plataforma}>
+      {correction.receitas.map((r) => (
+        <div className="receita" key={r.plataforma}>
           <p className="linha">
             <strong>{PLATAFORMA[r.plataforma]}</strong>
-            <span className="discreto">{r.comando ? "comandos" : r.plataforma === "geral" ? "" : "configuração"}</span>
-            {r.plataforma !== "geral" && (
-              <button type="button" className="texto" onClick={() => void copy(i, r.texto)}>
-                {copied === i ? "Copiado" : "Copiar"}
-              </button>
-            )}
+            <span className="tipo">{r.comando ? "comandos" : r.plataforma === "geral" ? "" : "configuração"}</span>
+            <span className="espaco" />
+            {r.plataforma !== "geral" && <CopyButton text={r.texto} />}
           </p>
           {r.plataforma === "geral" ? <p className="passos-texto">{r.texto}</p> : <pre>{r.texto}</pre>}
         </div>
       ))}
-      {correction.nota && <p className="discreto">{correction.nota}</p>}
+      {correction.nota && <p className="nota-final">{correction.nota}</p>}
       <button type="button" className="texto" onClick={onClose}>
         Fechar
       </button>
@@ -225,7 +189,7 @@ export function DecisionForm({ finding, agora, onSubmit, onCancel }: DecisionFor
           Falso positivo
         </label>
         {tipo === "risco_aceite" && (
-          <label>
+          <label className="linha">
             Volta a abrir em
             <input
               type="date"
@@ -238,13 +202,13 @@ export function DecisionForm({ finding, agora, onSubmit, onCancel }: DecisionFor
           </label>
         )}
       </fieldset>
-      <label>
+      <label className="campo">
         Justificação (fica no registo de auditoria)
         <textarea
           required
           minLength={10}
           maxLength={2000}
-          rows={2}
+          rows={3}
           value={justificacao}
           onChange={(e) => { setJustificacao(e.target.value); }}
         />
@@ -259,6 +223,35 @@ export function DecisionForm({ finding, agora, onSubmit, onCancel }: DecisionFor
       </div>
     </form>
   );
+}
+
+type StatusFilter = "todos" | "abertos" | "decididos" | "corrigidos";
+
+const STATUS_FILTERS: { id: StatusFilter; label: string; test: (f: Finding) => boolean }[] = [
+  { id: "todos", label: "Todos", test: () => true },
+  { id: "abertos", label: "Em aberto", test: (f) => ABERTOS.has(f.status) },
+  { id: "decididos", label: "Com decisão", test: (f) => Boolean(f.decisao) || f.status === "risco_aceite" || f.status === "falso_positivo" },
+  { id: "corrigidos", label: "Corrigidos", test: (f) => f.status === "corrigido" },
+];
+
+function matches(f: Finding, query: string): boolean {
+  if (query === "") return true;
+  const hay = [f.cve, f.rule, f.hostname, f.dono, f.port === null ? null : String(f.port)]
+    .filter((v): v is string => typeof v === "string")
+    .join(" ")
+    .toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((part) => hay.includes(part));
+}
+
+/** Sinais de exploração por baixo da pontuação, quando a API os devolve. */
+function signals(f: Finding): string | null {
+  const parts: string[] = [];
+  if (typeof f.epss === "number") parts.push(`EPSS ${decimal.format(f.epss * 100)}%`);
+  if (typeof f.cvss === "number") parts.push(`CVSS ${decimal.format(f.cvss)}`);
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 interface Props {
@@ -277,6 +270,18 @@ export function Findings({ org, onUnauthorized }: Props) {
   const [agora] = useState(() => Date.now());
   const [message, setMessage] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState<StatusFilter>("todos");
+  const [tier, setTier] = useState<string | null>(null);
+  const [lateOnly, setLateOnly] = useState(false);
+
+  const shown = useMemo(() => {
+    const test = STATUS_FILTERS.find((s) => s.id === status)?.test ?? (() => true);
+    const q = query.trim();
+    return (data ?? []).filter(
+      (f) => test(f) && (tier === null || f.tier === tier) && (!lateOnly || f.prazo_ultrapassado) && matches(f, q),
+    );
+  }, [data, status, tier, lateOnly, query]);
 
   async function retest(f: Finding) {
     setMessage(null);
@@ -286,11 +291,7 @@ export function Findings({ org, onUnauthorized }: Props) {
       setMessage(`Re-teste pedido para ${scan.hostnames.join(", ")}. O resultado aparece aqui quando o scan acabar.`);
       reload();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
-        onUnauthorized();
-        return;
-      }
-      setFailure(errorMessage(e));
+      handle(e);
     }
   }
 
@@ -317,6 +318,10 @@ export function Findings({ org, onUnauthorized }: Props) {
 
   async function showFix(f: Finding) {
     setFailure(null);
+    if (fix?.id === f.id) {
+      setFix(null);
+      return;
+    }
     try {
       const detail = await api.finding(org.id, f.id);
       setFix({ id: f.id, correction: detail.correcao });
@@ -337,141 +342,238 @@ export function Findings({ org, onUnauthorized }: Props) {
     }
   }
 
-  const colunas = 8;
+  const colunas = 7;
+  const all = data ?? [];
+  const tierCount = (id: string) => all.filter((f) => f.tier === id && (STATUS_FILTERS.find((s) => s.id === status)?.test(f) ?? true)).length;
+  const filtered = status !== "todos" || tier !== null || lateOnly || query.trim() !== "";
 
   return (
     <section aria-labelledby="titulo-achados">
-      <h2 id="titulo-achados">Achados</h2>
-      <p className="discreto">
-        Ordenados por prioridade: primeiro o que está na lista KEV da CISA, depois a
-        probabilidade de exploração (EPSS) e a gravidade (CVSS).
-      </p>
+      <PageHeader
+        id="titulo-achados"
+        context="Exposição externa"
+        title="Achados"
+        description="Ordenados por prioridade: primeiro o que está na lista KEV da CISA, depois a probabilidade de exploração (EPSS) e a gravidade (CVSS)."
+        actions={
+          <>
+            <a className="botao" href={urls.csv} download>
+              Exportar CSV
+            </a>
+            <a className="botao" href={urls.pdf} download>
+              Relatório técnico (PDF)
+            </a>
+            <a className="botao" href={urls.executive} download>
+              Relatório executivo (PDF)
+            </a>
+          </>
+        }
+      />
+      {message && <Notice kind="info">{message}</Notice>}
+      {(error ?? failure) && <Notice kind="erro">{error ?? failure}</Notice>}
       {data && data.length > 0 && <Resumo findings={data} />}
-      <div className="linha">
-        <a className="botao" href={urls.csv} download>
-          Exportar CSV
-        </a>
-        <a className="botao" href={urls.pdf} download>
-          Relatório técnico (PDF)
-        </a>
-        <a className="botao" href={urls.executive} download>
-          Relatório executivo (PDF)
-        </a>
-        <span className="espaco" />
-        <button type="button" className="texto" onClick={reload}>
-          Recarregar
-        </button>
+      <div className="bloco">
+        <div className="filtros" role="search" aria-label="Filtrar achados">
+          <input
+            type="search"
+            aria-label="Procurar por CVE, regra, nome, porta ou dono"
+            placeholder="CVE, regra, nome, porta ou dono"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+            }}
+            spellCheck={false}
+          />
+          <div className="segmentos" role="group" aria-label="Estado">
+            {STATUS_FILTERS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                aria-pressed={status === s.id}
+                onClick={() => {
+                  setStatus(s.id);
+                }}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+          <div className="segmentos" role="group" aria-label="Prioridade">
+            <button type="button" aria-pressed={tier === null} onClick={() => { setTier(null); }}>
+              Todas
+            </button>
+            {TIERS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={tier === t.id}
+                title={t.name}
+                onClick={() => {
+                  setTier(tier === t.id ? null : t.id);
+                }}
+              >
+                {t.id} <span className="n">{tierCount(t.id)}</span>
+              </button>
+            ))}
+          </div>
+          <label className="caixa">
+            <input
+              type="checkbox"
+              checked={lateOnly}
+              onChange={(e) => {
+                setLateOnly(e.target.checked);
+              }}
+            />
+            Só fora do prazo
+          </label>
+          <span className="espaco" />
+          <span className="contagem" aria-live="polite">
+            {data ? `${plural(shown.length, "achado", "achados")}${filtered ? ` de ${String(all.length)}` : ""}` : ""}
+          </span>
+          <button type="button" className="texto" onClick={reload}>
+            Recarregar
+          </button>
+        </div>
+        {data === null && !error ? (
+          <Loading what="os achados" />
+        ) : (
+          <div className="tabela">
+            <table>
+              <thead>
+                <tr>
+                  <th>Prioridade</th>
+                  <th>Achado</th>
+                  <th>Onde</th>
+                  <th className="num">Pontuação</th>
+                  <th>Estado</th>
+                  <th>Prazo</th>
+                  <th>
+                    <span className="sr">Ações</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((f) => {
+                  const ctx = contexto(f);
+                  const sig = signals(f);
+                  const expanded = fix?.id === f.id || deciding === f.id;
+                  return (
+                    <Fragment key={f.id}>
+                      <tr className={expanded ? "aberta" : undefined}>
+                        <td>
+                          <Prio tier={f.tier} />
+                          {ctx && (
+                            <span className="discreto contexto" title={ctx}>
+                              {" "}
+                              {f.tier < (f.tier_base ?? f.tier) ? "↑" : "↓"}
+                              <span className="sr">{ctx}</span>
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          <span className="linha-ident">{f.cve ?? f.rule ?? "—"}</span>
+                          {f.kev && (
+                            <>
+                              {" "}
+                              <span className="kev" title="Na lista KEV da CISA: exploração confirmada">
+                                KEV
+                              </span>
+                            </>
+                          )}
+                          <span className="sub">confiança {f.confidence}</span>
+                        </td>
+                        <td>
+                          <span className="mono">{f.port === null ? f.hostname : `${f.hostname}:${String(f.port)}`}</span>
+                          {f.dono && <span className="sub">{f.dono}</span>}
+                        </td>
+                        <td className="num">
+                          <span className="mono">{decimal.format(f.score)}</span>
+                          {sig && <span className="sub">{sig}</span>}
+                        </td>
+                        <td>
+                          {ESTADO[f.status] ?? f.status.replace("_", " ")}
+                          {f.reteste && <span className="sub">{RESULTADO[f.reteste.resultado]}</span>}
+                          {f.decisao && (
+                            <span className="sub" title={f.decisao.justificacao}>
+                              {decisaoTexto(f)}
+                            </span>
+                          )}
+                        </td>
+                        <td className={f.prazo_ultrapassado ? "atraso" : undefined}>{prazoTexto(f, agora)}</td>
+                        <td className="acoes">
+                          <button type="button" className="texto" aria-expanded={fix?.id === f.id} onClick={() => void showFix(f)}>
+                            Como corrigir
+                          </button>
+                          {canRetest && (
+                            <button
+                              type="button"
+                              className="texto"
+                              disabled={f.reteste?.resultado === "em_curso"}
+                              onClick={() => void retest(f)}
+                            >
+                              Re-testar
+                            </button>
+                          )}
+                          {canDecide && ABERTOS.has(f.status) && !f.decisao && (
+                            <button type="button" className="texto" onClick={() => { setDeciding(f.id); }}>
+                              Decidir
+                            </button>
+                          )}
+                          {canDecide && f.decisao && (
+                            <button type="button" className="texto" onClick={() => void revoke(f)}>
+                              Revogar decisão
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                      {fix?.id === f.id && (
+                        <tr className="detalhe">
+                          <td colSpan={colunas}>
+                            <Correcao
+                              correction={fix.correction}
+                              onClose={() => {
+                                setFix(null);
+                              }}
+                            />
+                          </td>
+                        </tr>
+                      )}
+                      {deciding === f.id && (
+                        <tr className="detalhe">
+                          <td colSpan={colunas}>
+                            <DecisionForm
+                              finding={f}
+                              agora={agora}
+                              onSubmit={(tipo, justificacao, expiraEm) => decide(f, tipo, justificacao, expiraEm)}
+                              onCancel={() => { setDeciding(null); }}
+                            />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+                {data?.length === 0 && (
+                  <tr>
+                    <td colSpan={colunas}>
+                      <div className="vazio">
+                        <strong>Sem achados.</strong>
+                        Aparecem aqui depois do primeiro scan concluído.
+                      </div>
+                    </td>
+                  </tr>
+                )}
+                {data && data.length > 0 && shown.length === 0 && (
+                  <tr>
+                    <td colSpan={colunas}>
+                      <div className="vazio">Nenhum achado corresponde aos filtros.</div>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
-      {message && <p role="status">{message}</p>}
-      {(error ?? failure) && (
-        <p className="erro" role="alert">
-          {error ?? failure}
-        </p>
-      )}
-      <table>
-        <thead>
-          <tr>
-            <th>Prioridade</th>
-            <th className="num">Pontuação</th>
-            <th>CVE ou regra</th>
-            <th>Onde</th>
-            <th>Confiança</th>
-            <th>Estado</th>
-            <th>Prazo</th>
-            <th>Ações</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data?.map((f) => (
-            <Fragment key={f.id}>
-            <tr>
-              <td>
-                <span className={`prio prio-${f.tier.toLowerCase()}`}>{f.tier}</span>
-                {contexto(f) && (
-                  <span className="discreto contexto" title={contexto(f) ?? undefined}>
-                    {" "}
-                    {f.tier < (f.tier_base ?? f.tier) ? "↑" : "↓"}
-                    <span className="sr">{contexto(f)}</span>
-                  </span>
-                )}
-              </td>
-              <td className="num mono">{decimal.format(f.score)}</td>
-              <td className="mono">{f.cve ?? f.rule ?? "—"}</td>
-              <td>
-                <span className="mono">{f.port === null ? f.hostname : `${f.hostname}:${String(f.port)}`}</span>
-                {f.dono && <span className="discreto"> · {f.dono}</span>}
-              </td>
-              <td>{f.confidence}</td>
-              <td>
-                {f.status.replace("_", " ")}
-                {f.reteste && <span className="discreto"> · {RESULTADO[f.reteste.resultado]}</span>}
-                {f.decisao && (
-                  <span className="discreto" title={f.decisao.justificacao}>
-                    {" "}
-                    · {decisaoTexto(f)}
-                  </span>
-                )}
-              </td>
-              <td className={f.prazo_ultrapassado ? "atraso" : undefined}>{prazoTexto(f, agora)}</td>
-              <td>
-                <button type="button" className="texto" onClick={() => void showFix(f)}>
-                  Como corrigir
-                </button>
-                {canRetest && (
-                  <button
-                    type="button"
-                    className="texto"
-                    disabled={f.reteste?.resultado === "em_curso"}
-                    onClick={() => void retest(f)}
-                  >
-                    Re-testar
-                  </button>
-                )}
-                  {canDecide && ABERTOS.has(f.status) && !f.decisao && (
-                    <button type="button" className="texto" onClick={() => { setDeciding(f.id); }}>
-                      Decidir
-                    </button>
-                  )}
-                  {canDecide && f.decisao && (
-                    <button type="button" className="texto" onClick={() => void revoke(f)}>
-                      Revogar decisão
-                    </button>
-                  )}
-                </td>
-            </tr>
-            {fix?.id === f.id && (
-              <tr>
-                <td colSpan={colunas}>
-                  <Correcao
-                    correction={fix.correction}
-                    onClose={() => {
-                      setFix(null);
-                    }}
-                  />
-                </td>
-              </tr>
-            )}
-            {deciding === f.id && (
-              <tr>
-                <td colSpan={colunas}>
-                  <DecisionForm
-                    finding={f}
-                    agora={agora}
-                    onSubmit={(tipo, justificacao, expiraEm) => decide(f, tipo, justificacao, expiraEm)}
-                    onCancel={() => { setDeciding(null); }}
-                  />
-                </td>
-              </tr>
-            )}
-            </Fragment>
-          ))}
-          {data?.length === 0 && (
-            <tr>
-              <td colSpan={colunas}>Sem achados.</td>
-            </tr>
-          )}
-        </tbody>
-      </table>
     </section>
   );
 }

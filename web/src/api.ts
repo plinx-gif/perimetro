@@ -158,6 +158,10 @@ export interface Finding {
   criticidade?: Criticality;
   dono?: string;
   decisao?: Decision | null;
+  /** Sinais de exploração, quando a API os devolve (opcionais: o painel funciona sem eles). */
+  kev?: boolean;
+  epss?: number | null;
+  cvss?: number | null;
 }
 
 export class ApiError extends Error {

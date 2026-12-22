@@ -1,6 +1,7 @@
 import { useCallback, useState, type SyntheticEvent } from "react";
 
 import { api, type Organization } from "../api";
+import { Block, CopyButton, Loading, Notice, PageHeader } from "../ui";
 import { errorMessage, useLoad } from "./useLoad";
 
 interface Props {
@@ -41,76 +42,86 @@ export function Domains({ org, onUnauthorized }: Props) {
     }
   };
 
+  const verified = data?.filter((d) => d.status === "verified").length ?? 0;
+
   return (
     <section aria-labelledby="titulo-dominios">
-      <h2 id="titulo-dominios">Domínios</h2>
-      <p className="discreto">
-        Só são analisados domínios cuja posse foi provada com um registo TXT.
-      </p>
-      {message && <p role="status">{message}</p>}
-      {error && (
-        <p className="erro" role="alert">
-          {error}
-        </p>
-      )}
+      <PageHeader
+        id="titulo-dominios"
+        context="Operação"
+        title="Domínios"
+        description="Só são analisados domínios cuja posse foi provada com um registo TXT. Os nomes de cada scan têm de pertencer a um domínio verificado."
+      />
+      {message && <Notice kind="info">{message}</Notice>}
+      {error && <Notice kind="erro">{error}</Notice>}
       {isAdmin && (
-        <form onSubmit={(e) => void add(e)} className="linha">
-          <label>
-            Novo domínio{" "}
-            <input
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-              }}
-              placeholder="exemplo.pt"
-              maxLength={253}
-              required
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </label>
-          <button type="submit">Registar</button>
-        </form>
+        <div className="bloco bloco-corpo registo-dominio">
+          <form onSubmit={(e) => void add(e)} className="linha fim">
+            <label className="campo">
+              Novo domínio
+              <input
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                }}
+                placeholder="exemplo.pt"
+                maxLength={253}
+                required
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+            <button type="submit">Registar</button>
+            <span className="discreto">Depois de registar, publique o TXT indicado e verifique.</span>
+          </form>
+        </div>
       )}
-      <table>
-        <thead>
-          <tr>
-            <th>Domínio</th>
-            <th>Estado</th>
-            <th>Registo TXT a publicar</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {data?.map((d) => (
-            <tr key={d.id}>
-              <td>{d.name}</td>
-              <td>{d.status === "verified" ? "verificado" : "por verificar"}</td>
-              <td>
+      <Block
+        title="Domínios da organização"
+        note={data ? `${String(verified)} de ${String(data.length)} verificados` : undefined}
+      >
+        {data === null && !error ? (
+          <Loading what="os domínios" />
+        ) : data?.length === 0 ? (
+          <div className="vazio">Sem domínios registados.</div>
+        ) : (
+          data?.map((d) => (
+            <div className="dominio" key={d.id}>
+              <div className="dominio-topo">
+                <span className="nome">{d.name}</span>
                 {d.status === "verified" ? (
-                  "—"
+                  <span className="verificado">verificado</span>
                 ) : (
-                  <code>
-                    {d.txt_record_name} TXT &quot;{d.txt_record_value}&quot;
-                  </code>
+                  <span className="por-verificar">por verificar</span>
                 )}
-              </td>
-              <td>
+                <span className="espaco" />
                 {isAdmin && d.status !== "verified" && (
                   <button type="button" onClick={() => void verify(d.id)}>
                     Verificar
                   </button>
                 )}
-              </td>
-            </tr>
-          ))}
-          {data?.length === 0 && (
-            <tr>
-              <td colSpan={4}>Sem domínios registados.</td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+              </div>
+              {d.status !== "verified" && (
+                <dl className="zona" aria-label={`Registo TXT a publicar para ${d.name}`}>
+                  <dt>Nome</dt>
+                  <dd>{d.txt_record_name}</dd>
+                  <dd className="copiar">
+                    <CopyButton text={d.txt_record_name} label="Copiar nome" />
+                  </dd>
+                  <dt>Tipo</dt>
+                  <dd>TXT</dd>
+                  <dd className="copiar" />
+                  <dt>Valor</dt>
+                  <dd>&quot;{d.txt_record_value}&quot;</dd>
+                  <dd className="copiar">
+                    <CopyButton text={d.txt_record_value} label="Copiar valor" />
+                  </dd>
+                </dl>
+              )}
+            </div>
+          ))
+        )}
+      </Block>
     </section>
   );
 }

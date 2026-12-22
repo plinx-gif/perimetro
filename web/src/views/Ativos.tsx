@@ -1,6 +1,7 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { ApiError, api, type Asset, type Criticality, type Organization } from "../api";
+import { Loading, Meter, Notice, PageHeader, Prio, TIERS } from "../ui";
 import { errorMessage, useLoad } from "./useLoad";
 
 const CRITICIDADES: { id: Criticality; nome: string }[] = [
@@ -12,10 +13,11 @@ const CRITICIDADES: { id: Criticality; nome: string }[] = [
 interface RowProps {
   asset: Asset;
   canEdit: boolean;
+  max: number;
   onSave: (hostname: string, criticidade: Criticality, dono: string) => Promise<void>;
 }
 
-function Linha({ asset, canEdit, onSave }: RowProps) {
+function Linha({ asset, canEdit, max, onSave }: RowProps) {
   const [criticidade, setCriticidade] = useState<Criticality>(asset.criticidade);
   const [dono, setDono] = useState(asset.dono);
   const [busy, setBusy] = useState(false);
@@ -32,14 +34,13 @@ function Linha({ asset, canEdit, onSave }: RowProps) {
 
   return (
     <tr>
-      <td className="mono">{asset.hostname}</td>
-      <td className="num">{asset.achados_abertos}</td>
       <td>
-        {asset.pior_prioridade ? (
-          <span className={`prio prio-${asset.pior_prioridade.toLowerCase()}`}>{asset.pior_prioridade}</span>
-        ) : (
-          "—"
-        )}
+        <span className="linha-ident">{asset.hostname}</span>
+      </td>
+      <td>{asset.pior_prioridade ? <Prio tier={asset.pior_prioridade} /> : <span className="discreto">—</span>}</td>
+      <td className="num">{asset.achados_abertos}</td>
+      <td className="barras-celula">
+        <Meter value={asset.achados_abertos} max={max} tone={(asset.pior_prioridade ?? "p4").toLowerCase()} />
       </td>
       <td>
         {canEdit ? (
@@ -68,11 +69,11 @@ function Linha({ asset, canEdit, onSave }: RowProps) {
             onChange={(e) => { setDono(e.target.value); }}
           />
         ) : (
-          asset.dono || "—"
+          asset.dono || <span className="discreto">sem dono</span>
         )}
       </td>
       {canEdit && (
-        <td>
+        <td className="acoes">
           <button type="button" className="texto" disabled={!changed || busy} onClick={() => void save()}>
             Guardar
           </button>
@@ -111,41 +112,121 @@ export function Ativos({ org, onUnauthorized }: Props) {
     }
   }
 
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<"exposicao" | "nome">("exposicao");
+  const rank = (t: string | null) => {
+    const i = TIERS.findIndex((x) => x.id === t);
+    return i < 0 ? 99 : i;
+  };
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = (data ?? []).filter(
+      (a) => q === "" || a.hostname.includes(q) || a.dono.toLowerCase().includes(q),
+    );
+    return [...list].sort((a, b) =>
+      sort === "nome"
+        ? a.hostname.localeCompare(b.hostname)
+        : rank(a.pior_prioridade) - rank(b.pior_prioridade) ||
+          b.achados_abertos - a.achados_abertos ||
+          a.hostname.localeCompare(b.hostname),
+    );
+  }, [data, query, sort]);
+  const all = data ?? [];
+  const max = Math.max(...all.map((a) => a.achados_abertos), 1);
+  const exposed = all.filter((a) => a.achados_abertos > 0).length;
+  const high = all.filter((a) => a.criticidade === "alta").length;
+  const orphan = all.filter((a) => a.dono === "").length;
+  const colunas = canEdit ? 7 : 6;
+
   return (
     <section aria-labelledby="titulo-ativos">
-      <h2 id="titulo-ativos">Ativos</h2>
-      <p className="discreto">
-        A criticidade ajusta a prioridade dos achados de cada nome: alta sobe uma, baixa desce uma
-        (nunca em vulnerabilidades exploradas, KEV). O dono aparece nos achados e nos relatórios.
-      </p>
-      {message && <p role="status">{message}</p>}
-      {(error ?? failure) && (
-        <p className="erro" role="alert">
-          {error ?? failure}
-        </p>
+      <PageHeader
+        id="titulo-ativos"
+        context="Exposição externa"
+        title="Ativos"
+        description="Os nomes vistos nos scans. A criticidade ajusta a prioridade dos achados de cada nome: alta sobe uma, baixa desce uma (nunca em vulnerabilidades exploradas, KEV). O dono aparece nos achados e nos relatórios."
+      />
+      {message && <Notice kind="info">{message}</Notice>}
+      {(error ?? failure) && <Notice kind="erro">{error ?? failure}</Notice>}
+      {data && data.length > 0 && (
+        <dl className="livro livro-espaco" aria-label="Inventário">
+          <div>
+            <dt>Nomes no inventário</dt>
+            <dd>{all.length}</dd>
+          </div>
+          <div className={exposed > 0 ? "alerta" : undefined}>
+            <dt>Com achados em aberto</dt>
+            <dd>{exposed}</dd>
+          </div>
+          <div>
+            <dt>Criticidade alta</dt>
+            <dd>{high}</dd>
+          </div>
+          <div>
+            <dt>Sem dono atribuído</dt>
+            <dd>{orphan}</dd>
+          </div>
+        </dl>
       )}
-      <table>
-        <thead>
-          <tr>
-            <th>Nome</th>
-            <th className="num">Em aberto</th>
-            <th>Pior</th>
-            <th>Criticidade</th>
-            <th>Dono</th>
-            {canEdit && <th>Ações</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {data?.map((a) => (
-            <Linha key={`${a.hostname}|${a.criticidade}|${a.dono}`} asset={a} canEdit={canEdit} onSave={save} />
-          ))}
-          {data?.length === 0 && (
-            <tr>
-              <td colSpan={canEdit ? 6 : 5}>Ainda sem ativos: aparecem depois do primeiro scan.</td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+      <div className="bloco">
+        <div className="filtros">
+          <input
+            type="search"
+            aria-label="Procurar por nome ou dono"
+            placeholder="Nome ou dono"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+            }}
+            spellCheck={false}
+          />
+          <div className="segmentos" role="group" aria-label="Ordenar">
+            <button type="button" aria-pressed={sort === "exposicao"} onClick={() => { setSort("exposicao"); }}>
+              Mais expostos primeiro
+            </button>
+            <button type="button" aria-pressed={sort === "nome"} onClick={() => { setSort("nome"); }}>
+              Por nome
+            </button>
+          </div>
+          <span className="espaco" />
+          <span className="contagem">{data ? `${String(rows.length)} de ${String(all.length)}` : ""}</span>
+        </div>
+        {data === null && !error ? (
+          <Loading what="o inventário" />
+        ) : (
+          <div className="tabela">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nome</th>
+                  <th>Pior</th>
+                  <th className="num">Em aberto</th>
+                  <th aria-hidden="true" />
+                  <th>Criticidade</th>
+                  <th>Dono</th>
+                  {canEdit && (
+                    <th>
+                      <span className="sr">Ações</span>
+                    </th>
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((a) => (
+                  <Linha key={`${a.hostname}|${a.criticidade}|${a.dono}`} asset={a} canEdit={canEdit} max={max} onSave={save} />
+                ))}
+                {data?.length === 0 && (
+                  <tr>
+                    <td colSpan={colunas}>
+                      <div className="vazio">Ainda sem ativos: aparecem depois do primeiro scan.</div>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </section>
   );
 }

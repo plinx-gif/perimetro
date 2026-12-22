@@ -1,24 +1,44 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { ApiError, api, safeLogoutUrl, type Me, type Organization } from "./api";
+import { ApiError, api, safeLogoutUrl, type Me, type Organization, type Role } from "./api";
 import { Marca } from "./Marca";
 import { Alerts } from "./views/Alerts";
 import { Ativos } from "./views/Ativos";
 import { Domains } from "./views/Domains";
 import { Findings } from "./views/Findings";
-import { PrimeiroScan } from "./views/PrimeiroScan";
+import { Overview } from "./views/Overview";
 import { Scans } from "./views/Scans";
 
-type Tab = "inicio" | "dominios" | "scans" | "achados" | "ativos" | "alertas";
+type Tab = "visao" | "achados" | "ativos" | "scans" | "dominios" | "alertas";
 
-const TABS: { id: Tab; label: string; adminOnly?: boolean }[] = [
-  { id: "inicio", label: "Início" },
-  { id: "dominios", label: "Domínios" },
-  { id: "scans", label: "Scans" },
-  { id: "achados", label: "Achados" },
-  { id: "ativos", label: "Ativos" },
-  { id: "alertas", label: "Alertas", adminOnly: true },
+/** Navegação por finalidade: o que está exposto, como se opera, o que se configura. */
+const GROUPS: { label: string; tabs: { id: Tab; label: string; adminOnly?: boolean }[] }[] = [
+  {
+    label: "Exposição",
+    tabs: [
+      { id: "visao", label: "Visão geral" },
+      { id: "achados", label: "Achados" },
+      { id: "ativos", label: "Ativos" },
+    ],
+  },
+  {
+    label: "Operação",
+    tabs: [
+      { id: "scans", label: "Scans" },
+      { id: "dominios", label: "Domínios" },
+    ],
+  },
+  {
+    label: "Configuração",
+    tabs: [{ id: "alertas", label: "Alertas", adminOnly: true }],
+  },
 ];
+
+const ROLE: Record<Role, string> = {
+  viewer: "Leitura",
+  analyst: "Analista",
+  admin: "Administrador",
+};
 
 type LoginError = "login" | "mfa" | null;
 
@@ -33,10 +53,61 @@ type State =
   | { kind: "autenticado"; me: Me }
   | { kind: "erro"; message: string };
 
+function SignIn({ loginError }: { loginError: LoginError }) {
+  return (
+    <div className="entrada">
+      <div className="entrada-marca">
+        <Marca />
+        <h1>O que a internet vê da sua organização</h1>
+        <dl className="pilares">
+          <div>
+            <dt>Só o que é seu</dt>
+            <dd>Analisa apenas domínios com posse provada por registo TXT.</dd>
+          </div>
+          <div>
+            <dt>Por ordem de urgência</dt>
+            <dd>Exploração confirmada (KEV), depois probabilidade (EPSS) e gravidade (CVSS).</dd>
+          </div>
+          <div>
+            <dt>Com prova e correção</dt>
+            <dd>Cada achado traz o prazo, a evidência e a configuração a aplicar.</dd>
+          </div>
+        </dl>
+      </div>
+      <main className="entrada-form">
+        <div>
+          <h2>Entrar no Perímetro</h2>
+          <p className="discreto">
+            A sessão usa o fornecedor de identidade da sua organização, com segundo fator.
+          </p>
+          {loginError === "login" && (
+            <p className="aviso erro" role="alert">
+              O início de sessão falhou. Tente de novo.
+            </p>
+          )}
+          {loginError === "mfa" && (
+            <p className="aviso erro" role="alert">
+              Falta o segundo fator nesta sessão. Se acabou de configurar a aplicação de
+              autenticação, entre outra vez com o código que ela mostra.
+            </p>
+          )}
+          <a
+            className="botao principal"
+            href={loginError === "mfa" ? "/auth/login?novamente=1" : "/auth/login"}
+          >
+            Entrar
+          </a>
+          <p className="rodape">Acesso restrito a membros autorizados da organização.</p>
+        </div>
+      </main>
+    </div>
+  );
+}
+
 export function App() {
   const [state, setState] = useState<State>({ kind: "a-carregar" });
   const [orgId, setOrgId] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("achados");
+  const [tab, setTab] = useState<Tab>("visao");
 
   const onUnauthorized = useCallback(() => {
     setState({ kind: "anonimo", loginError: null });
@@ -54,15 +125,7 @@ export function App() {
       const me = await api.me();
       if (!ctl.active) return;
       setState({ kind: "autenticado", me });
-      const first = me.organizations.at(0);
-      setOrgId(first?.id ?? null);
-      // Sem nenhum scan concluído, o painel abre no assistente do primeiro scan.
-      if (first !== undefined) {
-        const scans = await api.scans(first.id).catch(() => null);
-        if (scans !== null && !scans.some((s) => s.status === "done")) {
-          setTab("inicio");
-        }
-      }
+      setOrgId(me.organizations.at(0)?.id ?? null);
     })().catch((err: unknown) => {
       if (!ctl.active) return;
       if (err instanceof ApiError && err.status === 401) {
@@ -86,52 +149,39 @@ export function App() {
   };
 
   if (state.kind === "a-carregar") {
-    return <main className="centro">A carregar…</main>;
+    return (
+      <main className="centro" role="status">
+        A carregar…
+      </main>
+    );
   }
   if (state.kind === "erro") {
     return (
-      <main className="centro" role="alert">
-        {state.message}
+      <main className="centro">
+        <p className="aviso erro" role="alert">
+          {state.message}
+        </p>
       </main>
     );
   }
   if (state.kind === "anonimo") {
-    return (
-      <main className="centro">
-        <Marca />
-        <h1>O que a internet vê da sua organização</h1>
-        <p className="discreto">
-          Domínios, serviços expostos e vulnerabilidades, por ordem de urgência.
-        </p>
-        {state.loginError === "login" && (
-          <p className="erro" role="alert">
-            O início de sessão falhou. Tente de novo.
-          </p>
-        )}
-        {state.loginError === "mfa" && (
-          <p className="erro" role="alert">
-            Falta o segundo fator nesta sessão. Se acabou de configurar a aplicação de
-            autenticação, entre outra vez com o código que ela mostra.
-          </p>
-        )}
-        <a
-          className="botao principal"
-          href={state.loginError === "mfa" ? "/auth/login?novamente=1" : "/auth/login"}
-        >
-          Entrar
-        </a>
-      </main>
-    );
+    return <SignIn loginError={state.loginError} />;
   }
 
   const org: Organization | undefined = state.me.organizations.find((o) => o.id === orgId);
+  const go = (t: Tab) => {
+    setTab(t);
+  };
   return (
-    <div className="painel">
-      <header>
+    <div className="app">
+      <a className="saltar" href="#conteudo">
+        Saltar para o conteúdo
+      </a>
+      <aside className="rail">
         <Marca />
-        {state.me.organizations.length > 1 && (
-          <label className="org">
-            Organização{" "}
+        {state.me.organizations.length > 1 ? (
+          <label className="rail-org">
+            <span className="rotulo">Organização</span>
             <select
               value={orgId ?? ""}
               onChange={(e) => {
@@ -144,56 +194,72 @@ export function App() {
                 </option>
               ))}
             </select>
+            {org && <span className="papel">{ROLE[org.role]}</span>}
           </label>
+        ) : (
+          org && (
+            <div className="rail-org">
+              <span className="rotulo">Organização</span>
+              <span className="nome">{org.name}</span>
+              <span className="papel">{ROLE[org.role]}</span>
+            </div>
+          )
         )}
-        {org && state.me.organizations.length === 1 && <span className="org">{org.name}</span>}
-        <span className="espaco" />
-        {state.me.email && <span className="discreto">{state.me.email}</span>}
-        <button type="button" className="texto" onClick={() => void logout()}>
-          Terminar sessão
-        </button>
-      </header>
-      {org === undefined ? (
-        <main>
-          <p>Ainda não pertence a nenhuma organização. Peça acesso a um administrador.</p>
-        </main>
-      ) : (
-        <main>
+        {org && (
           <nav aria-label="Secções">
-            {TABS.filter((t) => !t.adminOnly || org.role === "admin").map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={t.id === tab ? "ativo" : ""}
-                aria-current={t.id === tab ? "page" : undefined}
-                onClick={() => {
-                  setTab(t.id);
-                }}
-              >
-                {t.label}
-              </button>
-            ))}
+            {GROUPS.map((g) => {
+              const tabs = g.tabs.filter((t) => !t.adminOnly || org.role === "admin");
+              if (tabs.length === 0) return null;
+              return (
+                <div key={g.label} role="group" aria-label={g.label}>
+                  <div className="grupo" aria-hidden="true">
+                    {g.label}
+                  </div>
+                  {tabs.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      aria-current={t.id === tab ? "page" : undefined}
+                      onClick={() => {
+                        go(t.id);
+                      }}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
           </nav>
-          {tab === "inicio" && (
-            <PrimeiroScan
-              org={org}
-              onUnauthorized={onUnauthorized}
-              onDone={() => {
-                setTab("achados");
-              }}
-            />
-          )}
-          {tab === "dominios" && (
-            <Domains org={org} onUnauthorized={onUnauthorized} />
-          )}
-          {tab === "scans" && <Scans org={org} onUnauthorized={onUnauthorized} />}
-          {tab === "achados" && <Findings org={org} onUnauthorized={onUnauthorized} />}
-          {tab === "ativos" && <Ativos org={org} onUnauthorized={onUnauthorized} />}
-          {tab === "alertas" && org.role === "admin" && (
-            <Alerts org={org} onUnauthorized={onUnauthorized} />
-          )}
-        </main>
-      )}
+        )}
+        <div className="rail-pe">
+          {state.me.email && <span className="email">{state.me.email}</span>}
+          <button type="button" className="texto" onClick={() => void logout()}>
+            Terminar sessão
+          </button>
+        </div>
+      </aside>
+      <main className="conteudo" id="conteudo" tabIndex={-1}>
+        {org === undefined ? (
+          <div className="bloco vazio">
+            <strong>Ainda não pertence a nenhuma organização.</strong>
+            Peça acesso a um administrador.
+          </div>
+        ) : (
+          <>
+            {tab === "visao" && (
+              <Overview org={org} onUnauthorized={onUnauthorized} onNavigate={go} />
+            )}
+            {tab === "achados" && <Findings org={org} onUnauthorized={onUnauthorized} />}
+            {tab === "ativos" && <Ativos org={org} onUnauthorized={onUnauthorized} />}
+            {tab === "scans" && <Scans org={org} onUnauthorized={onUnauthorized} />}
+            {tab === "dominios" && <Domains org={org} onUnauthorized={onUnauthorized} />}
+            {tab === "alertas" && org.role === "admin" && (
+              <Alerts org={org} onUnauthorized={onUnauthorized} />
+            )}
+          </>
+        )}
+      </main>
     </div>
   );
 }

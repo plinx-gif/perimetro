@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 
 import { api, type Change } from "../api";
+import { Prio } from "../ui";
 import { useLoad } from "./useLoad";
 
 interface Props {
@@ -22,21 +23,27 @@ export function ScanChanges({ org, scan, onUnauthorized }: Props) {
 
   if (changes.error) {
     return (
-      <p className="erro" role="alert">
+      <p className="aviso erro" role="alert">
         {changes.error}
       </p>
     );
   }
   if (!changes.data) {
-    return <p role="status">A carregar…</p>;
+    return (
+      <p className="a-carregar" role="status">
+        A carregar…
+      </p>
+    );
   }
   const { novos, corrigidos, reabertos } = changes.data;
   return (
-    <section aria-label="Alterações neste scan">
-      <p>
+    <section className="alteracoes" aria-label="Alterações neste scan">
+      <p className="totais">
         {novos} novos · {corrigidos} corrigidos · {reabertos} reabertos
       </p>
-      {changes.data.changes.length > 0 && (
+      {changes.data.changes.length === 0 ? (
+        <p className="discreto">Nada mudou em relação ao scan anterior.</p>
+      ) : (
         <table>
           <thead>
             <tr>
@@ -49,12 +56,12 @@ export function ScanChanges({ org, scan, onUnauthorized }: Props) {
           <tbody>
             {changes.data.changes.map((c) => (
               <tr key={`${c.kind}-${c.finding_id}`}>
-                <td>{KIND[c.kind]}</td>
-                <td>{c.tier}</td>
-                <td>{c.cve ?? c.rule ?? "—"}</td>
+                <td className={c.kind === "corrigido" ? "verificado" : undefined}>{KIND[c.kind]}</td>
                 <td>
-                  {c.port === null ? c.hostname : `${c.hostname}:${String(c.port)}`}
+                  <Prio tier={c.tier} />
                 </td>
+                <td className="linha-ident">{c.cve ?? c.rule ?? "—"}</td>
+                <td className="mono">{c.port === null ? c.hostname : `${c.hostname}:${String(c.port)}`}</td>
               </tr>
             ))}
           </tbody>
