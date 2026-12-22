@@ -237,6 +237,9 @@ export function Overview({ org, onUnauthorized, onNavigate }: Props) {
         description="O que está exposto agora, o que corrigir primeiro e o que está fora do prazo, a partir dos scans concluídos."
         actions={
           <>
+            <a className="botao" href={urls.surface} download>
+              Superfície de ataque
+            </a>
             <a className="botao" href={urls.pdf} download>
               Relatório técnico
             </a>
@@ -247,8 +250,8 @@ export function Overview({ org, onUnauthorized, onNavigate }: Props) {
         }
       />
       {findings.error && <Notice kind="erro">{findings.error}</Notice>}
-      {findings.data === null && !findings.error ? (
-        <Loading what="a visão geral" />
+      {findings.data === null ? (
+        !findings.error && <Loading what="a visão geral" />
       ) : (
         <>
           <div className={`veredicto nivel-${v.level}`}>

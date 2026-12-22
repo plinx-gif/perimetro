@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 
-import { ApiError, api, type Asset, type Criticality, type Organization } from "../api";
+import { ApiError, api, exportUrls, type Asset, type Criticality, type Organization } from "../api";
 import { Loading, Meter, Notice, PageHeader, Prio, TIERS } from "../ui";
 import { errorMessage, useLoad } from "./useLoad";
 
@@ -145,6 +145,11 @@ export function Ativos({ org, onUnauthorized }: Props) {
         context="Exposição externa"
         title="Ativos"
         description="Os nomes vistos nos scans. A criticidade ajusta a prioridade dos achados de cada nome: alta sobe uma, baixa desce uma (nunca em vulnerabilidades exploradas, KEV). O dono aparece nos achados e nos relatórios."
+        actions={
+          <a className="botao" href={exportUrls(org.id).surface} download>
+            Superfície de ataque (PDF)
+          </a>
+        }
       />
       {message && <Notice kind="info">{message}</Notice>}
       {(error ?? failure) && <Notice kind="erro">{error ?? failure}</Notice>}
