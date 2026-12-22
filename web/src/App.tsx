@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 
 import { ApiError, api, safeLogoutUrl, type Me, type Organization, type Role } from "./api";
 import { Marca } from "./Marca";
+import { formatRoute, parseRoute, type Route, type Tab } from "./route";
 import { Alerts } from "./views/Alerts";
 import { Ativos } from "./views/Ativos";
+import { Conformidade } from "./views/Conformidade";
 import { Domains } from "./views/Domains";
 import { Findings } from "./views/Findings";
 import { Overview } from "./views/Overview";
 import { Scans } from "./views/Scans";
-
-type Tab = "visao" | "achados" | "ativos" | "scans" | "dominios" | "alertas";
 
 /** Navegação por finalidade: o que está exposto, como se opera, o que se configura. */
 const GROUPS: { label: string; tabs: { id: Tab; label: string; adminOnly?: boolean }[] }[] = [
@@ -19,6 +19,7 @@ const GROUPS: { label: string; tabs: { id: Tab; label: string; adminOnly?: boole
       { id: "visao", label: "Visão geral" },
       { id: "achados", label: "Achados" },
       { id: "ativos", label: "Ativos" },
+      { id: "conformidade", label: "Conformidade" },
     ],
   },
   {
@@ -107,7 +108,9 @@ function SignIn({ loginError }: { loginError: LoginError }) {
 export function App() {
   const [state, setState] = useState<State>({ kind: "a-carregar" });
   const [orgId, setOrgId] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("visao");
+  const [route, setRoute] = useState<Route>(() => parseRoute(new URL(document.URL).hash));
+  // Cada navegação monta a página de novo, com o achado e a pesquisa do endereço.
+  const [visit, setVisit] = useState(0);
 
   const onUnauthorized = useCallback(() => {
     setState({ kind: "anonimo", loginError: null });
@@ -136,6 +139,18 @@ export function App() {
     });
     return () => {
       ctl.active = false;
+    };
+  }, []);
+
+  // Recuar e avançar no browser, ou mudar o endereço à mão.
+  useEffect(() => {
+    const onHash = () => {
+      setRoute(parseRoute(new URL(document.URL).hash));
+      setVisit((v) => v + 1);
+    };
+    window.addEventListener("popstate", onHash);
+    return () => {
+      window.removeEventListener("popstate", onHash);
     };
   }, []);
 
@@ -169,12 +184,25 @@ export function App() {
   }
 
   const org: Organization | undefined = state.me.organizations.find((o) => o.id === orgId);
-  const go = (t: Tab) => {
-    setTab(t);
+  const { tab } = route;
+  const go = (t: Tab, target: { item?: string; query?: string } = {}) => {
+    const next = { tab: t, item: target.item ?? null, query: target.query ?? "" };
+    window.history.pushState(null, "", formatRoute(next.tab, next.item, next.query));
+    setRoute(next);
+    setVisit((v) => v + 1);
+    window.scrollTo(0, 0);
   };
   return (
     <div className="app">
-      <a className="saltar" href="#conteudo">
+      <a
+        className="saltar"
+        href="#conteudo"
+        onClick={(e) => {
+          // Sem mudar o endereço, que guarda a página em que se está.
+          e.preventDefault();
+          document.getElementById("conteudo")?.focus();
+        }}
+      >
         Saltar para o conteúdo
       </a>
       <aside className="rail">
@@ -246,18 +274,34 @@ export function App() {
             Peça acesso a um administrador.
           </div>
         ) : (
-          <>
+          <Fragment key={`${org.id}-${String(visit)}`}>
             {tab === "visao" && (
               <Overview org={org} onUnauthorized={onUnauthorized} onNavigate={go} />
             )}
-            {tab === "achados" && <Findings org={org} onUnauthorized={onUnauthorized} />}
-            {tab === "ativos" && <Ativos org={org} onUnauthorized={onUnauthorized} />}
-            {tab === "scans" && <Scans org={org} onUnauthorized={onUnauthorized} />}
-            {tab === "dominios" && <Domains org={org} onUnauthorized={onUnauthorized} />}
-            {tab === "alertas" && org.role === "admin" && (
-              <Alerts org={org} onUnauthorized={onUnauthorized} />
+            {tab === "achados" && (
+              <Findings
+                org={org}
+                onUnauthorized={onUnauthorized}
+                initialSelected={route.item}
+                initialQuery={route.query}
+                onSelect={(id) => {
+                  window.history.replaceState(null, "", formatRoute("achados", id, route.query));
+                }}
+              />
             )}
-          </>
+            {tab === "ativos" && <Ativos org={org} onUnauthorized={onUnauthorized} onNavigate={go} />}
+            {tab === "conformidade" && <Conformidade org={org} onUnauthorized={onUnauthorized} />}
+            {tab === "scans" && <Scans org={org} onUnauthorized={onUnauthorized} onNavigate={go} />}
+            {tab === "dominios" && <Domains org={org} onUnauthorized={onUnauthorized} onNavigate={go} />}
+            {tab === "alertas" &&
+              (org.role === "admin" ? (
+                <Alerts org={org} onUnauthorized={onUnauthorized} />
+              ) : (
+                <div className="bloco vazio">
+                  <strong>Só os administradores configuram alertas.</strong>
+                </div>
+              ))}
+          </Fragment>
         )}
       </main>
     </div>

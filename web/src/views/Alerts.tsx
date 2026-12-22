@@ -1,7 +1,7 @@
 import { useCallback, useState, type SyntheticEvent } from "react";
 
-import { api, type AlertKind, type Organization, type Tier } from "../api";
-import { TableScroll, Block, CopyButton, Loading, Notice, PageHeader } from "../ui";
+import { api, type AlertChannel, type AlertKind, type Organization, type Tier } from "../api";
+import { TableScroll, Block, CopyButton, Loading, Notice, PageHeader, Prio, TIERS as PRIORITIES } from "../ui";
 import { errorMessage, useLoad } from "./useLoad";
 
 interface Props {
@@ -21,6 +21,40 @@ const STATUS: Record<string, string> = {
   enviado: "enviado",
   falhou: "falhou",
 };
+
+/** Quem é avisado em cada prioridade: mostra de imediato as prioridades sem ninguém. */
+function Encaminhamento({ channels }: { channels: AlertChannel[] }) {
+  return (
+    <dl className="encaminhamento" aria-label="Quem é avisado em cada prioridade">
+      {PRIORITIES.map((p) => {
+        const told = channels.filter((c) => c.enabled && p.id <= c.min_tier);
+        const emails = told.filter((c) => c.kind === "email").length;
+        const hooks = told.length - emails;
+        return (
+          <div key={p.id} className={told.length === 0 ? "ninguem" : undefined}>
+            <dt>
+              <Prio tier={p.id} /> <span className="nome">{p.name}</span>
+            </dt>
+            <dd>
+              {told.length === 0 ? (
+                "ninguém é avisado"
+              ) : (
+                <>
+                  <strong>{told.length}</strong> {told.length === 1 ? "canal" : "canais"}
+                  <span className="sub">
+                    {[hooks > 0 ? `${String(hooks)} webhook` : "", emails > 0 ? `${String(emails)} email` : ""]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </>
+              )}
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
 
 /** Canais de alerta (só administradores). O segredo de um webhook aparece uma vez. */
 export function Alerts({ org, onUnauthorized }: Props) {
@@ -85,6 +119,7 @@ export function Alerts({ org, onUnauthorized }: Props) {
         </div>
       )}
       {error && <Notice kind="erro">{error}</Notice>}
+      {data && <Encaminhamento channels={data} />}
       <div className="grelha-operacao">
         <Block title="Canais">
           {data === null && !error ? (

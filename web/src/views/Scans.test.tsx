@@ -42,7 +42,7 @@ const org = (role: Organization["role"]): Organization => ({ id: ORG, name: "Org
 describe("Scans", () => {
   it("pede o scan e grava a repetição com a mesma lista de nomes", async () => {
     const calls = serve();
-    render(<Scans org={org("analyst")} onUnauthorized={() => undefined} />);
+    render(<Scans org={org("analyst")} onUnauthorized={() => undefined} onNavigate={() => undefined} />);
     await screen.findByRole("option", { name: "exemplo.pt" });
     fireEvent.change(screen.getByLabelText("Domínio verificado"), { target: { value: DOM } });
     fireEvent.change(screen.getByLabelText(/Nomes a analisar/), {
@@ -62,7 +62,7 @@ describe("Scans", () => {
 
   it("um viewer não vê o formulário nem as ações", async () => {
     serve();
-    render(<Scans org={org("viewer")} onUnauthorized={() => undefined} />);
+    render(<Scans org={org("viewer")} onUnauthorized={() => undefined} onNavigate={() => undefined} />);
     await waitFor(() => {
       expect(screen.getByText("Sem agendamentos.")).toBeTruthy();
     });

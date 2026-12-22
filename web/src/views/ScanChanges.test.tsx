@@ -37,7 +37,7 @@ describe("ScanChanges", () => {
         },
       ],
     });
-    render(<ScanChanges org={ORG} scan={SCAN} onUnauthorized={() => undefined} />);
+    render(<ScanChanges org={ORG} scan={SCAN} onUnauthorized={() => undefined} onNavigate={() => undefined} />);
     expect(await screen.findByText("1 novos · 2 corrigidos · 0 reabertos")).toBeTruthy();
     expect(screen.getByText("Corrigido")).toBeTruthy();
     expect(screen.getByText(XSS)).toBeTruthy(); // texto, não HTML
@@ -50,7 +50,7 @@ describe("ScanChanges", () => {
 
   it("recusa identificadores que mudariam a rota", async () => {
     const fetch = serve(200, {});
-    render(<ScanChanges org={ORG} scan="../../admin" onUnauthorized={() => undefined} />);
+    render(<ScanChanges org={ORG} scan="../../admin" onUnauthorized={() => undefined} onNavigate={() => undefined} />);
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(fetch).not.toHaveBeenCalled();
   });

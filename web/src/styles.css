@@ -452,7 +452,7 @@ label {
 .conteudo {
   min-width: 0;
   padding: var(--e6) var(--e6) var(--e8);
-  max-width: 1360px;
+  max-width: 1440px;
 }
 
 /* --- Cabeçalho de página ---------------------------------------------------------------- */
@@ -726,7 +726,7 @@ label {
 }
 
 td.barras-celula {
-  width: 28%;
+  width: 24%;
   vertical-align: middle;
 }
 td.barras-celula svg {
@@ -855,35 +855,6 @@ tr.detalhe:hover > td {
 
 /* --- Visão geral ------------------------------------------------------------------------------ */
 
-.veredicto {
-  display: flex;
-  gap: var(--e4);
-  align-items: baseline;
-  margin-bottom: var(--e4);
-  padding: var(--e4) var(--e5);
-  background: var(--fundo);
-  border: 1px solid var(--linha);
-  border-top: 3px solid var(--tinta);
-}
-.veredicto.nivel-p1 {
-  border-top-color: var(--p1);
-}
-.veredicto.nivel-p2 {
-  border-top-color: var(--p2);
-}
-.veredicto.nivel-ok {
-  border-top-color: var(--marca);
-}
-.veredicto p {
-  font-size: 1.08rem;
-  font-weight: 500;
-  color: var(--tinta);
-}
-.veredicto .discreto {
-  font-size: 0.9rem;
-  font-weight: 400;
-}
-
 .grelha-visao {
   display: grid;
   grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
@@ -993,25 +964,51 @@ tr.detalhe:hover > td {
 .estado-failed::before {
   background: var(--p1);
 }
+/* Os passos do scan como uma linha de produção: a barra diz o estado, o nome diz a ferramenta. */
 .passos-scan {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px var(--e3);
+  gap: var(--e1) 3px;
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 0.85rem;
   color: var(--meta);
 }
 .passos-scan li {
+  flex: 1 1 0;
+  min-width: 4.3rem;
+  padding-top: 5px;
+  border-top: 4px solid var(--linha);
   font-family: var(--mono);
-  font-size: 0.82rem;
-}
-.passos-scan li.falhou {
-  color: var(--p1-texto);
+  font-size: 0.76rem;
+  white-space: nowrap;
 }
 .passos-scan li.ok {
+  border-top-color: var(--ok);
   color: var(--texto);
+}
+.passos-scan li.falhou {
+  border-top-color: var(--p1);
+  color: var(--p1-texto);
+}
+.passos-scan li.falhou::after {
+  content: " falhou";
+}
+.saldo {
+  display: inline-flex;
+  gap: var(--e2);
+  margin-right: var(--e3);
+  color: var(--tinta);
+  font-weight: 500;
+}
+.saldo .saiu {
+  color: var(--ok);
+}
+.rodape-bloco {
+  padding: var(--e3) var(--e4);
+  border-top: 1px solid var(--linha-clara);
+  color: var(--meta);
+  font-size: 0.85rem;
 }
 
 /* Layout de operação: conteúdo principal e coluna de comandos. */
@@ -1081,12 +1078,43 @@ tr.detalhe:hover > td {
 .zona > :nth-last-child(-n + 3) {
   border-bottom: 0;
 }
-.dominio {
-  padding: var(--e4);
-  border-bottom: 1px solid var(--linha-clara);
+.lista-dominios > h2 {
+  margin-bottom: var(--e3);
+  font-size: 1.05rem;
 }
-.dominio:last-child {
-  border-bottom: 0;
+.lista-dominios > h2 .nota {
+  margin-left: var(--e3);
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--meta);
+}
+.dominio {
+  padding: var(--e4) var(--e5);
+}
+.dominio.pendente {
+  border-left: 3px solid var(--p2);
+}
+.dominio .instrucao {
+  margin-top: var(--e3);
+  max-width: 68ch;
+  color: var(--meta);
+}
+.factos {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--e3) var(--e5);
+  margin: var(--e4) 0 0;
+}
+.factos dt {
+  font-size: 0.82rem;
+  color: var(--meta);
+}
+.factos dd {
+  margin: 2px 0 0;
+  color: var(--tinta);
+}
+.factos dd button.texto {
+  font-size: inherit;
 }
 .dominio-topo {
   display: flex;
@@ -1096,7 +1124,8 @@ tr.detalhe:hover > td {
 }
 .dominio-topo .nome {
   font-family: var(--mono);
-  font-size: 1rem;
+  font-size: 1.15rem;
+  font-weight: 400;
   color: var(--tinta);
   overflow-wrap: anywhere;
 }
@@ -1167,16 +1196,16 @@ tr.detalhe:hover > td {
 
 /* --- Correção e decisão (detalhe expandido do achado) -------------------------------------------- */
 
-.correcao,
 .decisao {
   padding: var(--e4);
-  background: var(--fundo);
-  border: 1px solid var(--linha);
-  max-width: 64rem;
+  border-bottom: 1px solid var(--linha-clara);
+  background: var(--realce);
 }
-.correcao h3 {
-  font-size: 1rem;
-  margin-bottom: var(--e3);
+.correcao h4 {
+  margin: 0 0 var(--e3);
+  font-size: 0.97rem;
+  font-weight: 500;
+  color: var(--tinta);
 }
 .receita + .receita {
   margin-top: var(--e4);
@@ -1206,7 +1235,6 @@ tr.detalhe:hover > td {
   margin-top: var(--e3);
   color: var(--meta);
 }
-.correcao > button.texto,
 .decisao .linha {
   margin-top: var(--e4);
 }
@@ -1573,9 +1601,6 @@ td.num .sub {
 .rail {
   z-index: 1;
 }
-.veredicto {
-  flex-wrap: wrap;
-}
 td.nowrap {
   white-space: nowrap;
 }
@@ -1586,10 +1611,6 @@ td.nowrap {
   .rail nav > div {
     display: contents;
   }
-  .veredicto {
-    flex-direction: column;
-    gap: var(--e1);
-  }
 }
 
 /* --- Tabelas em ecrãs estreitos ---------------------------------------------------------------
@@ -1598,7 +1619,10 @@ td.nowrap {
    disponível para leitores de ecrã. Os seletores usam ">" para não apanhar tabelas dentro do
    detalhe de uma linha. */
 
-@media (max-width: 1439px) {
+.contentor-achados {
+  container: achados / inline-size;
+}
+@container achados (max-width: 1040px) {
   .t-achados,
   .t-achados > tbody {
     display: block;
@@ -1612,10 +1636,10 @@ td.nowrap {
   }
   .t-achados > tbody > tr:not(.detalhe) {
     display: grid;
-    grid-template-columns: 3.4rem minmax(0, 1.5fr) minmax(0, 1.5fr) minmax(0, 0.8fr) 6.6rem 6.4rem;
+    grid-template-columns: 3.4rem minmax(0, 1.7fr) minmax(0, 1.4fr) minmax(0, 0.8fr) 7.4rem;
     grid-template-areas:
-      "prio ident onde estado prazo nota"
-      ". acoes acoes acoes acoes nota";
+      "prio ident onde estado nota"
+      ". ident onde estado prazo";
     gap: var(--e2) var(--e3);
     padding: var(--e3) var(--e4);
     border-bottom: 1px solid var(--linha-clara);
@@ -1641,7 +1665,9 @@ td.nowrap {
   .t-achados > tbody > tr:not(.detalhe) > td:nth-child(4) { grid-area: nota; }
   .t-achados > tbody > tr:not(.detalhe) > td:nth-child(5) { grid-area: estado; }
   .t-achados > tbody > tr:not(.detalhe) > td:nth-child(6) { grid-area: prazo; }
-  .t-achados > tbody > tr:not(.detalhe) > td:nth-child(7) { grid-area: acoes; }
+  .t-achados td.prazo-celula {
+    text-align: right;
+  }
   .t-achados > tbody > tr > td[colspan] {
     grid-column: 1 / -1;
     grid-row: 1;
@@ -1650,19 +1676,11 @@ td.nowrap {
     background: var(--realce);
     border-bottom-color: transparent;
   }
-  .t-achados > tbody > tr.detalhe,
-  .t-achados > tbody > tr.detalhe > td {
-    display: block;
-  }
-  .t-achados > tbody > tr.detalhe > td {
-    padding: 0 var(--e4) var(--e4);
-    border-bottom: 1px solid var(--linha-clara);
-  }
 }
 
 @media (max-width: 1180px) {
   /* O número de achados em aberto está ao lado: a barra é a primeira coisa a sair. */
-  .t-ativos th[aria-hidden],
+  .t-ativos th.barras-celula,
   .t-ativos td.barras-celula {
     display: none;
   }
@@ -1673,28 +1691,27 @@ td.nowrap {
   }
 }
 
-@media (max-width: 700px) {
+@container achados (max-width: 640px) {
   .t-achados > tbody > tr:not(.detalhe) {
-    grid-template-columns: 3.4rem minmax(0, 1fr) minmax(0, max-content);
+    grid-template-columns: 3rem minmax(0, 1fr) minmax(0, max-content);
     grid-template-areas:
       "prio ident nota"
       ". onde prazo"
-      ". estado estado"
-      ". acoes acoes";
+      ". estado estado";
     gap: 2px var(--e2);
   }
   .t-achados > tbody > tr:not(.detalhe) > td:nth-child(4) {
-    max-width: 6.6rem;
+    max-width: 6.8rem;
   }
   .t-achados > tbody > tr:not(.detalhe) > td:nth-child(6) {
     text-align: right;
   }
+}
+
+@media (max-width: 700px) {
   .t-canais .linha-ident {
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-  .t-achados td.acoes {
-    white-space: normal;
   }
   .t-scans,
   .t-scans > tbody,
@@ -1800,5 +1817,596 @@ td.nowrap {
   /* No telemóvel o ecrã de entrada serve para entrar: o botão fica visível sem deslizar. */
   .entrada-marca .pilares {
     display: none;
+  }
+}
+
+/* --- Visão geral: a postura numa só leitura ----------------------------------------------------- */
+
+.postura {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  background: var(--fundo);
+  border: 1px solid var(--linha);
+  border-top: 4px solid var(--marca);
+}
+.postura.nivel-p1 {
+  border-top-color: var(--p1);
+}
+.postura.nivel-p2 {
+  border-top-color: var(--p2);
+}
+.postura-leitura {
+  padding: var(--e5) var(--e5) var(--e4);
+}
+.postura-frase {
+  max-width: 30ch;
+  font-size: 1.55rem;
+  line-height: 1.28;
+  letter-spacing: -0.015em;
+  color: var(--tinta);
+}
+.postura-prazo {
+  margin-top: var(--e2);
+  color: var(--p1-texto);
+}
+.postura-distribuicao {
+  align-self: center;
+  padding: var(--e5);
+}
+.postura .barra {
+  height: 18px;
+}
+.postura .livro {
+  grid-column: 1 / -1;
+  border-width: 1px 0 0;
+  border-color: var(--linha-clara);
+}
+.postura .livro dd {
+  font-size: 1.5rem;
+}
+.grelha-visao.inversa {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+}
+
+/* Identificador que abre o detalhe: a linha inteira responde ao rato, o botão ao teclado. */
+.clicavel {
+  position: relative;
+}
+button.abrir {
+  display: inline;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--tinta);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+button.abrir::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+button.abrir:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.fila li {
+  position: relative;
+}
+.fila li:hover,
+.clicavel:hover {
+  background: var(--realce);
+}
+.fila .ident {
+  font-family: var(--sans);
+}
+
+/* Evolução entre scans. */
+.evolucao {
+  padding: var(--e4);
+}
+.evolucao .legenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--e2) var(--e5);
+  color: var(--meta);
+}
+.evolucao .legenda strong {
+  margin-left: var(--e1);
+}
+.chave::before,
+.mapa figcaption .chave-kev::before,
+.mapa figcaption .chave-cve::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 6px;
+  background: var(--tinta);
+}
+.chave.saiu::before {
+  background: var(--marca);
+}
+.evolucao ol {
+  display: flex;
+  gap: 2px;
+  margin: var(--e3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.evolucao li {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 5.5rem;
+  text-align: center;
+}
+.evolucao li .n {
+  display: block;
+  height: 1.4em;
+  font-size: 0.82rem;
+  color: var(--meta);
+}
+.evolucao svg {
+  display: block;
+  width: 100%;
+  height: 190px;
+}
+.evolucao .alvo {
+  fill: transparent;
+}
+.evolucao li:hover .alvo {
+  fill: var(--realce);
+}
+.evolucao rect.entrou {
+  fill: var(--tinta);
+}
+.evolucao rect.saiu {
+  fill: var(--marca);
+}
+.evolucao .eixo {
+  fill: var(--suave);
+}
+.evolucao .extremos {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--e1);
+  font-size: 0.82rem;
+  color: var(--meta);
+}
+
+/* Mapa de exploração (EPSS por CVSS). */
+.mapa {
+  margin: 0;
+  padding: var(--e4) var(--e4) var(--e3);
+}
+.mapa svg {
+  display: block;
+  width: 100%;
+  max-width: 34rem;
+  height: auto;
+}
+.mapa text {
+  fill: var(--meta);
+  font-size: 11.5px;
+}
+.mapa text.forte {
+  fill: var(--texto);
+}
+.mapa .grelha {
+  stroke: var(--linha-clara);
+}
+.mapa .limite {
+  stroke: var(--suave);
+  stroke-dasharray: 3 3;
+}
+.mapa .zona-p2 {
+  fill: var(--realce);
+}
+.mapa .ponto {
+  cursor: pointer;
+}
+.mapa .ponto .alvo {
+  fill: transparent;
+}
+.mapa .ponto circle:not(.alvo) {
+  fill: var(--tinta);
+  stroke: var(--fundo);
+  stroke-width: 1.5;
+}
+.mapa .ponto rect {
+  fill: var(--p1);
+  stroke: var(--fundo);
+  stroke-width: 1.5;
+}
+.mapa .ponto:hover circle:not(.alvo),
+.mapa .ponto:hover rect {
+  stroke: var(--marca);
+  stroke-width: 2.5;
+}
+.mapa figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--e1) var(--e4);
+  margin-top: var(--e2);
+  font-size: 0.85rem;
+  color: var(--meta);
+}
+.mapa figcaption .chave-kev::before {
+  background: var(--p1);
+}
+.mapa figcaption .chave-cve::before {
+  border-radius: 50%;
+}
+
+/* --- Achados: lista e análise lado a lado ------------------------------------------------------- */
+
+.conteudo:has(.mestre.aberto) {
+  max-width: 1720px;
+}
+.mestre.aberto {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(25rem, 31rem);
+  gap: var(--e4);
+  align-items: start;
+}
+.mestre .bloco + .bloco {
+  margin-top: 0;
+}
+.t-achados tr.aberta {
+  box-shadow: inset 3px 0 0 var(--marca);
+}
+.painel-achado {
+  position: sticky;
+  top: var(--e4);
+  max-height: calc(100vh - 2 * var(--e4));
+  overflow-y: auto;
+}
+.painel-nav {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: var(--e4);
+  align-items: center;
+  padding: var(--e2) var(--e4);
+  background: var(--realce);
+  border-bottom: 1px solid var(--linha);
+}
+.painel-topo {
+  padding: var(--e4);
+  border-bottom: 1px solid var(--linha-clara);
+}
+.painel-topo h2 {
+  margin: var(--e2) 0 2px;
+  font-size: 1.3rem;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.painel-topo h2:focus {
+  outline: none;
+}
+.painel-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--e2);
+  margin: var(--e4) 0 0;
+}
+.painel-topo .discreto {
+  margin-top: var(--e2);
+}
+.painel-parte {
+  padding: var(--e4);
+}
+.painel-parte + .painel-parte {
+  border-top: 1px solid var(--linha-clara);
+}
+.painel-parte h3 {
+  margin-bottom: var(--e3);
+  font-size: 0.93rem;
+}
+.painel-parte > p + p {
+  margin-top: var(--e2);
+}
+.painel-parte .a-carregar {
+  padding: 0;
+}
+.painel-parte blockquote {
+  margin: 0 0 var(--e2);
+  color: var(--tinta);
+}
+.escada {
+  margin: 0 0 var(--e3);
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--linha);
+}
+.escada li {
+  display: grid;
+  grid-template-columns: 3.2rem 5rem minmax(0, 1fr);
+  gap: var(--e2);
+  align-items: baseline;
+  padding: var(--e2) var(--e3);
+  color: var(--meta);
+}
+.escada li + li {
+  border-top: 1px solid var(--linha-clara);
+}
+.escada .sinal {
+  font-weight: 500;
+}
+.escada .regra {
+  font-size: 0.86rem;
+}
+.escada .decide {
+  background: var(--marca-suave);
+  color: var(--tinta);
+}
+.escada .decide .valor {
+  font-weight: 600;
+}
+.ficha {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--e3) var(--e4);
+  margin: 0;
+}
+.ficha dt {
+  font-size: 0.82rem;
+  color: var(--meta);
+}
+.ficha dd {
+  margin: 2px 0 0;
+  color: var(--tinta);
+}
+.ficha dd.atraso {
+  color: var(--p1-texto);
+  font-weight: 500;
+}
+.fontes {
+  display: flex;
+  gap: var(--e4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* --- Conformidade: dois referenciais, lidos como um registo ------------------------------------- */
+
+.referenciais {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--e6);
+  align-items: start;
+}
+.referenciais > section > header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--e3);
+  align-items: baseline;
+  padding-bottom: var(--e2);
+  border-bottom: 2px solid var(--tinta);
+}
+.referenciais h2 {
+  font-size: 1.15rem;
+}
+.referenciais header p {
+  color: var(--meta);
+}
+.nota-metodo {
+  grid-column: 1 / -1;
+  max-width: 82ch;
+}
+.t-controlos th,
+.t-controlos td {
+  padding-left: 0;
+  background: transparent;
+}
+.t-controlos .tema th {
+  position: static;
+  padding-top: var(--e4);
+  font-weight: 600;
+  color: var(--tinta);
+}
+.t-controlos tbody tr:last-child td {
+  border-bottom: 1px solid var(--linha-clara);
+}
+.controlo {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr);
+}
+.controlo .codigo {
+  font-weight: 500;
+  color: var(--tinta);
+}
+.medidas {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.medidas li {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) 10rem;
+  gap: var(--e3);
+  padding: 11px 0;
+  border-bottom: 1px solid var(--linha-clara);
+}
+.medidas .alinea {
+  font-weight: 500;
+}
+.medidas .resultado {
+  color: var(--meta);
+  font-size: 0.9rem;
+}
+.medidas .em-causa .medida,
+.medidas .em-causa .resultado,
+.medidas .em-causa .alinea {
+  color: var(--tinta);
+}
+.medidas .fora {
+  color: var(--meta);
+}
+
+/* --- Ativos ------------------------------------------------------------------------------------ */
+
+.t-ativos td.barras-celula {
+  width: 22%;
+}
+.t-ativos tr.sereno .linha-ident {
+  color: var(--meta);
+}
+.criticidade-alta {
+  font-weight: 600;
+  color: var(--tinta);
+}
+
+/* --- Alertas: quem é avisado em cada prioridade --------------------------------------------------- */
+
+.encaminhamento {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0 0 var(--e5);
+  border-block: 1px solid var(--linha);
+}
+.encaminhamento > div {
+  padding: var(--e4) var(--e4) var(--e4) 0;
+}
+.encaminhamento > div + div {
+  padding-left: var(--e4);
+  border-left: 1px solid var(--linha);
+}
+.encaminhamento .nome {
+  color: var(--meta);
+}
+.encaminhamento dd {
+  margin: var(--e2) 0 0;
+}
+.encaminhamento dd strong {
+  font-size: 1.3rem;
+  font-weight: 500;
+}
+.encaminhamento .sub {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--meta);
+}
+.encaminhamento .ninguem dd {
+  color: var(--meta);
+}
+
+@media (max-width: 1180px) {
+  /* Sem largura para dois painéis, a análise ocupa o lugar da lista até ser fechada. */
+  .mestre.aberto {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mestre.aberto .mestre-lista {
+    display: none;
+  }
+  .painel-achado {
+    position: static;
+    max-height: none;
+  }
+}
+@media (max-width: 1000px) {
+  .grelha-visao.inversa,
+  .referenciais,
+  .postura {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .postura-distribuicao {
+    padding-top: 0;
+  }
+}
+@media (max-width: 700px) {
+  .factos,
+  .encaminhamento {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .encaminhamento > div:nth-child(3) {
+    padding-left: 0;
+    border-left: 0;
+  }
+  .encaminhamento > div:nth-child(n + 3) {
+    border-top: 1px solid var(--linha);
+  }
+  .postura-frase {
+    font-size: 1.3rem;
+  }
+  .dominio {
+    padding: var(--e4);
+  }
+  .medidas li {
+    grid-template-columns: 1.6rem minmax(0, 1fr);
+  }
+  .medidas .resultado {
+    grid-column: 2;
+  }
+  .t-scans > tbody > tr:not(.detalhe) > td:nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+  .t-ativos > tbody > tr > td:nth-child(2) {
+    grid-column: 2 / 4;
+  }
+  .t-ativos > tbody > tr > td:nth-child(3) {
+    display: none;
+  }
+  .t-ativos > tbody > tr > td.acoes {
+    text-align: right;
+  }
+  .escada li {
+    grid-template-columns: 3rem minmax(0, 1fr);
+  }
+  .escada .regra {
+    grid-column: 1 / -1;
+  }
+}
+@media (forced-colors: active) {
+  .evolucao svg,
+  .mapa svg,
+  .passos-scan li {
+    forced-color-adjust: none;
+  }
+}
+
+/* Tabela das alterações: vive dentro de uma linha do histórico e tem de caber nela. */
+.alteracoes td,
+.alteracoes td .mono,
+.alteracoes td button.texto {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.comandos th,
+.comandos td {
+  padding-inline: var(--e2);
+}
+@media (max-width: 700px) {
+  .alteracoes table,
+  .alteracoes tbody {
+    display: block;
+  }
+  .alteracoes thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .alteracoes tbody tr {
+    display: grid;
+    grid-template-columns: 5.4rem 2.6rem minmax(0, 1fr);
+    gap: 0 var(--e2);
+    padding: var(--e2) var(--e3);
+    border-bottom: 1px solid var(--linha-clara);
+  }
+  .alteracoes tbody td {
+    padding: 0;
+    border: 0;
+  }
+  .alteracoes tbody td:last-child {
+    grid-column: 3;
+    color: var(--meta);
   }
 }

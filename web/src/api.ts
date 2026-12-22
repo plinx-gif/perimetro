@@ -164,6 +164,22 @@ export interface Finding {
   cvss?: number | null;
 }
 
+/** Detalhe de um achado: a linha da lista, quando foi visto e a correção pronta. */
+export interface FindingDetail extends Finding {
+  first_seen: string;
+  last_seen: string;
+  correcao: Correction | null;
+}
+
+/** Controlo posto em causa por achados em aberto (ADR 0037). Não é uma declaração de conformidade. */
+export interface Control {
+  referencial: string;
+  controlo: string;
+  titulo: string;
+  achados_abertos: number;
+  pior_prioridade: string;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -276,7 +292,7 @@ export const api = {
   retest: (org: string, finding: string) =>
     request<Scan>("POST", `/api/v1/orgs/${safeId(org)}/findings/${safeId(finding)}/retest`),
   finding: (org: string, finding: string) =>
-    request<Finding & { correcao: Correction | null }>(
+    request<FindingDetail>(
       "GET",
       `/api/v1/orgs/${safeId(org)}/findings/${safeId(finding)}`,
     ),
@@ -288,6 +304,7 @@ export const api = {
     }),
   revokeDecision: (org: string, finding: string) =>
     requestEmpty("DELETE", `/api/v1/orgs/${safeId(org)}/findings/${safeId(finding)}/decision`),
+  compliance: (org: string) => request<Control[]>("GET", `/api/v1/orgs/${safeId(org)}/compliance`),
   assets: (org: string) => request<Asset[]>("GET", `/api/v1/orgs/${safeId(org)}/assets`),
   putAssetContext: (org: string, hostname: string, criticidade: Criticality, dono: string) =>
     request<Asset>("PUT", `/api/v1/orgs/${safeId(org)}/assets/context`, {
