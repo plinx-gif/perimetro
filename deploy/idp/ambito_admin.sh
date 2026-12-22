@@ -24,12 +24,12 @@ limpar() {
 trap limpar EXIT
 
 # As opções de arranque são as de start.sh: com outras, o Keycloak refazia a imagem do
-# servidor que está a correr.
+# servidor que está a correr. Só a porta de gestão é outra, porque a 9000 está ocupada.
 /opt/keycloak/bin/kc.sh bootstrap-admin service --client-id "$TEMP" \
   --client-secret:env=TEMP_SECRET \
   --db=postgres --db-url-host=idp-db --db-url-database=keycloak --db-username=keycloak \
   --http-relative-path=/idp --http-management-relative-path=/ \
-  --health-enabled=true --metrics-enabled=false
+  --health-enabled=true --metrics-enabled=false --http-management-port=9001
 "$K" config credentials --config "$CFG" --server http://127.0.0.1:8080/idp --realm master \
   --client "$TEMP" --secret "$TEMP_SECRET"
 id_de() { "$K" get "$1" --config "$CFG" -r "$2" -q "$3" --fields id --format csv --noquotes; }
