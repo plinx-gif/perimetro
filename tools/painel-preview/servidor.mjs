@@ -109,10 +109,24 @@ const RECIPES = {
     { plataforma: "geral", texto: "1. Confirme a versão instalada e a versão corrigida no aviso do fabricante.\n2. Atualize primeiro num ambiente de teste.\n3. Peça um re-teste no Perímetro para fechar o achado.", comando: false },
   ] },
 };
+// Provas fictícias, com a forma que a API devolve (valores sensíveis já mascarados).
+function evidence(f) {
+  const at = `https://${f.hostname}${f.port && f.port !== 443 ? `:${f.port}` : ""}`;
+  if (f.rule === "git-config") {
+    return [["Teste", "Git Config - Detect"], ["Template do nuclei", "git-config"], ["Gravidade no template", "medium"],
+      ["Endereço testado", `${at}/.git/config`], ["Extraído (mascarado)", "http… (54 car.)", "depl… (31 car.)"], ["Etiquetas", "config", "git", "exposure"]];
+  }
+  if (f.cve) {
+    return [["Teste", `${f.cve} - Detect`], ["Template do nuclei", f.cve], ["Endereço testado", `${at}/`], ["Etiquetas", "cve", "kev"]];
+  }
+  return [["Verificação", f.rule], ["Observado", "o cabeçalho ou parâmetro esperado não foi encontrado na resposta"]];
+}
+const hasEvidence = (f) => f.port !== null && f.confidence === "validado";
+
 function detail(path) {
   const found = findings(volume).find((f) => path.endsWith(`/findings/${f.id}`));
   if (!found) return null;
-  return { ...found, first_seen: found.aberto_desde, last_seen: iso(NOW - 3 * 3_600_000), correcao: RECIPES[found.rule ?? "cve"] ?? null };
+  return { ...found, first_seen: found.aberto_desde, last_seen: iso(NOW - 3 * 3_600_000), correcao: RECIPES[found.rule ?? "cve"] ?? null, tem_prova: hasEvidence(found) };
 }
 
 const compliance = (volume) => findings(volume).length === 0 ? [] : [
@@ -165,6 +179,14 @@ createServer(async (req, res) => {
   if (route) {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(route(volume)));
+    return;
+  }
+  if (req.method === "POST" && url.pathname.endsWith("/evidence")) {
+    const f = detail(url.pathname.slice(0, -"/evidence".length));
+    res.writeHead(f?.tem_prova ? 200 : 409, { "content-type": "application/json" });
+    res.end(JSON.stringify(f?.tem_prova
+      ? { campos: evidence(f).map(([nome, ...valores]) => ({ nome, valores })) }
+      : { detail: "este achado não tem prova guardada (apagada ao fim de 90 dias)" }));
     return;
   }
   const found = detail(url.pathname);

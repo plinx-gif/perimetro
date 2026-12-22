@@ -155,6 +155,16 @@ Com mais do que uma réplica do mesmo papel, dar a cada uma o seu `PERIMETRO_CON
 Automática, de hora a hora, no orquestrador: provas de achados não vistos há 90 dias e
 entregas de alertas terminadas há 90 dias. Nada a fazer.
 
+## Provas no painel
+
+"Abrir prova" pede ao processador que decifre a prova daquele achado (ADR 0053). Se o painel
+responder que a prova não pôde ser aberta, o processador está parado, ou o KMS ou a chave em
+rotação não respondem: `docker compose logs processor`. Cada organização abre até 60 provas
+por hora.
+
+Quem abriu o quê fica em `perimetro.audit_log`: `finding.prova_pedida` (escrito pela API, com
+o IP), `finding.prova_aberta` e `finding.prova_recusada` (escritos pelo processador).
+
 ## Verificar uma versão
 
 Cada versão no GHCR está assinada pelo digest e leva o SBOM CycloneDX como atestado.

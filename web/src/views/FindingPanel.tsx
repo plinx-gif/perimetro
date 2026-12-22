@@ -4,6 +4,7 @@ import { api, type DecisionKind, type Finding, type Organization } from "../api"
 import { findingTitle, ruleText } from "../regras";
 import { Loading, Prio, decimal, longDay, where } from "../ui";
 import { Correcao, DecisionForm, ESTADO, RESULTADO, contexto, isOpen, prazoTexto } from "./findingParts";
+import { Prova } from "./Prova";
 import { useLoad } from "./useLoad";
 
 // Os limites do motor de priorização (intel/scoring.py), só para explicar o resultado.
@@ -238,6 +239,10 @@ export function FindingPanel(props: Props) {
           )}
         </dl>
       </section>
+
+      {seen?.tem_prova !== undefined && (
+        <Prova key={finding.id} org={org} finding={seen} onUnauthorized={onUnauthorized} />
+      )}
 
       <section className="painel-parte" aria-labelledby="painel-correcao">
         <h3 id="painel-correcao">Como corrigir</h3>

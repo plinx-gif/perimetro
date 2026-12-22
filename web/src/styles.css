@@ -2165,6 +2165,25 @@ button.abrir:hover {
   color: var(--p1-texto);
   font-weight: 500;
 }
+.prova {
+  margin: 0 0 var(--e3);
+  border: 1px solid var(--linha);
+}
+.prova > div {
+  padding: var(--e2) var(--e3);
+}
+.prova > div + div {
+  border-top: 1px solid var(--linha-clara);
+}
+.prova dt {
+  font-size: 0.82rem;
+  color: var(--meta);
+}
+.prova dd {
+  margin: 2px 0 0;
+  color: var(--tinta);
+  overflow-wrap: anywhere;
+}
 .fontes {
   display: flex;
   gap: var(--e4);

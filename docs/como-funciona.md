@@ -62,7 +62,8 @@ princípio de que alguma peça pode ser comprometida e limita o estrago:
 - Cada organização só vê os seus dados. O PostgreSQL aplica Row Level Security forçada e
   as provas recolhidas são cifradas com uma chave por organização (AES-GCM). A chave
   que protege essas chaves pode ficar no OpenBao ou no Vault, sem nunca sair do KMS
-  (ADR 0041).
+  (ADR 0041). Só o processador a usa: quando um analista abre a prova de um achado, o
+  processador decifra-a e sela-a para esse pedido, e a abertura fica na auditoria (ADR 0053).
 - O login é feito por OIDC com MFA obrigatório. O browser nunca recebe tokens: o BFF
   guarda-os cifrados e o painel usa apenas um cookie de sessão `__Host-` com
   `SameSite=Strict`.

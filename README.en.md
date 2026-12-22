@@ -37,7 +37,7 @@ The interface, the reports and the documentation are in European Portuguese.
 - **Only scans what is yours.** No scan runs without a confirmed TXT record, and no scanner picks
   its own target.
 - **Your data stays with you.** It runs on your server. Evidence is encrypted with one key per
-  organisation and login requires MFA.
+  organisation, every time it is opened is audited, and login requires MFA.
 
 ## Try it in two minutes
 

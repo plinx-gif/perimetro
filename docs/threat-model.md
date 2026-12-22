@@ -61,6 +61,7 @@ flowchart LR
 | cosign (chave própria) | Que a imagem com aquele digest foi assinada por quem tem a chave do projeto, e que o SBOM atestado é o publicado | Que o código não tem vulnerabilidades; registo público de assinaturas (não há Rekor, por decisão) | Chave só nos segredos do GitHub, rotação documentada, keyless quando o repositório for público (ADR 0023) |
 | Fontes TrueType embutidas | Aspeto consistente do PDF em qualquer leitor | Que o leitor de PDF do cliente não tenha falhas no tratamento de fontes | Ficheiros oficiais com SHA-256 fixado, nunca fontes vindas de dados (ADR 0022) |
 | AES-256-GCM por tenant | Provas ilegíveis num dump ou backup sem a KEK; ciphertext preso à linha e ao tenant | Confidencialidade com a KEK e a BD comprometidas em conjunto; metadados em claro | KEK fora da BD, anfitrião endurecido (ADR 0008) |
+| Provas seladas por pedido | Que a API mostra uma prova sem ter a KEK, e que um dump da BD não abre o que foi pedido | Uma API comprometida: pode pedir provas em nome de um analista, uma a uma | 60 aberturas por hora e por organização, contadas na BD, papel confirmado no processador e auditoria escrita por ele (ADR 0053) |
 
 ## Testes de segurança por fase
 

@@ -364,6 +364,19 @@ def main() -> int:
         any(f["rule"] == "git-config" and f["tier"] == "P1" for f in findings),
         "/.git/config exposto encontrado como P1",
     )
+    # Prova aberta a pedido (ADR 0053): API sem KEK, processador real, valores mascarados.
+    git = next((f for f in findings if f["rule"] == "git-config"), None)
+    if git is not None:
+        url = f"/v1/orgs/{org}/findings/{git['id']}/evidence"
+        proof = c.post(url, headers=auth("admin-a"))
+        fields = {x["nome"]: x["valores"] for x in proof.json().get("campos", [])}
+        check(
+            proof.status_code == 200
+            and any("/.git/config" in v for v in fields.get("Endereço testado", [])),
+            f"prova do git-config aberta pelo processador ({proof.status_code} {sorted(fields)})",
+        )
+        foreign = c.post(url, headers=auth("admin-b")).status_code
+        check(foreign == 404, f"prova recusada a outra organização ({foreign})")
     web = {f["rule"]: f["tier"] for f in findings}
     expected_web = {
         "tls-certificado-autoassinado": "P3",

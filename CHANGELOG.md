@@ -3,11 +3,13 @@
 Resumo por versão. As notas completas, com os passos de atualização, estão em
 [docs/releases](docs/releases). O projeto segue o [SemVer](https://semver.org/spec/v2.0.0.html).
 
-## Por publicar
+## [1.5.0](docs/releases/v1.5.0.md) (dezembro de 2026)
 
 - Painel e relatórios redesenhados: visão geral com evolução e mapa de EPSS por CVSS, análise do
   achado ao lado da lista, página de conformidade, endereço próprio para cada página e achado
   (ADR 0051 e 0052).
+- Prova técnica de cada achado no painel, aberta a pedido por analistas e administradores, com
+  registo na auditoria e sem dar a chave das provas à API (ADR 0053).
 - Relatório da superfície de ataque em PDF.
 - `kev`, `epss` e `cvss` na lista de achados da API.
 - README, documentação e guias de contribuição reorganizados; painel de demonstração com

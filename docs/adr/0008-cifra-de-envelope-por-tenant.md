@@ -1,6 +1,6 @@
 # ADR 0008: Cifra de envelope por tenant para as provas dos achados
 
-- Estado: Aceite (14/12/2026)
+- Estado: Aceite (14/12/2026). A forma de mostrar uma prova no painel está na ADR 0053.
 
 ## Contexto
 A revisão red team apontou que a base de dados de uma plataforma EASM é, em si, uma
