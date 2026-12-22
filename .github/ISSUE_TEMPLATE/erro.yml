@@ -1,0 +1,41 @@
+name: Erro
+description: Alguma coisa não funciona como devia
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Se encontrou uma vulnerabilidade, **não a descreva aqui**: use [Report a vulnerability](https://github.com/plinx-gif/perimetro/security/advisories/new).
+        Retire nomes, IP e segredos reais dos registos antes de os colar.
+  - type: textarea
+    id: descricao
+    attributes:
+      label: O que aconteceu e o que esperava
+    validations:
+      required: true
+  - type: textarea
+    id: passos
+    attributes:
+      label: Passos para reproduzir
+      placeholder: |
+        1. Abrir Scans
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: versao
+    attributes:
+      label: Versão ou commit
+      placeholder: v1.4.0
+    validations:
+      required: true
+  - type: textarea
+    id: ambiente
+    attributes:
+      label: Ambiente
+      description: Sistema, versão do Docker, instalador ou instalação manual, IdP.
+  - type: textarea
+    id: registos
+    attributes:
+      label: Registos
+      render: text

@@ -3,7 +3,7 @@
 - Estado: Aceite (17/12/2026).
 
 ## Contexto
-A revisão externa (docs/revisao-externa-v1.4.md) notou que uma PME sem equipa de
+A revisão externa (docs/projeto/revisao-externa-v1.4.md) notou que uma PME sem equipa de
 segurança lê "HSTS em falta" ou "DMARC sem proteção" e não sabe o que fazer a seguir. O
 resumo mensal (ADR 0039) diz o que está em aberto, mas não por onde começar, e um mês é
 tempo demais para um P1 ou P2.
