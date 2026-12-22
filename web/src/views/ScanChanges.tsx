@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 
 import { api, type Change } from "../api";
-import { Prio } from "../ui";
+import { Prio, TableScroll } from "../ui";
 import { useLoad } from "./useLoad";
 
 interface Props {
@@ -44,28 +44,30 @@ export function ScanChanges({ org, scan, onUnauthorized }: Props) {
       {changes.data.changes.length === 0 ? (
         <p className="discreto">Nada mudou em relação ao scan anterior.</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Alteração</th>
-              <th>Prioridade</th>
-              <th>Achado</th>
-              <th>Ativo</th>
-            </tr>
-          </thead>
-          <tbody>
-            {changes.data.changes.map((c) => (
-              <tr key={`${c.kind}-${c.finding_id}`}>
-                <td className={c.kind === "corrigido" ? "verificado" : undefined}>{KIND[c.kind]}</td>
-                <td>
-                  <Prio tier={c.tier} />
-                </td>
-                <td className="linha-ident">{c.cve ?? c.rule ?? "—"}</td>
-                <td className="mono">{c.port === null ? c.hostname : `${c.hostname}:${String(c.port)}`}</td>
+        <TableScroll label="Alterações do scan">
+          <table>
+            <thead>
+              <tr>
+                <th>Alteração</th>
+                <th>Prioridade</th>
+                <th>Achado</th>
+                <th>Ativo</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {changes.data.changes.map((c) => (
+                <tr key={`${c.kind}-${c.finding_id}`}>
+                  <td className={c.kind === "corrigido" ? "verificado" : undefined}>{KIND[c.kind]}</td>
+                  <td>
+                    <Prio tier={c.tier} />
+                  </td>
+                  <td className="linha-ident">{c.cve ?? c.rule ?? "—"}</td>
+                  <td className="mono">{c.port === null ? c.hostname : `${c.hostname}:${String(c.port)}`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableScroll>
       )}
     </section>
   );

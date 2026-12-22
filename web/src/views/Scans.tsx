@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useState, type SyntheticEvent } from "react";
 
 import { api, parseHostnames, type Frequency, type Organization, type ScanStep } from "../api";
-import { Block, Loading, Notice, PageHeader, dayTime, plural } from "../ui";
+import { TableScroll, Block, Loading, Notice, PageHeader, dayTime, plural } from "../ui";
 import { ScanChanges } from "./ScanChanges";
 import { errorMessage, useLoad } from "./useLoad";
 
@@ -94,8 +94,8 @@ export function Scans({ org, onUnauthorized }: Props) {
           {scans.data === null && !scans.error ? (
             <Loading what="os scans" />
           ) : (
-            <div className="tabela">
-              <table>
+            <TableScroll label="Tabela de scans">
+              <table className="t-scans">
                 <thead>
                   <tr>
                     <th>Domínio e nomes</th>
@@ -165,7 +165,7 @@ export function Scans({ org, onUnauthorized }: Props) {
                   )}
                 </tbody>
               </table>
-            </div>
+            </TableScroll>
           )}
         </Block>
 
@@ -225,7 +225,7 @@ export function Scans({ org, onUnauthorized }: Props) {
           )}
           <Block title="Agendados">
             {schedules.error && <div className="bloco-corpo erro" role="alert">{schedules.error}</div>}
-            <div className="tabela">
+            <TableScroll label="Scans agendados">
               <table>
                 <thead>
                   <tr>
@@ -278,7 +278,7 @@ export function Scans({ org, onUnauthorized }: Props) {
                   )}
                 </tbody>
               </table>
-            </div>
+            </TableScroll>
           </Block>
         </div>
       </div>

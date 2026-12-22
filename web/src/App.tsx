@@ -56,7 +56,7 @@ type State =
 function SignIn({ loginError }: { loginError: LoginError }) {
   return (
     <div className="entrada">
-      <div className="entrada-marca">
+      <header className="entrada-marca">
         <Marca />
         <h1>O que a internet vê da sua organização</h1>
         <dl className="pilares">
@@ -73,7 +73,7 @@ function SignIn({ loginError }: { loginError: LoginError }) {
             <dd>Cada achado traz o prazo, a evidência e a configuração a aplicar.</dd>
           </div>
         </dl>
-      </div>
+      </header>
       <main className="entrada-form">
         <div>
           <h2>Entrar no Perímetro</h2>

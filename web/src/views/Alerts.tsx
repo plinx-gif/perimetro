@@ -1,7 +1,7 @@
 import { useCallback, useState, type SyntheticEvent } from "react";
 
 import { api, type AlertKind, type Organization, type Tier } from "../api";
-import { Block, CopyButton, Loading, Notice, PageHeader } from "../ui";
+import { TableScroll, Block, CopyButton, Loading, Notice, PageHeader } from "../ui";
 import { errorMessage, useLoad } from "./useLoad";
 
 interface Props {
@@ -90,8 +90,8 @@ export function Alerts({ org, onUnauthorized }: Props) {
           {data === null && !error ? (
             <Loading what="os canais" />
           ) : (
-            <div className="tabela">
-              <table>
+            <TableScroll label="Canais de alerta">
+              <table className="t-canais">
                 <thead>
                   <tr>
                     <th>Destino</th>
@@ -132,7 +132,7 @@ export function Alerts({ org, onUnauthorized }: Props) {
                   )}
                 </tbody>
               </table>
-            </div>
+            </TableScroll>
           )}
         </Block>
         <div className="comandos">

@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 
 import { ApiError, api, exportUrls, type Asset, type Criticality, type Organization } from "../api";
-import { Loading, Meter, Notice, PageHeader, Prio, TIERS } from "../ui";
+import { TableScroll, Loading, Meter, Notice, PageHeader, Prio, TIERS } from "../ui";
 import { errorMessage, useLoad } from "./useLoad";
 
 const CRITICIDADES: { id: Criticality; nome: string }[] = [
@@ -199,8 +199,8 @@ export function Ativos({ org, onUnauthorized }: Props) {
         {data === null && !error ? (
           <Loading what="o inventário" />
         ) : (
-          <div className="tabela">
-            <table>
+          <TableScroll label="Inventário de ativos">
+            <table className="t-ativos">
               <thead>
                 <tr>
                   <th>Nome</th>
@@ -229,7 +229,7 @@ export function Ativos({ org, onUnauthorized }: Props) {
                 )}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         )}
       </div>
     </section>

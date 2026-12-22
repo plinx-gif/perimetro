@@ -41,6 +41,16 @@ export function PageHeader({
   );
 }
 
+/** Tabela que desliza na horizontal dentro do bloco, em vez de alargar a página. */
+export function TableScroll({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    // Em ecrãs estreitos a tabela desliza dentro do bloco: tem de receber foco para o teclado a deslizar.
+    <div className="tabela" role="region" aria-label={label} tabIndex={0}>
+      {children}
+    </div>
+  );
+}
+
 /** Bloco de dados com título; o corpo decide o próprio espaçamento. */
 export function Block({
   title,

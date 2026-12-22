@@ -10,7 +10,7 @@ import {
   type Organization,
   type Retest,
 } from "../api";
-import { CopyButton, DistBar, Loading, Notice, PageHeader, Prio, TIERS, decimal, plural } from "../ui";
+import { TableScroll, CopyButton, DistBar, Loading, Notice, PageHeader, Prio, TIERS, decimal, plural } from "../ui";
 import { errorMessage, useLoad } from "./useLoad";
 
 const ABERTOS = new Set(["aberto", "reaberto"]);
@@ -436,8 +436,8 @@ export function Findings({ org, onUnauthorized }: Props) {
         {data === null && !error ? (
           <Loading what="os achados" />
         ) : (
-          <div className="tabela">
-            <table>
+          <TableScroll label="Lista de achados">
+            <table className="t-achados">
               <thead>
                 <tr>
                   <th>Prioridade</th>
@@ -571,7 +571,7 @@ export function Findings({ org, onUnauthorized }: Props) {
                 )}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         )}
       </div>
     </section>

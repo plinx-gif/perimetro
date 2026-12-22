@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 
 import { api, exportUrls, type Asset, type Finding, type Organization } from "../api";
 import {
-  Block,
+  TableScroll, Block,
   DistBar,
   Loading,
   Meter,
@@ -145,8 +145,8 @@ function ExposedAssets({ assets }: { assets: Asset[] }) {
   }
   const max = Math.max(...ranked.map((a) => a.achados_abertos));
   return (
-    <div className="tabela">
-      <table>
+    <TableScroll label="Ativos mais expostos">
+      <table className="t-expostos">
         <thead>
           <tr>
             <th>Nome</th>
@@ -178,7 +178,7 @@ function ExposedAssets({ assets }: { assets: Asset[] }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }
 
