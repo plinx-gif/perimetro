@@ -2,7 +2,7 @@
 
 Passo a passo para preparar um Linux Mint acabado de instalar e correr o laboratório do
 Perímetro e o Shannon sem expor nada à rede e sem o código sair da máquina. Depois deste
-guia segue-se o `docs/shannon.md`.
+guia segue-se o `docs/agentes/shannon.md`.
 
 Testado com Linux Mint 22.x (base Ubuntu 24.04 "noble"), x86_64, GPU NVIDIA.
 
@@ -178,11 +178,11 @@ Se aparecer algo inesperado, pára aqui e manda-me a linha.
 
 ## 9. Shannon
 
-Segue o `docs/shannon.md` a partir da secção 1 (Ollama). O passo 4 desse guia já inclui
+Segue o `docs/agentes/shannon.md` a partir da secção 1 (Ollama). O passo 4 desse guia já inclui
 o `pentest.sh up`; como já o correste aqui, podes saltar essa linha.
 
 Para o ARTEX (black-box, não lê o código), configura o Ollama da mesma forma (secção 1
-do `docs/shannon.md`) e segue o `docs/artex.md`. Podes usar um, o outro ou os dois.
+do `docs/agentes/shannon.md`) e segue o `docs/agentes/artex.md`. Podes usar um, o outro ou os dois.
 
 Depois de configurares o Ollama, confirma que só escuta no endereço interno do Docker:
 

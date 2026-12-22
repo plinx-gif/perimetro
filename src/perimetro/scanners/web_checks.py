@@ -18,6 +18,7 @@ from perimetro.intel.scoring import NonCveRule
 from perimetro.scanners.jsonl_parsers import HttpObservation
 
 EXPIRY_WARNING = timedelta(days=30)
+EXPIRY_URGENT = timedelta(days=7)
 OLD_TLS = frozenset({"ssl30", "tls10", "tls11"})
 MIN_HSTS_SECONDS = 15_552_000  # 180 dias (recomendação habitual: 1 ano)
 _MAX_AGE_RE = re.compile(r"(?:^|;)\s*max-age\s*=\s*\"?(\d{1,12})\"?\s*(?:;|$)", re.IGNORECASE)
@@ -71,7 +72,10 @@ def evaluate(obs: HttpObservation, hostname: str, now: datetime) -> list[WebIssu
                 WebIssue(
                     "tls-certificado-a-expirar",
                     "Certificado TLS a expirar",
-                    NonCveRule.INSECURE_CONFIG,
+                    # Aviso antecipado (ADR 0047): P3 a 30 dias, P2 na última semana.
+                    NonCveRule.CERT_EXPIRED
+                    if tls.not_after - now <= EXPIRY_URGENT
+                    else NonCveRule.INSECURE_CONFIG,
                     f"expira em {tls.not_after:%Y-%m-%d} ({days} dias)",
                 )
             )

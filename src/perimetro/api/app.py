@@ -58,6 +58,8 @@ from perimetro.reports.csv_export import render_csv
 from perimetro.reports.data import MAX_EXPORT_ROWS, Export, load_export
 from perimetro.reports.executive import load_executive, render_executive
 from perimetro.reports.pdf import MAX_PDF_ROWS, render_pdf
+from perimetro.reports.remediation import remedy_for
+from perimetro.reports.surface import load_surface, render_surface
 
 
 class Role(IntEnum):
@@ -157,6 +159,41 @@ class RetestOut(StrictModel):
     resultado: Literal["em_curso", "corrigido", "continua", "inconclusivo"]
 
 
+class DecisionOut(StrictModel):
+    tipo: str  # risco_aceite | falso_positivo
+    justificacao: str
+    decidido_por: str | None  # email de quem decidiu (administrador)
+    decidido_em: datetime.datetime
+    expira_em: datetime.datetime | None  # só no risco aceite
+
+
+class DecisionIn(StrictModel):
+    tipo: Literal["risco_aceite", "falso_positivo"]
+    justificacao: str = Field(min_length=10, max_length=2000)
+    # Obrigatória no risco aceite (no máximo 1 ano); proibida no falso positivo.
+    expira_em: datetime.date | None = None
+
+
+Criticality = Literal["baixa", "normal", "alta"]
+
+
+class AssetContextIn(StrictModel):
+    hostname: str = Field(min_length=1, max_length=253)
+    criticidade: Criticality
+    dono: str = Field(default="", max_length=200)
+
+
+class AssetOut(StrictModel):
+    hostname: str
+    criticidade: str
+    dono: str
+    achados_abertos: int
+    pior_prioridade: str | None
+
+
+MAX_RISK_ACCEPTANCE_DAYS = 365
+
+
 class FindingOut(StrictModel):
     id: uuid.UUID
     cve: str | None
@@ -173,11 +210,34 @@ class FindingOut(StrictModel):
     prazo: datetime.datetime | None
     prazo_ultrapassado: bool
     reteste: RetestOut | None = None
+    # Contexto do ativo (ADR 0045): "tier" já o inclui; "tier_base" é a do motor.
+    tier_base: str
+    criticidade: str
+    dono: str
+    decisao: DecisionOut | None = None
+    # Sinais que explicam a prioridade (ADR 0051), só de leitura.
+    kev: bool
+    epss: float | None  # probabilidade de exploração, 0 a 1
+    cvss: float | None  # gravidade, 0 a 10
+
+
+class RecipeOut(StrictModel):
+    plataforma: str  # caddy | nginx | apache | dns | geral
+    texto: str
+    comando: bool  # linha de comandos (certbot...), não configuração
+
+
+class CorrectionOut(StrictModel):
+    titulo: str
+    receitas: list[RecipeOut]
+    nota: str
 
 
 class FindingDetailOut(FindingOut):
     first_seen: datetime.datetime
     last_seen: datetime.datetime
+    # Como corrigir (ADR 0046); None quando não há receita para a regra.
+    correcao: CorrectionOut | None = None
 
 
 class ControlOut(StrictModel):
@@ -480,12 +540,14 @@ def _enqueue_scan(  # noqa: PLR0913, PLR0917 - os campos do pedido e da auditori
 # fixo de propósito: nenhuma consulta é montada a partir de pedaços.
 _FINDINGS_LIST = """
 SELECT f.id, f.cve, f.rule, f.tier, f.score, f.confidence, f.status, f.first_seen,
-       f.last_seen, s.port, coalesce(a.hostname, f.hostname, d.name) AS hostname,
+       f.last_seen, f.kev_version, f.epss, f.cvss, s.port,
+       coalesce(a.hostname, f.hostname, d.name) AS hostname,
        coalesce(a.domain_id, f.domain_id) AS domain_id, d.name AS domain, d.status AS dstatus,
        op.aberto_desde,
        CASE WHEN f.status IN ('aberto', 'reaberto')
             THEN op.aberto_desde + perimetro.tier_deadline(f.tier) END AS prazo,
-       rt.*
+       f.tier_base, coalesce(ac.criticality, 'normal') AS criticidade,
+       coalesce(ac.owner, '') AS dono, rt.*, dc.*
 FROM perimetro.findings f
 LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
 LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
@@ -502,6 +564,15 @@ LEFT JOIN LATERAL (
     FROM perimetro.scan_jobs j WHERE j.org_id = f.org_id AND j.retest_of = f.id
     ORDER BY j.created_at DESC LIMIT 1
 ) rt ON true
+LEFT JOIN perimetro.asset_context ac
+  ON ac.org_id = f.org_id AND ac.hostname = coalesce(a.hostname, f.hostname, d.name)
+LEFT JOIN LATERAL (
+    SELECT x.kind AS dc_kind, x.justification AS dc_justification, x.decided_at AS dc_at,
+           x.expires_at AS dc_expires, u.email AS dc_by
+    FROM perimetro.finding_decisions x
+    LEFT JOIN perimetro.users u ON u.id = x.decided_by
+    WHERE x.org_id = f.org_id AND x.finding_id = f.id AND x.ended_at IS NULL
+) dc ON true
 ORDER BY f.tier, f.score DESC, f.id LIMIT %s
 """
 
@@ -528,19 +599,39 @@ def _finding_fields(
     fields = {k: v for k, v in row.items() if k in model.model_fields}
     due = row["prazo"]
     late = isinstance(due, datetime.datetime) and due < now
-    return {**fields, "prazo_ultrapassado": late, "reteste": _retest_out(row)}
+    return {
+        **fields,
+        "prazo_ultrapassado": late,
+        "kev": row["kev_version"] is not None,
+        "reteste": _retest_out(row),
+        "decisao": _decision_out(row),
+    }
+
+
+def _decision_out(row: dict[str, Any]) -> DecisionOut | None:
+    if row.get("dc_kind") is None:
+        return None
+    return DecisionOut(
+        tipo=str(row["dc_kind"]),
+        justificacao=str(row["dc_justification"]),
+        decidido_por=None if row["dc_by"] is None else str(row["dc_by"]),
+        decidido_em=row["dc_at"],
+        expira_em=row["dc_expires"],
+    )
 
 
 # Nome e domínio de um achado: o do ativo (achado de serviço) ou o do próprio achado
 # (achado de domínio, ADR 0034).
 _FINDING_SUBJECT = """
 SELECT f.id, f.cve, f.rule, f.tier, f.score, f.confidence, f.status, f.first_seen,
-       f.last_seen, s.port, coalesce(a.hostname, f.hostname, d.name) AS hostname,
+       f.last_seen, f.kev_version, f.epss, f.cvss, s.port,
+       coalesce(a.hostname, f.hostname, d.name) AS hostname,
        coalesce(a.domain_id, f.domain_id) AS domain_id, d.name AS domain, d.status AS dstatus,
        op.aberto_desde,
        CASE WHEN f.status IN ('aberto', 'reaberto')
             THEN op.aberto_desde + perimetro.tier_deadline(f.tier) END AS prazo,
-       rt.*
+       f.tier_base, coalesce(ac.criticality, 'normal') AS criticidade,
+       coalesce(ac.owner, '') AS dono, rt.*, dc.*
 FROM perimetro.findings f
 LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
 LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
@@ -557,6 +648,15 @@ LEFT JOIN LATERAL (
     FROM perimetro.scan_jobs j WHERE j.org_id = f.org_id AND j.retest_of = f.id
     ORDER BY j.created_at DESC LIMIT 1
 ) rt ON true
+LEFT JOIN perimetro.asset_context ac
+  ON ac.org_id = f.org_id AND ac.hostname = coalesce(a.hostname, f.hostname, d.name)
+LEFT JOIN LATERAL (
+    SELECT x.kind AS dc_kind, x.justification AS dc_justification, x.decided_at AS dc_at,
+           x.expires_at AS dc_expires, u.email AS dc_by
+    FROM perimetro.finding_decisions x
+    LEFT JOIN perimetro.users u ON u.id = x.decided_by
+    WHERE x.org_id = f.org_id AND x.finding_id = f.id AND x.ended_at IS NULL
+) dc ON true
 WHERE f.id = %s
 """
 
@@ -572,6 +672,61 @@ def _retest_hostnames(row: dict[str, Any]) -> list[str]:
         except HTTPException:
             pass
     return [scope]
+
+
+# Nome de cada achado (o do ativo, o do achado de domínio ou o domínio): a mesma
+# expressão que o gatilho apply_asset_context usa (migração 0018).
+_RECOMPUTE_TIERS = """
+UPDATE perimetro.findings f SET tier = f.tier_base
+WHERE f.id IN (
+    SELECT g.id FROM perimetro.findings g
+    LEFT JOIN perimetro.services s ON s.org_id = g.org_id AND s.id = g.service_id
+    LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
+    LEFT JOIN perimetro.domains d ON d.org_id = g.org_id AND d.id = g.domain_id
+    WHERE coalesce(a.hostname, g.hostname, d.name) = %s)
+"""
+
+# Texto fixo repetido de propósito: nenhuma consulta é montada a partir de pedaços.
+_ASSETS_LIST = """
+WITH named AS (
+    SELECT coalesce(a.hostname, f.hostname, d.name) AS hostname, f.status, f.tier
+    FROM perimetro.findings f
+    LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
+    LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
+    LEFT JOIN perimetro.domains d ON d.org_id = f.org_id AND d.id = f.domain_id
+    UNION ALL SELECT hostname, NULL, NULL FROM perimetro.assets
+    UNION ALL SELECT hostname, NULL, NULL FROM perimetro.asset_context
+)
+SELECT n.hostname, coalesce(c.criticality, 'normal') AS criticidade,
+       coalesce(c.owner, '') AS dono,
+       count(*) FILTER (WHERE n.status IN ('aberto', 'reaberto')) AS achados_abertos,
+       min(n.tier) FILTER (WHERE n.status IN ('aberto', 'reaberto')) AS pior_prioridade
+FROM named n
+LEFT JOIN perimetro.asset_context c
+  ON c.org_id = perimetro.current_org() AND c.hostname = n.hostname
+GROUP BY n.hostname, c.criticality, c.owner
+ORDER BY 5 NULLS LAST, n.hostname LIMIT 1000
+"""
+_ASSET_ONE = """
+WITH named AS (
+    SELECT coalesce(a.hostname, f.hostname, d.name) AS hostname, f.status, f.tier
+    FROM perimetro.findings f
+    LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
+    LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
+    LEFT JOIN perimetro.domains d ON d.org_id = f.org_id AND d.id = f.domain_id
+    UNION ALL SELECT hostname, NULL, NULL FROM perimetro.assets
+    UNION ALL SELECT hostname, NULL, NULL FROM perimetro.asset_context
+)
+SELECT n.hostname, coalesce(c.criticality, 'normal') AS criticidade,
+       coalesce(c.owner, '') AS dono,
+       count(*) FILTER (WHERE n.status IN ('aberto', 'reaberto')) AS achados_abertos,
+       min(n.tier) FILTER (WHERE n.status IN ('aberto', 'reaberto')) AS pior_prioridade
+FROM named n
+LEFT JOIN perimetro.asset_context c
+  ON c.org_id = perimetro.current_org() AND c.hostname = n.hostname
+WHERE n.hostname = %s
+GROUP BY n.hostname, c.criticality, c.owner
+"""
 
 
 def _domain_out(row: dict[str, Any]) -> DomainOut:
@@ -961,8 +1116,30 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
             row = conn.execute(_FINDING_SUBJECT, (finding_id,)).fetchone()
             if row is None:
                 raise _NOT_FOUND
+        fix = remedy_for(
+            None if row["rule"] is None else str(row["rule"]),
+            None if row["cve"] is None else str(row["cve"]),
+            kev=row["kev_version"] is not None,
+            host=str(row["hostname"]),
+            dominio=str(row["domain"]),
+        )
+        correction = (
+            None
+            if fix is None
+            else CorrectionOut(
+                titulo=fix.titulo,
+                receitas=[
+                    RecipeOut(plataforma=r.plataforma, texto=r.texto, comando=r.comando)
+                    for r in fix.receitas
+                ],
+                nota=fix.nota,
+            )
+        )
         return FindingDetailOut.model_validate(
-            _finding_fields(FindingDetailOut, row, datetime.datetime.now(datetime.UTC))
+            {
+                **_finding_fields(FindingDetailOut, row, datetime.datetime.now(datetime.UTC)),
+                "correcao": correction,
+            }
         )
 
     @app.post(
@@ -998,6 +1175,145 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
                 status.HTTP_409_CONFLICT, "já existe um scan ativo para este domínio"
             ) from None
         return ScanOut.model_validate(job)
+
+    @app.post("/v1/orgs/{org_id}/findings/{finding_id}/decision", status_code=201)
+    def decide_finding(
+        org_id: OrgId,
+        finding_id: uuid.UUID,
+        body: DecisionIn,
+        actor: ActorDep,
+        request: Request,
+    ) -> DecisionOut:
+        """Risco aceite (com prazo) ou falso positivo, sempre com justificação. Só
+        administradores: quem decide fica registado como aprovador (ADR 0045)."""
+        today = datetime.datetime.now(datetime.UTC).date()
+        expires: datetime.datetime | None = None
+        if body.tipo == "risco_aceite":
+            if body.expira_em is None:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT, "o risco aceite precisa de prazo"
+                )
+            days = (body.expira_em - today).days
+            if not 0 < days <= MAX_RISK_ACCEPTANCE_DAYS:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    "o prazo tem de ser no futuro e no máximo a um ano",
+                )
+            expires = datetime.datetime.combine(body.expira_em, datetime.time(), datetime.UTC)
+        elif body.expira_em is not None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "o falso positivo não tem prazo"
+            )
+        try:
+            with org_transaction(_services(request), actor, org_id, Role.ADMIN) as conn:
+                found = conn.execute(
+                    "SELECT status FROM perimetro.findings WHERE id = %s FOR UPDATE",
+                    (finding_id,),
+                ).fetchone()
+                if found is None:
+                    raise _NOT_FOUND
+                if found["status"] not in ("aberto", "reaberto"):
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "só se decide sobre achados em aberto"
+                    )
+                row = conn.execute(
+                    "INSERT INTO perimetro.finding_decisions "
+                    "(org_id, finding_id, kind, justification, decided_by, expires_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s) RETURNING decided_at",
+                    (org_id, finding_id, body.tipo, body.justificacao, actor.user_id, expires),
+                ).fetchone()
+                conn.execute(
+                    "UPDATE perimetro.findings SET status = %s WHERE id = %s",
+                    (body.tipo, finding_id),
+                )
+                audit(
+                    conn,
+                    request,
+                    org_id,
+                    actor,
+                    f"finding.{body.tipo}",
+                    f"{finding_id} até {body.expira_em or '-'}",
+                )
+        except psycopg.errors.UniqueViolation:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "o achado já tem uma decisão em vigor"
+            ) from None
+        decided = None if row is None else row["decided_at"]
+        if not isinstance(decided, datetime.datetime):  # pragma: no cover - RETURNING
+            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "erro interno")
+        return DecisionOut(
+            tipo=body.tipo,
+            justificacao=body.justificacao,
+            decidido_por=actor.principal.email,
+            decidido_em=decided,
+            expira_em=expires,
+        )
+
+    @app.delete("/v1/orgs/{org_id}/findings/{finding_id}/decision", status_code=204)
+    def revoke_decision(
+        org_id: OrgId, finding_id: uuid.UUID, actor: ActorDep, request: Request
+    ) -> Response:
+        """Revoga a decisão em vigor: o achado volta a "aberto"."""
+        with org_transaction(_services(request), actor, org_id, Role.ADMIN) as conn:
+            ended = conn.execute(
+                "UPDATE perimetro.finding_decisions SET ended_at = now(), "
+                "ended_reason = 'revogada' WHERE finding_id = %s AND ended_at IS NULL "
+                "RETURNING kind",
+                (finding_id,),
+            ).fetchone()
+            if ended is None:
+                raise _NOT_FOUND
+            conn.execute(
+                "UPDATE perimetro.findings SET status = 'aberto' WHERE id = %s AND status = %s",
+                (finding_id, ended["kind"]),
+            )
+            audit(conn, request, org_id, actor, "finding.decisao_revogada", str(finding_id))
+        return Response(status_code=204)
+
+    @app.get("/v1/orgs/{org_id}/assets")
+    def list_assets(org_id: OrgId, actor: ActorDep, request: Request) -> list[AssetOut]:
+        """Nomes conhecidos (ativos e achados de domínio) com criticidade e dono."""
+        with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
+            rows = conn.execute(_ASSETS_LIST).fetchall()
+        return [AssetOut.model_validate(r) for r in rows]
+
+    @app.put("/v1/orgs/{org_id}/assets/context")
+    def put_asset_context(
+        org_id: OrgId, body: AssetContextIn, actor: ActorDep, request: Request
+    ) -> AssetOut:
+        """Criticidade e dono de um nome. Recalcula já a prioridade efetiva dos achados
+        desse nome (ADR 0045)."""
+        try:
+            name = normalize_hostname(body.hostname)
+        except InvalidDomainError:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "nome inválido") from None
+        owner = " ".join(body.dono.split())
+        with org_transaction(_services(request), actor, org_id, Role.ADMIN) as conn:
+            domains = conn.execute("SELECT name FROM perimetro.domains").fetchall()
+            if not any(is_within_scope(name, str(d["name"])) for d in domains):
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT, "nome fora dos domínios da organização"
+                )
+            conn.execute(
+                "INSERT INTO perimetro.asset_context "
+                "(org_id, hostname, criticality, owner, updated_by) VALUES (%s, %s, %s, %s, %s) "
+                "ON CONFLICT (org_id, hostname) DO UPDATE SET criticality = EXCLUDED.criticality, "
+                "owner = EXCLUDED.owner, updated_by = EXCLUDED.updated_by, updated_at = now()",
+                (org_id, name, body.criticidade, owner, actor.user_id),
+            )
+            conn.execute(_RECOMPUTE_TIERS, (name,))
+            audit(
+                conn,
+                request,
+                org_id,
+                actor,
+                "asset.contexto",
+                f"{name} {body.criticidade}",
+            )
+            row = conn.execute(_ASSET_ONE, (name,)).fetchone()
+        if row is None:  # pragma: no cover - acabou de ser gravado
+            raise _NOT_FOUND
+        return AssetOut.model_validate(row)
 
     @app.get("/v1/orgs/{org_id}/compliance")
     def compliance_summary(org_id: OrgId, actor: ActorDep, request: Request) -> list[ControlOut]:
@@ -1041,6 +1357,18 @@ def create_app(services: Services) -> FastAPI:  # noqa: PLR0915 - registo das ro
             export = load_export(conn, MAX_PDF_ROWS)
             audit(conn, request, org_id, actor, "export.pdf", f"{len(export.rows)} achados")
         return _download(render_pdf(export), "application/pdf", export, "pdf")
+
+    @app.get("/v1/orgs/{org_id}/report-superficie.pdf", response_class=PdfResponse)
+    def export_surface(org_id: OrgId, actor: ActorDep, request: Request) -> Response:
+        with org_transaction(_services(request), actor, org_id, Role.VIEWER) as conn:
+            report = load_surface(conn)
+            audit(conn, request, org_id, actor, "export.superficie", f"{len(report.rows)} linhas")
+        name = f"perimetro-superficie-{report.generated_at.strftime('%Y%m%d')}.pdf"
+        return Response(
+            content=render_surface(report),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
 
     @app.get("/v1/orgs/{org_id}/report-executivo.pdf", response_class=PdfResponse)
     def export_executive(org_id: OrgId, actor: ActorDep, request: Request) -> Response:

@@ -679,7 +679,7 @@ def test_exports_enforce_membership(
     api: tuple[TestClient, Database, FakeTxt], export_world: dict[str, Any]
 ) -> None:
     client = api[0]
-    for path in ("findings.csv", "report.pdf", "report-executivo.pdf"):
+    for path in ("findings.csv", "report.pdf", "report-executivo.pdf", "report-superficie.pdf"):
         url = f"/v1/orgs/{export_world['b']}/{path}"
         assert client.get(url).status_code == 401
         assert client.get(url, headers=_auth("viewer_a")).status_code == 404
@@ -950,6 +950,53 @@ def test_executive_report_is_tenant_scoped_and_audited(
             "SELECT target FROM perimetro.audit_log WHERE action = 'export.executivo'"
         ).fetchall()
     assert rows == [{"target": "1 em aberto"}]
+
+
+def test_surface_report_is_tenant_scoped_and_audited(
+    api: tuple[TestClient, Database, FakeTxt], export_world: dict[str, Any]
+) -> None:
+    client, db, _ = api
+    url = f"/v1/orgs/{export_world['a']}/report-superficie.pdf"
+    r = client.get(url, headers=_auth("viewer_a"))
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/pdf"
+    assert r.headers["cache-control"] == "no-store"
+    assert r.headers["content-disposition"].startswith(
+        'attachment; filename="perimetro-superficie-'
+    )
+    text = _pdf_text(r.content)
+    assert b"www.exporta-a.pt" in text and b"443/tcp" in text
+    assert b"exporta-b" not in text
+    with db.tenant(export_world["a"]) as conn:
+        rows = conn.execute(
+            "SELECT target FROM perimetro.audit_log WHERE action = 'export.superficie'"
+        ).fetchall()
+    assert rows == [{"target": "1 linhas"}]
+
+
+def test_findings_expose_the_signals_behind_the_priority(
+    api: tuple[TestClient, Database, FakeTxt], export_world: dict[str, Any]
+) -> None:
+    client, db, _ = api
+    org = export_world["a"]
+    url = f"/v1/orgs/{org}/findings"
+    plain = client.get(url, headers=_auth("viewer_a")).json()[0]
+    assert (plain["kev"], plain["epss"], plain["cvss"]) == (False, None, None)
+    with db.tenant(org) as conn:
+        conn.execute(
+            "UPDATE perimetro.findings SET kev_version = '2026.12.01', epss = 0.94300, cvss = 9.8"
+        )
+    try:
+        listed = client.get(url, headers=_auth("viewer_a")).json()[0]
+        assert (listed["kev"], listed["epss"], listed["cvss"]) == (True, 0.943, 9.8)
+        one = client.get(f"{url}/{listed['id']}", headers=_auth("viewer_a")).json()
+        assert (one["kev"], one["epss"], one["cvss"]) == (True, 0.943, 9.8)
+        assert (one["tier"], one["score"]) == (plain["tier"], plain["score"])
+    finally:
+        with db.tenant(org) as conn:
+            conn.execute(
+                "UPDATE perimetro.findings SET kev_version = NULL, epss = NULL, cvss = NULL"
+            )
 
 
 def test_authentication_comes_before_request_validation(

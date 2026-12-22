@@ -214,6 +214,9 @@ def test_lab_overlay_only_adds_lab_switches() -> None:
             "lab-idp",
             "lab-client",
             "lab-zap",
+            "lab-browser",
+            "lab-rebind",
+            "lab-hibp",
             "lab-webhook",
         ):
             continue
@@ -228,7 +231,14 @@ def test_lab_overlay_only_adds_lab_switches() -> None:
             continue
         if name == "intel":
             assert svc == {
-                "environment": {"PERIMETRO_ALLOW_LAB": "1", "PERIMETRO_INTEL_OFFLINE": "1"}
+                "environment": {
+                    "PERIMETRO_ALLOW_LAB": "1",
+                    "PERIMETRO_INTEL_OFFLINE": "1",
+                    "PERIMETRO_LAB_HIBP_API": "https://hibp.lab.invalid/api/v3",
+                    "PERIMETRO_LAB_HIBP_NETWORKS": "172.31.248.60/32",
+                    "PERIMETRO_LAB_CA_FILE": "/etc/perimetro/lab-ca.crt",
+                },
+                "volumes": ["../secrets/lab/tls/ca.crt:/etc/perimetro/lab-ca.crt:ro"],
             }
             continue
         if name == "orchestrator":
@@ -391,3 +401,47 @@ def test_kms_overlay_only_reaches_the_processor() -> None:
     env = proc["environment"]
     assert env["PERIMETRO_KMS_ADDR"].startswith("${PERIMETRO_KMS_ADDR:?")  # obrigatório
     assert "PERIMETRO_KMS_ALLOW_HTTP" not in env and "PERIMETRO_ALLOW_LAB" not in env
+
+
+def test_idp_overlay_is_isolated_and_hardened() -> None:
+    """IdP incluído (ADR 0044): a BD do Keycloak só na rede própria e interna; o
+    Keycloak só alcança essa rede e a edge (onde o Caddy o encaminha); nenhum dos dois
+    publica portas; imagens fixadas por digest; sem capacidades nem novos privilégios."""
+    overlay = yaml.safe_load((COMPOSE.parent / "compose.idp.yaml").read_text())
+    services = overlay["services"]
+    assert set(services) == {"idp-db", "idp", "caddy", "api", "bff"}
+    assert overlay["networks"]["idp"]["internal"] is True
+    for name in ("idp-db", "idp"):
+        svc = services[name]
+        assert "@sha256:" in svc["image"]
+        assert svc["cap_drop"] == ["ALL"]
+        assert "no-new-privileges:true" in svc["security_opt"]
+        assert svc["user"] not in (None, "0", "0:0", "root")
+        assert "ports" not in svc and not svc.get("privileged", False)
+        assert svc.get("pids_limit") and svc.get("mem_limit")
+        for volume in svc.get("volumes", []):
+            assert "docker.sock" not in volume
+    assert services["idp-db"]["read_only"] is True
+    assert _networks(services["idp-db"]) == {"idp"}
+    assert _networks(services["idp"]) == {"idp", "edge"}
+    # O Keycloak lê os segredos só para leitura; a única escrita é a própria raiz.
+    assert all(v.endswith(":ro") for v in services["idp"]["volumes"])
+    # O Caddy só ganha o alias do site e o snippet de /idp/ (só leitura); continua a ser o
+    # único com portas publicadas (as do compose.yaml).
+    caddy = services["caddy"]
+    assert set(caddy) == {"environment", "volumes", "networks"}
+    assert caddy["volumes"] == ["./caddy/idp.caddy:/etc/caddy/idp.d/idp.caddy:ro"]
+    # A API e o BFF só mudam o emissor (https) e esperam pelo IdP.
+    for name in ("api", "bff"):
+        issuer = services[name]["environment"]["PERIMETRO_OIDC_ISSUER"]
+        assert issuer == "https://${PERIMETRO_SITE}/idp/realms/perimetro"
+
+
+def test_idp_admin_console_is_not_published() -> None:
+    snippet = (COMPOSE.parent / "caddy" / "idp.caddy").read_text()
+    admin = snippet.index("@idp_admin path /idp/admin /idp/admin/*")
+    assert snippet.index("error 404", admin) < snippet.index("handle /idp/*")
+    caddyfile = (COMPOSE.parent / "caddy" / "Caddyfile").read_text()
+    # O snippet entra antes do BFF e do painel, e a CSP do painel não se aplica ao
+    # Keycloak (as páginas de login dele têm a sua).
+    assert caddyfile.index("import /etc/caddy/idp.d/*.caddy") < caddyfile.index("@dinamico")

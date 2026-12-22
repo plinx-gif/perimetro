@@ -41,6 +41,7 @@ from perimetro.notifier.guard import (
     validate_webhook_url,
 )
 from perimetro.notifier.send import SendError, SmtpConfig, send_email, send_webhook
+from perimetro.reports.remediation import remedy_for
 
 log = logging.getLogger("perimetro.notifier")
 
@@ -185,6 +186,148 @@ def enqueue_monthly(db: Database, today: date) -> int:
     return queued
 
 
+def week_start(day: date) -> date:
+    """Segunda-feira da semana ISO de ``day``."""
+    return day - timedelta(days=day.weekday())
+
+
+def enqueue_weekly(db: Database, today: date) -> int:
+    """Põe o resumo semanal na caixa de saída de cada canal ativo (ADR 0046).
+
+    Idempotente: UNIQUE (org, canal, semana). Um canal criado a meio da semana recebe o
+    primeiro resumo na segunda-feira seguinte.
+    """
+    week = week_start(today)
+    with db.identity() as conn:
+        orgs = [r["org_id"] for r in conn.execute("SELECT org_id FROM perimetro.monthly_orgs()")]
+    queued = 0
+    for org in orgs:
+        with db.tenant(uuid.UUID(str(org))) as conn:
+            cur = conn.execute(
+                "INSERT INTO perimetro.alert_deliveries (org_id, channel_id, week) "
+                "SELECT org_id, id, %s FROM perimetro.alert_channels "
+                "WHERE enabled AND created_at < %s ON CONFLICT DO NOTHING",
+                (week, week),
+            )
+            queued += cur.rowcount
+    return queued
+
+
+MAX_ACTIONS = 3
+
+# Achados em aberto agrupados pelo que se corrige de uma vez (a mesma CVE ou regra): os
+# fora do prazo primeiro, depois a prioridade, o KEV e a pontuação.
+_ACTIONS = """
+WITH abertos AS (
+    SELECT f.tier, f.score, f.rule, f.cve, f.kev_version,
+           coalesce(a.hostname, f.hostname, dm.name) AS hostname, dm.name AS dominio,
+           op.aberto_desde + perimetro.tier_deadline(f.tier) < now() AS atrasado
+    FROM perimetro.findings f
+    LEFT JOIN perimetro.services s ON s.org_id = f.org_id AND s.id = f.service_id
+    LEFT JOIN perimetro.assets a ON a.org_id = s.org_id AND a.id = s.asset_id
+    JOIN perimetro.domains dm
+      ON dm.org_id = f.org_id AND dm.id = coalesce(a.domain_id, f.domain_id)
+    CROSS JOIN LATERAL (
+        SELECT perimetro.finding_opened_at(f.org_id, f.id, f.first_seen) AS aberto_desde
+    ) op
+    WHERE f.status IN ('aberto', 'reaberto')
+)
+SELECT coalesce(cve, rule, '') AS chave, min(cve) AS cve, min(rule) AS rule,
+       min(tier) AS tier, max(score) AS score, bool_or(kev_version IS NOT NULL) AS kev,
+       bool_or(atrasado) AS atrasado, count(DISTINCT hostname) AS n,
+       (array_agg(DISTINCT hostname ORDER BY hostname))[1:5] AS nomes, min(dominio) AS dominio
+FROM abertos
+GROUP BY 1
+ORDER BY bool_or(atrasado) DESC, min(tier), bool_or(kev_version IS NOT NULL) DESC,
+         max(score) DESC, 1
+LIMIT %s
+"""
+
+
+def _action(r: dict[str, Any]) -> dict[str, Any]:
+    names = [str(x) for x in _as_list(r["nomes"])]
+    fix = remedy_for(
+        r["rule"], r["cve"], kev=bool(r["kev"]), host=names[0], dominio=str(r["dominio"])
+    )
+    others = int(str(r["n"])) - len(names)
+    return {
+        "titulo": fix.titulo if fix else f"Corrigir {r['cve'] or r['rule']}",
+        "prioridade": str(r["tier"]),
+        "cve": r["cve"],
+        "regra": r["rule"],
+        "kev": bool(r["kev"]),
+        "fora_do_prazo": bool(r["atrasado"]),
+        "ativos": names,
+        "mais_ativos": others,
+    }
+
+
+def build_weekly_payload(conn: Conn, week: date, public_origin: str) -> dict[str, Any]:
+    """As três ações da semana e os números da semana anterior (ADR 0046)."""
+    end = datetime(week.year, week.month, week.day, tzinfo=UTC)
+    start = end - timedelta(days=7)
+    org = conn.execute(
+        "SELECT name FROM perimetro.organizations WHERE id = perimetro.current_org()"
+    ).fetchone()
+    if org is None:
+        raise SendError("organização desapareceu")
+    open_by_tier = {
+        str(r["tier"]): int(str(r["n"]))
+        for r in conn.execute(
+            "SELECT tier, count(*) AS n FROM perimetro.findings "
+            "WHERE status IN ('aberto', 'reaberto') GROUP BY tier"
+        ).fetchall()
+    }
+    events = {str(r["kind"]): r for r in conn.execute(_MONTH_EVENTS, {"start": start, "end": end})}
+    overdue = conn.execute(_OVERDUE).fetchall()
+    iso = week.isocalendar()
+    return {
+        "tipo": "perimetro.resumo.semanal",
+        "versao": 1,
+        "semana": f"{iso.year}-W{iso.week:02d}",
+        "organizacao": str(org["name"]),
+        "acoes": [_action(r) for r in conn.execute(_ACTIONS, (MAX_ACTIONS,)).fetchall()],
+        "abertos": {t: open_by_tier.get(t, 0) for t in ("P1", "P2", "P3", "P4")},
+        "prazo_ultrapassado": len(overdue),
+        "novos_na_semana": int(str(events["novo"]["n"])) if "novo" in events else 0,
+        "corrigidos_na_semana": (
+            int(str(events["corrigido"]["n"])) if "corrigido" in events else 0
+        ),
+        "painel": public_origin.rstrip("/") + "/",
+    }
+
+
+def _weekly_email(payload: dict[str, Any]) -> tuple[str, str]:
+    open_ = payload["abertos"]
+    actions = payload["acoes"]
+    subject = (
+        f"Perímetro: {len(actions)} ações para a semana {payload['semana']} "
+        f"({sum(open_.values())} em aberto, {payload['prazo_ultrapassado']} fora do prazo)"
+    )
+    lines = [f"Resumo semanal de {payload['organizacao']}, semana {payload['semana']}.", ""]
+    if actions:
+        lines.append("Se esta semana só fizer três coisas:")
+        for i, a in enumerate(actions, 1):
+            where = ", ".join(a["ativos"])
+            if a["mais_ativos"]:
+                where += f" e mais {a['mais_ativos']}"
+            late = " (fora do prazo)" if a["fora_do_prazo"] else ""
+            lines.append(f"{i}. [{a['prioridade']}] {a['titulo']}{late}")
+            lines.append(f"   {a['cve'] or a['regra']} em {where}")
+        lines += ["", "A configuração pronta a aplicar está no painel, em cada achado.", ""]
+    else:
+        lines += ["Nada em aberto. Bom trabalho.", ""]
+    lines += [
+        "Em aberto: " + "   ".join(f"{t}: {n}" for t, n in open_.items()),
+        f"Fora do prazo: {payload['prazo_ultrapassado']}",
+        f"Na semana passada: {payload['novos_na_semana']} novos, "
+        f"{payload['corrigidos_na_semana']} corrigidos",
+        "",
+        f"Detalhes no painel: {payload['painel']}",
+    ]
+    return subject, "\n".join(lines) + "\n"
+
+
 _MONTH_EVENTS = """
 SELECT e.kind, count(*) AS n,
        percentile_cont(0.5) WITHIN GROUP (
@@ -295,6 +438,8 @@ def email_text(payload: dict[str, Any]) -> tuple[str, str]:
         return _intel_email(payload)
     if payload["tipo"] == "perimetro.resumo.mensal":
         return _monthly_email(payload)
+    if payload["tipo"] == "perimetro.resumo.semanal":
+        return _weekly_email(payload)
     subject = (
         f"Perímetro: {payload['novos']} novos e {payload['reabertos']} reabertos "
         f"em {payload['dominio']}"
@@ -333,6 +478,8 @@ def _deliver(conn: Conn, cfg: Config, row: dict[str, Any]) -> None:
         payload = build_intel_payload(conn, str(row["intel_version"]), cfg.public_origin)
     elif row["period"] is not None:
         payload = build_monthly_payload(conn, row["period"], cfg.public_origin)
+    elif row["week"] is not None:
+        payload = build_weekly_payload(conn, row["week"], cfg.public_origin)
     else:
         payload = build_payload(conn, row["job_id"], cfg.public_origin)
     if row["kind"] == "webhook":
@@ -353,7 +500,8 @@ def _deliver(conn: Conn, cfg: Config, row: dict[str, Any]) -> None:
 def process_one(db: Database, cfg: Config, delivery: uuid.UUID, org: uuid.UUID) -> str | None:
     with db.tenant(org) as conn:
         row = conn.execute(
-            "SELECT d.id, d.job_id, d.intel_version, d.period, d.attempts, c.id AS channel_id, "
+            "SELECT d.id, d.job_id, d.intel_version, d.period, d.week, d.attempts, "
+            "c.id AS channel_id, "
             "c.kind, c.target, c.secret_sealed, c.enabled FROM perimetro.alert_deliveries d "
             "JOIN perimetro.alert_channels c ON c.org_id = d.org_id AND c.id = d.channel_id "
             "WHERE d.id = %s AND d.status = 'pendente' AND d.next_attempt <= now() "
@@ -397,6 +545,7 @@ def process_one(db: Database, cfg: Config, delivery: uuid.UUID, org: uuid.UUID) 
                         "scan": str(row["job_id"]) if row["job_id"] else None,
                         "kev": row["intel_version"],
                         "mes": str(row["period"]) if row["period"] else None,
+                        "semana": str(row["week"]) if row["week"] else None,
                         "tentativa": attempts,
                         "erro": error,
                     }
@@ -472,8 +621,9 @@ def main() -> None:  # pragma: no cover - processo de longa duração, testado n
         if time.monotonic() >= next_monthly:  # uma vez por hora chega: é idempotente
             try:
                 enqueue_monthly(db, datetime.now(UTC).date())
+                enqueue_weekly(db, datetime.now(UTC).date())
             except Exception:
-                log.exception("erro ao pôr o resumo mensal na fila")
+                log.exception("erro ao pôr os resumos na fila")
             next_monthly = time.monotonic() + 3600
         if run_once(db, cfg) == 0:
             time.sleep(5)

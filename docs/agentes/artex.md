@@ -3,7 +3,7 @@
 O [ARTEX](https://github.com/BaaRai/ARTEX) (AGPL-3.0) é um pentester autónomo
 **black-box**: ataca a aplicação a correr e não lê o código. Um planeador divide o
 objetivo em tarefas, os workers correm ferramentas reais e cada achado fica ligado ao
-pedido e à resposta que o provam. Complementa o Shannon (`docs/shannon.md`), que lê o
+pedido e à resposta que o provam. Complementa o Shannon (`docs/agentes/shannon.md`), que lê o
 código.
 
 Como aqui está montado:
@@ -19,7 +19,7 @@ Como aqui está montado:
 O ARTEX cria um contentor por tarefa através do socket Docker. Quem tem o socket tem, na
 prática, root na máquina. Por isso:
 
-- corre-o só na VM ou máquina de testes do `docs/mint.md`, nunca num servidor com o
+- corre-o só na VM ou máquina de testes do `docs/agentes/mint.md`, nunca num servidor com o
   Perímetro real nem no teu PC pessoal;
 - a VM deve estar em NAT (não em modo bridge na rede de casa);
 - a rede fechada do `artex.sh` protege contra o agente e as ferramentas. Não protege
@@ -29,8 +29,8 @@ Versão fixada: `v0.7.1`, commit `6479ed70f339057118e32b93df238850eed658b7` (01/
 A `v0.7.2` saiu a 14/12 e ainda não cumpre a regra dos 7 dias. O projeto é recente
 (julho de 2026) e muda muito depressa, por isso não se segue o `main`.
 
-Requisitos: o Mint preparado pelo `docs/mint.md` até ao passo 8, o Ollama configurado
-como no `docs/shannon.md` (secção 1) ou no PC físico (secção 0 abaixo) e o laboratório
+Requisitos: o Mint preparado pelo `docs/agentes/mint.md` até ao passo 8, o Ollama configurado
+como no `docs/agentes/shannon.md` (secção 1) ou no PC físico (secção 0 abaixo) e o laboratório
 a correr (`pentest.sh up`).
 
 ## 0. VM no VMware com o modelo no PC físico (Windows)

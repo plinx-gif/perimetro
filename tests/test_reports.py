@@ -339,14 +339,25 @@ def _placed(pdf: bytes) -> list[tuple[str, float, float, float, bytes]]:
     return out
 
 
+def _findings_page(pdf: bytes) -> list[tuple[str, float, float, float, bytes]]:
+    """Os textos da primeira página com a tabela de achados (a que tem a coluna Host)."""
+    page: list[tuple[str, float, float, float, bytes]] = []
+    placed = iter(_placed(pdf))
+    for stream in _streams(pdf):
+        page = [next(placed) for _ in _tokens(stream)[1]]
+        if any(p[4] == b"Host" for p in page):
+            return page
+    raise AssertionError("sem tabela de achados")
+
+
 def test_pdf_columns_fit_the_page() -> None:
     long = "a" * 400
     pdf = render_pdf(export(row(hostname=long, product=long, version=long, ip="2001:db8::1")))
-    assert sum(width for _, _, width, _ in COLUMNS) <= 842 - 2 * 36
+    assert sum(c.width for c in COLUMNS) <= 842 - 2 * 36
     starts = [36.0]
-    for _, _, width, _ in COLUMNS:
-        starts.append(starts[-1] + width)
-    placed = _placed(pdf)
+    for c in COLUMNS:
+        starts.append(starts[-1] + c.width)
+    placed = _findings_page(pdf)
     header_y = next(p[3] for p in placed if p[4] == b"Host")
     cells = [p for p in placed if p[3] <= header_y and p[1] <= 7.5 and p[3] > 40]
     for font, size, x, _, text in cells:
@@ -426,6 +437,7 @@ ALLOWED_IMPORTS = {
     "dataclasses",
     "datetime",
     "decimal",
+    "functools",
     "io",
     "textwrap",
     "typing",
@@ -436,6 +448,7 @@ ALLOWED_IMPORTS = {
     "perimetro.reports.data",
     "perimetro.reports.pdf",
     "perimetro.reports.compliance",
+    "perimetro.reports.remediation",
 }
 
 
@@ -459,7 +472,7 @@ def test_preformatted_rows_keep_alignment_but_never_controls() -> None:
 
 def test_cells_of_the_same_column_are_aligned() -> None:
     pdf = render_pdf(export(row(), row(hostname="outro.exemplo.pt", tier="P2")))
-    placed = _placed(pdf)
+    placed = _findings_page(pdf)
     header = next(p for p in placed if p[4] == b"Host")
     hosts = [p for p in placed if p[4] in (b"vpn.exemplo.pt", b"outro.exemplo.pt")]
     assert len(hosts) == 2
@@ -471,5 +484,78 @@ def test_cells_of_the_same_column_are_aligned() -> None:
 def test_long_organization_name_is_truncated() -> None:
     pdf = render_pdf(export(row(), org="W" * 200))
     texts = [t for s in _streams(pdf) for t in _tokens(s)[1]]
-    assert b"W" * 79 + b"\x85" in texts  # ficha do título
+    # Cabeçalho corrido com 60 caracteres; na capa cabe em linhas, também cortado.
+    assert b"W" * 59 + b"\x85" in texts
+    assert any(t.endswith(b"W\x85") and t.count(b"W") < 59 for t in texts)
     assert all(len(t) < 120 for t in texts if t.count(b"W") > 10)
+
+
+# --- Capa, índice e fichas de correção (ADR 0051) -------------------------------------
+
+
+def _page_texts(pdf: bytes) -> list[list[str]]:
+    return [[t.decode("cp1252") for t in _tokens(s)[1]] for s in _streams(pdf)]
+
+
+def test_cover_contents_point_to_the_right_pages() -> None:
+    rows = [row(hostname=f"h{i}.exemplo.pt") for i in range(90)]
+    rows.append(
+        row(
+            tier="P4",
+            cve=None,
+            rule="dns-caa-em-falta",
+            status="risco_aceite",
+            decision_why="Motivo.",
+        )
+    )
+    pages = _page_texts(render_pdf(export(*rows)))
+    cover = pages[0]
+    start = cover.index("Neste relatório") + 1
+    entries = list(zip(cover[start::2], cover[start + 1 :: 2], strict=False))
+    listed = [(title, int(n)) for title, n in entries if n.isdigit()]
+    assert [t for t, _ in listed] == [
+        "Resumo",
+        "Achados por prioridade",
+        "Correções",
+        "Riscos aceites e falsos positivos",
+    ]
+    for title, number in listed:
+        assert title in pages[number - 1], (title, number)
+
+
+def test_fix_cards_are_never_split_between_pages() -> None:
+    rules = [
+        "git-config",
+        "http-hsts-em-falta",
+        "tls-versao-antiga",
+        "dns-dmarc-em-falta",
+        "servico-exposto-redis",
+    ]
+    rows = [row(cve=None, rule=r, kev=False) for r in rules]
+    rows += [row(cve=f"CVE-2024-{i:04d}") for i in range(1000, 1020)]
+    pages = _page_texts(render_pdf(export(*rows)))
+    first = next(i for i, p in enumerate(pages) if i and "Correções" in p)
+    for page in pages[first:]:
+        # Cada ficha começa pela prioridade e traz os seus factos na mesma página.
+        cards = sum(1 for t in page if "ocorrência" in t)
+        assert cards and page.count("Onde") == page.count("Referências") == cards
+        body = [t for t in page if t not in ("Correções", "Relatório técnico")]
+        assert body[0] == "P1" or "Correções" in page
+
+
+def test_technical_report_shows_signals_and_deadline() -> None:
+    late = row(due=AT - timedelta(days=2))
+    texts = [t for p in _page_texts(render_pdf(export(late, row(status="corrigido")))) for t in p]
+    assert "94,0%" in texts and "10,0" in texts and "2026-12-12" in texts
+    assert (
+        "nvd.nist.gov/vuln/detail/CVE-2024-3400; ISO 27001 A.8.8, A.5.7; NIS2 21.º(2)(e)" in texts
+    )
+    i = texts.index("fora do prazo")
+    assert texts[i - 1] == "1"  # o corrigido não conta
+
+
+def test_decision_justification_is_never_cut() -> None:
+    why = " ".join(f"palavra{i}" for i in range(120))
+    pdf = render_pdf(export(row(status="risco_aceite", decision_why=why)))
+    joined = " ".join(t for p in _page_texts(pdf) for t in p)
+    assert all(f"palavra{i}" in joined for i in range(120))

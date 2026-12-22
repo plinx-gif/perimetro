@@ -45,6 +45,41 @@ BFF. O `zap_api.py` gera a OpenAPI a partir do código, com os ids reais criados
 teste, e faz uma análise ativa e autenticada à API. Qualquer aviso falha o CI, a não ser
 que esteja revisto e justificado em `deploy/lab/zap/`.
 
+## Bateria de ataques com ferramentas livres
+`deploy/tests/lab_ataques.sh` (trabalho `attacks` do CI) corre contra a stack completa,
+com `deploy/tests/seed_lab.py` a criar duas organizações, um domínio verificado e um
+scan real. Tudo com software livre e sem serviços pagos:
+
+1. ZAP com sessão real do painel (`zap_painel.py`): análise ativa a todas as rotas da
+   API através do BFF, com o cookie `__Host-` e os cabeçalhos anti-CSRF. Exige pelo
+   menos 500 pedidos autenticados contados nos logs do BFF, nenhum 500 e a sessão
+   ainda válida no fim.
+2. Schemathesis contra a API viva (`schemathesis_live.py`): o dono nunca recebe 5xx e
+   as respostas cumprem o esquema; a outra organização nunca recebe 2xx, nos dois
+   sentidos; sem credenciais ou sem MFA dá 401.
+3. Browser real (`browser_e2e.py`, Playwright/Chromium em `lab-browser`): XSS
+   armazenado em nomes de organizações, no email vindo do IdP e nos formulários; nada
+   executa, Trusted Types recusa `innerHTML` e a CSP bloqueia a exfiltração. Sessão:
+   fixação, atributos do cookie, CSRF por formulário, iframe, logout e cookie antigo.
+4. Keycloak real (`compose.keycloak.yaml`, `keycloak_e2e.py`): login com password e
+   TOTP; conta sem MFA recusada; 7 `redirect_uri` maliciosos, `state` adulterado,
+   login CSRF, callback repetido, sem PKCE, PKCE `plain`, fluxo implícito, código
+   intercetado com o segredo do cliente e verificador errado, password grant e força
+   bruta.
+5. OpenBao real (`compose.openbao.yaml`, `kms_e2e.sh`): migração das DEK para o KMS,
+   scan completo, 9 operações proibidas ao token da aplicação, só o processador chega
+   ao KMS, KMS selado e token revogado sem perda de dados, rotação e `rewrap-kms`.
+6. DNS rebinding (`rebind_dns.py`, `rebinding_e2e.py`): um servidor DNS atacante com
+   TTL 0. Nome para 169.254.169.254 e para o IP da BD recusado no planeamento; nome
+   trocado entre o planeamento e o worker recusado pelo worker, com o motivo visível
+   no passo.
+7. HIBP (`hibp_mock.py`, `hibp_e2e.sh`): simulador HTTPS da API v3. Só domínios
+   verificados são consultados, a chave vai só na pesquisa por domínio e não aparece
+   nos logs, os nomes das contas não ficam na BD, e 401, 429, respostas enormes e lixo
+   não estragam os achados.
+
+Com `KEEP_STACK=1` a stack fica de pé no fim, para investigar.
+
 ## O alvo
 `deploy/lab/target.py`: HTTPS na 443 com certificado gerado no arranque, cabeçalho
 `Server: nginx/1.18.0` e `/.git/config` exposto de propósito. Sem segredos: tudo o que
@@ -57,6 +92,9 @@ e as ~1500 templates do nuclei não o deixem sem resposta.
   com Host e SNI do nome (sem janela de rebinding).
 - 512 MB não chegam ao nuclei (OOM, rc 137): `worker-vuln` tem 2 GB.
 - `-omit-raw`: o resultado deixa de trazer pedido/resposta em bruto (minimização).
+- Um passo de scan sem alvo analisado (por exemplo, recusado por rebinding) aparecia
+  como `ok` sem motivo. Agora mostra "nenhum alvo analisado" e a razão.
+- O comando `migrate-kms` documentado falhava sem a password do dono da BD.
 
 - O nuclei saltava o alvo em silêncio depois de vários timeouts (limite de erros por
   host) e devolvia 0 resultados. Agora corre com `-no-mhe -retries 2`.

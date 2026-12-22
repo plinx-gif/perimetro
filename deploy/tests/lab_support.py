@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import secrets
 import sys
 import time
 from pathlib import Path
@@ -38,7 +39,7 @@ def write_txt(value: str) -> None:
 
 
 # Dono dos ficheiros de chave montados em cada contentor do laboratório.
-TLS_OWNERS = {"idp": 10001, "site": 10004, "webhook": 10001}
+TLS_OWNERS = {"idp": 10001, "site": 10004, "webhook": 10001, "kms": 100, "hibp": 10001}
 
 
 def _private_file(path: Path, data: bytes, uid: int) -> None:
@@ -89,6 +90,8 @@ def make_tls() -> None:
         ("idp", "idp.lab.invalid"),
         ("site", "perimetro.lab.invalid"),
         ("webhook", "recetor.lab.invalid"),
+        ("kms", "kms.lab.invalid"),  # OpenBao do laboratório (utilizador 100)
+        ("hibp", "hibp.lab.invalid"),  # simulador da API do HIBP
     ):
         key = ec.generate_private_key(ec.SECP256R1())
         cert = (
@@ -153,6 +156,43 @@ def prepare() -> None:
     if os.geteuid() == 0:
         os.chown(key_path, 10001, 10001)  # lido pelo IdP do laboratório (utilizador 10001)
     make_tls()
+    make_keycloak()
+    set_rebind_ip("172.31.250.100")
+    set_hibp_mode("normal")
+
+
+def set_hibp_mode(mode: str, key: str | None = None) -> None:
+    """Modo do simulador do HIBP (normal, 429, grande, lixo) e a chave que ele aceita."""
+    d = LAB / "hibp"
+    d.mkdir(exist_ok=True)
+    d.chmod(0o755)
+    (d / "modo").write_text(mode + "\n")
+    (d / "modo").chmod(0o644)
+    if key is not None:
+        (d / "chave").write_text(key + "\n")
+        (d / "chave").chmod(0o644)  # chave falsa, só do laboratório
+
+
+def set_rebind_ip(ip: str) -> None:
+    """IP que o servidor de rebinding do laboratório dá aos nomes de rb(x).example.com."""
+    d = LAB / "rebind"
+    d.mkdir(exist_ok=True)
+    d.chmod(0o755)
+    tmp = d / "ip.tmp"
+    tmp.write_text(ip + "\n")
+    tmp.chmod(0o644)
+    tmp.replace(d / "ip")
+
+
+def make_keycloak() -> None:
+    """Palavra-passe dos utilizadores e segredo TOTP do Keycloak do laboratório (gerados
+    em cada preparação; lidos pelo Keycloak e pelo teste, uid 10001)."""
+    kc = LAB / "keycloak"
+    kc.mkdir(exist_ok=True)
+    kc.chmod(0o755)
+    for name in ("password", "otp"):
+        if not (kc / name).exists():
+            _private_file(kc / name, secrets.token_hex(16).encode(), 10001)
 
 
 def token(sub: str, *, mfa: bool = True, **claims: Any) -> str:

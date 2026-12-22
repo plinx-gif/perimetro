@@ -79,19 +79,76 @@ OpenBao (MPL-2.0) ou do HashiCorp Vault e nunca chega ao anfitrião do Perímetr
 
    ```bash
    docker compose -f compose.yaml -f compose.kms.yaml run --rm --no-deps \
+     -v "$PWD/../secrets/postgres_owner.txt:/run/secrets/postgres_owner:ro" \
+     -e PERIMETRO_DB_OWNER_PASSWORD_FILE=/run/secrets/postgres_owner \
      -e PERIMETRO_KEK_PREVIOUS_FILE=/run/secrets/kek -e PERIMETRO_KEK_PREVIOUS_ID=kek-1 \
      --entrypoint python processor -I -m perimetro.db.cli migrate-kms
    ```
 
-   Corre como `perimetro_owner` (como o `rotate-kek`) e pode ser repetido. As provas
+   Corre como `perimetro_owner` (como o `rotate-kek`): a palavra-passe dele só entra
+   neste contentor efémero, nunca no processador em serviço. Pode ser repetido. As provas
    não são reescritas: só a DEK de cada organização muda de embrulho.
 5. Arrancar com o overlay: `docker compose -f compose.yaml -f compose.kms.yaml up -d`.
    Guardar a KEK antiga no cofre enquanto houver backups feitos com ela (90 dias).
 
 Rotação: `bao write -f transit/keys/perimetro/rotate` e depois `perimetro.db.cli
-rewrap-kms` (mesmo comando do passo 4, sem as variáveis da KEK anterior). As DEK passam
+rewrap-kms` (mesmo comando do passo 4, sem as variáveis da KEK anterior; o processo
+completo é provado no CI por `deploy/tests/kms_e2e.sh`, com um OpenBao real). As DEK passam
 para a versão nova sem saírem do KMS. Com o KMS em baixo, o processador tenta de novo
 como faz com a BD; o resto do Perímetro continua a funcionar.
+
+## Break-glass da KEK (Shamir)
+
+A `kek.b64` abre todas as provas e todos os backups. Guardá-la num só sítio é arriscar
+perdê-la (e com ela os dados cifrados) ou dá-la toda a quem tiver esse sítio. A partilha
+de Shamir (ADR 0050) divide-a em N partes, das quais quaisquer K a reconstroem; com
+menos de K não se sabe nada sobre ela.
+
+Exemplo para uma PME: 5 partes, mínimo 3. Uma para cada sócio ou responsável, uma no
+cofre do banco, uma com o contabilista ou o advogado. Ninguém sozinho abre nada; a
+saída de duas pessoas não impede a recuperação.
+
+Partir (num posto sem rede, com a imagem perimetro-app; apagar o terminal no fim):
+
+    docker run --rm -i --network none ghcr.io/plinx-gif/perimetro-app@<digest> \
+      perimetro.core.shamir partir --partes 5 --minimo 3 < /caminho/kek.b64
+
+Cada linha é uma parte (`PERIMETRO-KEK-3-<índice>-<impressão>-<dados>-<verificação>`).
+Imprimir cada uma numa folha separada, entregar em mão e registar quem tem qual índice.
+O código final apanha erros de cópia; a impressão diz a que KEK a parte pertence.
+
+Reconstituir (incidente, perda do anfitrião ou do cofre):
+
+    mkdir recuperada && chown 10001 recuperada
+    docker run --rm -i --network none -v "$PWD/recuperada:/out" \
+      ghcr.io/plinx-gif/perimetro-app@<digest> perimetro.core.shamir juntar --saida /out/kek.b64 < partes.txt
+
+`partes.txt` tem K partes, uma por linha (maiúsculas, minúsculas e espaços servem). A KEK
+vai direta para um ficheiro novo com 0400 (nunca para o terminal) e o comando mostra só
+a impressão. Se a KEK reconstruída não corresponder à impressão, ou se o ficheiro já
+existir, o comando falha em vez de escrever. Depois de usar o break-glass, rodar a KEK
+(secção acima) e partir a nova: as partes antigas passaram por mais mãos.
+
+Ensaio: uma vez por ano, juntar K partes num posto sem rede e confirmar que a impressão
+coincide com a da KEK em uso (`python -m perimetro.core.shamir` falha se não coincidir).
+Com a KEK no KMS (secção anterior), o equivalente é a partilha de Shamir das chaves de
+abertura do próprio OpenBao (`bao operator init -key-shares=5 -key-threshold=3`).
+
+## Filas do broker
+
+As filas são duráveis (ADR 0050): o worker e o processador passam cada mensagem para uma
+lista "em curso" própria (`perimetro:em-curso:<fila>:<consumidor>`) e só a apagam depois
+de a tratar. Um contentor que morra a meio retoma o passo ao arrancar; com a BD ou o KMS
+em baixo, o processador devolve o resultado à fila e espera. O broker grava em AOF, por
+isso as filas também sobrevivem a um reinício do Redis.
+
+Ver o que está pendente (com a palavra-passe do papel respetivo):
+
+    redis-cli --user processor --pass "$(cat broker_processor.txt)" LLEN perimetro:results
+    redis-cli --user processor --pass "$(cat broker_processor.txt)" LRANGE perimetro:em-curso:results:processor 0 -1
+
+Com mais do que uma réplica do mesmo papel, dar a cada uma o seu `PERIMETRO_CONSUMER`
+(letras minúsculas, algarismos e hífen); senão uma retomaria o trabalho da outra.
 
 ## Retenção
 

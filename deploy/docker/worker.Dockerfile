@@ -5,10 +5,14 @@
 FROM projectdiscovery/httpx:v1.13.1@sha256:2dece1996bc88c191c0ec179c9fb4c8d04e3df5abb69584ee13a907ff0200360 AS httpx
 FROM projectdiscovery/nuclei:v3.11.1@sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb AS nuclei
 
-# Templates nuclei de uma tag fixa; a build falha se o commit não for o esperado.
+# Templates nuclei de uma tag fixa; a build falha se o commit não for o esperado ou se o
+# conteúdo mudar: SHA-256 da lista ordenada de (sha256, caminho) de todos os ficheiros,
+# calculado depois de tirar .git e .github (ADR 0048). Uma tag reescrita, um commit SHA-1
+# forjado ou um espelho adulterado param a build.
 FROM ubuntu:noble@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS templates
 ARG NUCLEI_TEMPLATES_VERSION=v10.5.3
 ARG NUCLEI_TEMPLATES_COMMIT=06e2a782a9a17331248f1d5b970e155b825213df
+ARG NUCLEI_TEMPLATES_SHA256=7e52307aa082512134f1ae15f889b11b34e71962f5b97f14dc72c46522591202
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=secret,id=proxy_ca,required=false \
@@ -17,6 +21,11 @@ RUN --mount=type=secret,id=proxy_ca,required=false \
         https://github.com/projectdiscovery/nuclei-templates /templates \
     && test "$(git -C /templates rev-parse HEAD)" = "$NUCLEI_TEMPLATES_COMMIT" \
     && rm -rf /templates/.git /templates/.github
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+WORKDIR /templates
+RUN got="$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" \
+    && if [ "$got" != "$NUCLEI_TEMPLATES_SHA256" ]; then \
+         echo "templates nuclei com conteúdo inesperado: $got" >&2; exit 1; fi
 
 FROM ubuntu:noble@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \

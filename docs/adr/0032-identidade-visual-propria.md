@@ -1,6 +1,6 @@
 # ADR 0032: Identidade visual própria nos relatórios e no painel
 
-- Estado: Aceite (17/12/2026). Substitui o ponto 4 da ADR 0022 e troca a JetBrains Mono
+- Estado: Aceite (17/12/2026); o painel e a composição dos PDF foram revistos pela ADR 0051. Substitui o ponto 4 da ADR 0022 e troca a JetBrains Mono
   pela IBM Plex Mono. O escritor de PDF e a gramática de operadores não mudam.
 
 ## Contexto

@@ -1,0 +1,7 @@
+[
+ {
+  "rule": "dns-subdominio-takeover",
+  "tier": "P1",
+  "hostname": "loja.exemplo.pt"
+ }
+]

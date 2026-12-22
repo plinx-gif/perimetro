@@ -16,6 +16,7 @@ from perimetro.reports.compliance import _BY_PREFIX, _BY_RULE, ISO, NIS2, mappin
         (None, "dns-dmarc-em-falta", False, ("A.5.14", "A.8.21"), ("j", "g")),
         (None, "dns-subdominio-takeover", False, ("A.8.9", "A.5.23", "A.8.21"), ("i", "g")),
         (None, "tls-versao-antiga", False, ("A.8.24", "A.8.21"), ("h",)),
+        (None, "servico-exposto-redis", False, ("A.8.20", "A.8.21", "A.8.22"), ("a", "g")),
         (None, "origem-exposta", False, ("A.8.20", "A.8.21", "A.8.9"), ("a", "g")),
         (None, "template-qualquer", False, ("A.8.8", "A.8.9"), ("e", "g")),
         (None, None, False, ("A.8.8", "A.8.9"), ("e", "g")),

@@ -7,11 +7,15 @@ Uso:
     python -m perimetro.intel.service importar-epss F importa um CSV do EPSS (.csv ou .gz)
     python -m perimetro.intel.service reavaliar       só reavalia, com o que está na BD
     python -m perimetro.intel.service fugas           consulta o HIBP uma vez (ADR 0040)
+    python -m perimetro.intel.service expiracao       consulta o RDAP uma vez (ADR 0047)
 
 A importação de ficheiros serve instalações sem saída para a Internet: o operador
 descarrega os feeds noutra máquina e copia-os. Passam pelas mesmas validações. Com
 ``PERIMETRO_INTEL_OFFLINE=1`` o ciclo contínuo não descarrega nada e só reavalia (é
 assim no laboratório, para os resultados não dependerem da Internet).
+
+Uma vez por dia (fora do modo sem rede) consulta por RDAP a data de expiração do registo
+de cada domínio verificado.
 
 Com ``PERIMETRO_HIBP_KEY_FILE`` (chave da API do Have I Been Pwned), consulta também,
 uma vez por dia, as contas dos domínios verificados que aparecem em fugas de dados.
@@ -22,6 +26,7 @@ rede de saída só sua ("feeds"). Não tem a KEK, nem o broker, nem acesso aos w
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -30,7 +35,7 @@ import sys
 import time
 import urllib.parse
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -38,8 +43,9 @@ from pathlib import Path
 from perimetro.core.config import db_dsn
 from perimetro.core.errors import FeedValidationError
 from perimetro.core.logs import setup_logging
+from perimetro.core.netpolicy import IPNetwork
 from perimetro.db.session import Conn, Database
-from perimetro.intel import hibp
+from perimetro.intel import hibp, rdap
 from perimetro.intel.feeds import (
     epss_score_date,
     gunzip_limited,
@@ -208,8 +214,111 @@ def check_leaks(
     return found
 
 
-def hibp_domain_url(name: str) -> str:
-    return f"{hibp.API}/breacheddomain/{urllib.parse.quote(name, safe='.-')}"
+_EXPIRY_UPSERT = """
+INSERT INTO perimetro.findings AS f (org_id, domain_id, dedup_key, rule, confidence, tier,
+    score, rationale, source_tool)
+VALUES (%(org)s, %(domain)s, %(dedup)s, %(rule)s, 'validado', %(tier)s, %(score)s,
+    %(why)s, 'rdap')
+ON CONFLICT (org_id, dedup_key) DO UPDATE SET
+    last_seen = now(), tier = EXCLUDED.tier, score = EXCLUDED.score,
+    rationale = EXCLUDED.rationale
+RETURNING (xmax = 0) AS created
+"""
+
+# Fecha ou reabre só o achado de expiração (migração 0020); o intel não tem UPDATE
+# (status) em findings e nunca toca em risco aceite ou falso positivo.
+_EXPIRY_STATUS = "SELECT perimetro.set_domain_expiry_status(%s, %s)"
+
+
+def check_expiry(db: Database, get: Fetcher, bootstrap_raw: bytes, now: datetime) -> int:
+    """Data de expiração de cada domínio verificado, por RDAP (ADR 0047). Um domínio sem
+    RDAP no TLD, ou que falha, não impede os outros. Devolve quantos estão a expirar."""
+    bootstrap = rdap.parse_bootstrap(bootstrap_raw)
+    with db.identity() as conn:
+        rows = conn.execute(
+            "SELECT org_id, domain_id, name FROM perimetro.hibp_domains()"
+        ).fetchall()
+    expiring = 0
+    for r in rows:
+        name = str(r["name"])
+        base = rdap.server_for(name, bootstrap)
+        if base is None:
+            log.info("TLD sem RDAP no bootstrap da IANA", extra={"dominio": name})
+            continue
+        try:
+            raw = get(rdap.domain_url(base, name))
+            expires = rdap.parse_expiry(raw) if raw else None
+        except FeedValidationError as exc:
+            log.warning("RDAP sem resposta útil", extra={"dominio": name, "motivo": str(exc)[:200]})
+            continue
+        if expires is None:
+            continue
+        found = rdap.assess(expires, now)
+        org, domain_id = uuid.UUID(str(r["org_id"])), uuid.UUID(str(r["domain_id"]))
+        dedup = rdap.dedup_key(org, domain_id)
+        with db.tenant(org) as conn:
+            if found.tier is None:
+                conn.execute(_EXPIRY_STATUS, (dedup, True))
+                continue
+            row = conn.execute(
+                _EXPIRY_UPSERT,
+                {
+                    "org": org,
+                    "domain": domain_id,
+                    "dedup": dedup,
+                    "rule": rdap.RULE,
+                    "tier": found.tier,
+                    "score": rdap.SCORE[found.tier],
+                    "why": json.dumps(rdap.rationale(name, found, now), ensure_ascii=False),
+                },
+            ).fetchone()
+            conn.execute(_EXPIRY_STATUS, (dedup, False))  # renovado e outra vez perto: reabre
+            conn.execute(
+                "INSERT INTO perimetro.audit_log (org_id, action, target, details) "
+                "VALUES (%s, 'intel.dominio_a_expirar', %s, %s)",
+                (
+                    org,
+                    name,
+                    json.dumps(
+                        {
+                            "expira": found.expires.isoformat(),
+                            "prioridade": found.tier,
+                            "novo": bool(row and row["created"]),
+                        }
+                    ),
+                ),
+            )
+        expiring += 1
+    log.info("consulta RDAP concluída", extra={"dominios": len(rows), "a_expirar": expiring})
+    return expiring
+
+
+def hibp_domain_url(name: str, api: str = hibp.API) -> str:
+    return f"{api}/breacheddomain/{urllib.parse.quote(name, safe='.-')}"
+
+
+@dataclass(frozen=True, slots=True)
+class HibpEndpoint:
+    """Onde está a API do HIBP. Fora do laboratório é sempre a oficial; com
+    PERIMETRO_ALLOW_LAB=1 pode ser o simulador do laboratório (lab/hibp_mock.py), num IP
+    privado autorizado e com a CA de teste (ADR 0040)."""
+
+    api: str = hibp.API
+    lab_networks: tuple[IPNetwork, ...] = ()
+
+
+def hibp_endpoint(env: Mapping[str, str], tls: ssl.SSLContext) -> HibpEndpoint:
+    if env.get("PERIMETRO_ALLOW_LAB") != "1" or not env.get("PERIMETRO_LAB_HIBP_API"):
+        return HibpEndpoint()
+    ca = env.get("PERIMETRO_LAB_CA_FILE")
+    if ca:
+        tls.load_verify_locations(ca)
+    networks = tuple(
+        ipaddress.ip_network(n.strip())
+        for n in env.get("PERIMETRO_LAB_HIBP_NETWORKS", "").split(",")
+        if n.strip()
+    )
+    return HibpEndpoint(api=env["PERIMETRO_LAB_HIBP_API"].rstrip("/"), lab_networks=networks)
 
 
 def _db() -> Database:
@@ -218,7 +327,7 @@ def _db() -> Database:
     return db
 
 
-def main(argv: list[str]) -> int:  # pragma: no cover - testado no Compose
+def main(argv: list[str]) -> int:  # noqa: PLR0911, PLR0915  # pragma: no cover - testado no Compose
     setup_logging()
     logging.getLogger("httpx").setLevel(logging.WARNING)
     if len(argv) == 2 and argv[0] in ("importar-kev", "importar-epss"):
@@ -231,7 +340,7 @@ def main(argv: list[str]) -> int:  # pragma: no cover - testado no Compose
     if argv == ["reavaliar"]:
         reevaluate_all(_db())
         return 0
-    if argv not in ([], ["uma-vez"], ["fugas"]):
+    if argv not in ([], ["uma-vez"], ["fugas"], ["expiracao"]):
         print(__doc__, file=sys.stderr)
         return 2
     sources = Sources(
@@ -243,6 +352,8 @@ def main(argv: list[str]) -> int:  # pragma: no cover - testado no Compose
     def get(url: str) -> bytes:
         return fetch(url, tls=tls)
 
+    hibp_tls = ssl.create_default_context()
+    endpoint = hibp_endpoint(os.environ, hibp_tls)
     key_file = os.environ.get("PERIMETRO_HIBP_KEY_FILE")
     key = Path(key_file).read_text().strip() if key_file else ""
     pause = float(os.environ.get("PERIMETRO_HIBP_PAUSE_SECONDS", "6.5"))
@@ -250,20 +361,39 @@ def main(argv: list[str]) -> int:  # pragma: no cover - testado no Compose
     def leaks(db: Database) -> None:
         def domain(name: str) -> bytes:
             return fetch(
-                hibp_domain_url(name),
-                tls=tls,
+                hibp_domain_url(name, endpoint.api),
+                tls=hibp_tls,
                 headers={"hibp-api-key": key},
                 limit=hibp.MAX_DOMAIN_BYTES,
                 missing_ok=True,
+                lab_networks=endpoint.lab_networks,
             )
 
         try:
-            catalog = fetch(f"{hibp.API}/breaches", tls=tls, limit=hibp.MAX_BREACHES_BYTES)
+            catalog = fetch(
+                f"{endpoint.api}/breaches",
+                tls=hibp_tls,
+                limit=hibp.MAX_BREACHES_BYTES,
+                lab_networks=endpoint.lab_networks,
+            )
             check_leaks(db, domain, catalog, datetime.now(UTC).date(), pause)
         except FeedValidationError as exc:
             log.warning("HIBP indisponível", extra={"motivo": str(exc)[:200]})
 
+    def expiry(db: Database) -> None:
+        def domain(url: str) -> bytes:
+            return fetch(url, tls=tls, limit=rdap.MAX_DOMAIN_BYTES, missing_ok=True)
+
+        try:
+            boot = fetch(rdap.BOOTSTRAP_URL, tls=tls, limit=rdap.MAX_BOOTSTRAP_BYTES)
+            check_expiry(db, domain, boot, datetime.now(UTC))
+        except FeedValidationError as exc:
+            log.warning("bootstrap RDAP indisponível", extra={"motivo": str(exc)[:200]})
+
     db = _db()
+    if argv == ["expiracao"]:
+        expiry(db)
+        return 0
     if argv == ["fugas"]:
         if not key:
             print("falta PERIMETRO_HIBP_KEY_FILE", file=sys.stderr)
@@ -275,15 +405,17 @@ def main(argv: list[str]) -> int:  # pragma: no cover - testado no Compose
     log.info(
         "serviço intel pronto", extra={"intervalo_horas": interval / 3600, "sem_rede": offline}
     )
-    next_leaks = 0.0
+    next_daily = 0.0
     while True:
         if offline:
             reevaluate_all(db)
         else:
             run_once(db, get, sources)
-            if key and time.monotonic() >= next_leaks:
-                leaks(db)
-                next_leaks = time.monotonic() + 24 * 3600
+            if time.monotonic() >= next_daily:
+                expiry(db)
+                if key:
+                    leaks(db)
+                next_daily = time.monotonic() + 24 * 3600
         if argv == ["uma-vez"]:
             return 0
         time.sleep(interval)

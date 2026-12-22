@@ -1,7 +1,7 @@
 {
   "name": "perimetro-painel",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.4.0",
   "license": "AGPL-3.0-only",
   "type": "module",
   "engines": {
@@ -11,7 +11,8 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "demo": "npm run build && node ../tools/painel-preview/servidor.mjs"
   },
   "dependencies": {
     "react": "19.3.1",

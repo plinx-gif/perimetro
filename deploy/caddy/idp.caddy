@@ -1,0 +1,15 @@
+# IdP incluído (ADR 0044): o Keycloak em /idp/, só com compose.idp.yaml.
+# A consola de administração e a API de administração não são publicadas.
+@idp_admin path /idp/admin /idp/admin/*
+handle @idp_admin {
+	error 404
+}
+handle /idp/* {
+	reverse_proxy {$PERIMETRO_IDP_UPSTREAM} {
+		header_down -Server
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 30s
+		}
+	}
+}

@@ -21,14 +21,17 @@ from __future__ import annotations
 
 import zlib
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 
 from perimetro.core.sanitize import clean_text
 from perimetro.reports import ttf
+from perimetro.reports.compliance import mapping
 from perimetro.reports.data import Export, FindingRow
+from perimetro.reports.remediation import Remedy, remedy_for
 
 MAX_PDF_ROWS = 2_000
 
@@ -37,7 +40,7 @@ A4_PORTRAIT = (595, 842)
 PAGE_WIDTH, PAGE_HEIGHT = A4_LANDSCAPE
 MARGIN = 36
 TABLE_SIZE = 7.5
-ROW_HEIGHT = 13.0
+ROW_HEIGHT = 14.5
 
 # F1 texto, F2 ênfase, F3 identificadores (CVE, IP, portas), F4 títulos e números.
 FONTS: dict[str, ttf.Font] = {
@@ -61,6 +64,12 @@ PALETTE: dict[str, tuple[int, int, int]] = {
     "papel": (0xF5, 0xF3, 0xEF),
     "marca": (0x0E, 0x5A, 0x52),
     "grafite": (0x4A, 0x4F, 0x56),
+    # Capa: painel escuro, a mesma cor da navegação do painel web (ADR 0051).
+    "noite": (0x10, 0x13, 0x17),
+    "traco": (0x25, 0x2A, 0x31),
+    "noite-texto": (0xB9, 0xBD, 0xC3),
+    "sinal": (0x4F, 0xB3, 0xA5),
+    "branco": (0xFF, 0xFF, 0xFF),
     "P1": (0xA3, 0x16, 0x1B),
     "P2": (0xC2, 0x7C, 0x0E),
     "P3": (0x25, 0x63, 0xA8),
@@ -70,19 +79,6 @@ PALETTE: dict[str, tuple[int, int, int]] = {
 TIERS = ("P1", "P2", "P3", "P4")
 TIER_NAMES = {"P1": "Urgente", "P2": "Alta", "P3": "Média", "P4": "Baixa"}
 
-# Colunas do relatório técnico: (título, fonte, largura em pontos, alinhado à direita).
-# A soma cabe na largura útil da A4 horizontal (842 - 2 * 36).
-COLUMNS: tuple[tuple[str, str, float, bool], ...] = (
-    ("Prioridade", "F2", 62, False),
-    ("Pont.", "F3", 34, True),
-    ("KEV", "F1", 34, False),
-    ("CVE ou regra", "F3", 116, False),
-    ("Host", "F1", 158, False),
-    ("IP e porta", "F3", 118, False),
-    ("Produto e versão", "F1", 132, False),
-    ("Estado", "F1", 58, False),
-    ("Visto a", "F3", 58, True),
-)
 _CELL_PAD = 8
 
 
@@ -244,13 +240,33 @@ def decimal_pt(value: Decimal | float, places: int = 1) -> str:
     return f"{value:.{places}f}".replace(".", ",")
 
 
-# --- Composição comum aos dois relatórios --------------------------------------------
+# --- Composição comum aos relatórios -------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Column:
+    """Coluna de uma tabela. ``kind``: ``texto`` ou ``prioridade`` (marcador de cor)."""
+
+    title: str
+    font: str
+    width: float
+    right: bool = False
+    kind: str = "texto"
+
+
+@dataclass(frozen=True, slots=True)
+class Cover:
+    """Capa: título, subtítulo e a ficha do documento."""
+
+    title: str
+    subtitle: str
+    facts: tuple[tuple[str, str], ...]
 
 
 class Canvas:
-    """Páginas com a mesma identidade: cabeçalho com a marca, bloco de título, secções
-    com título serifado e rodapé com paginação. Só posiciona; o texto é sempre
-    escapado na serialização."""
+    """Páginas com a mesma identidade (ADR 0051): capa com a marca em grande e o índice,
+    cabeçalho corrido, secções, tabelas com o cabeçalho repetido e rodapé com
+    paginação. Só posiciona; o texto é sempre escapado na serialização."""
 
     def __init__(
         self, size: tuple[int, int], kind: str, organization: str, margin: float = MARGIN
@@ -260,7 +276,8 @@ class Canvas:
         self.kind = kind
         self.organization = fit(organization, 60)
         self.pages: list[list[Item]] = [[]]
-        self.top = self.height - margin - 30
+        self.contents: list[tuple[str, int]] = []  # (secção, índice da página)
+        self.top = self.height - margin - 34
         self.bottom = margin + 16
         self.y: float = self.top
 
@@ -274,6 +291,11 @@ class Canvas:
 
     def add(self, item: Item) -> None:
         self.pages[-1].append(item)
+
+    def new_page(self) -> None:
+        if self.pages[-1]:
+            self.pages.append([])
+        self.y = self.top
 
     def space(self, needed: float) -> bool:
         """Garante ``needed`` pontos na página; devolve True se abriu outra."""
@@ -310,33 +332,53 @@ class Canvas:
         width: float | None = None,
         leading: float | None = None,
     ) -> None:
-        for line in wrap(text, font, size, (width or self.inner) - indent):
+        for line in wrap(text, font, size, width or self.inner - indent):
             self.text(line, font=font, size=size, color=color, indent=indent, leading=leading)
+
+    def keep_together(self, draw: Callable[[], None]) -> None:
+        """Desenha um bloco inteiro na mesma página: se a mudança de página o partir ao
+        meio, desfaz e volta a desenhá-lo no início da seguinte."""
+        pages, items, y = len(self.pages), len(self.pages[-1]), self.y
+        draw()
+        if len(self.pages) > pages and y < self.top:
+            del self.pages[pages:]
+            del self.pages[-1][items:]
+            self.new_page()
+            draw()
+
+    def right_text(  # noqa: PLR0913, PLR0917 - posicionamento explícito
+        self, x: float, y: float, text: str, font: str, size: float, color: str
+    ) -> None:
+        self.add(Text(font, size, x - text_width(text, font, size), y, text, color=color))
 
     def gap(self, size: float = 8) -> None:
         self.y -= size
 
-    def title(self, title: str, facts: Sequence[tuple[str, str]]) -> None:
-        """Título serifado e uma pequena ficha (rótulo à esquerda, valor à direita)."""
-        self.gap(6)
-        self.text(title, font="F4", size=24, color="tinta", leading=34)
-        label_width = max(text_width(label, "F1", 8) for label, _ in facts) + 14
-        for label, value in facts:
-            self.space(13)
-            self.y -= 9
-            self.add(Text("F1", 8, self.margin, self.y, label, color="suave"))
-            self.add(Text("F1", 9, self.margin + label_width, self.y, value, color="texto"))
-            self.y -= 4
-        self.gap(14)
+    def section(self, title: str, lead: str = "", *, new_page: bool = False) -> None:
+        """Secção: filete a toda a largura, título serifado e uma frase de entrada. Fica
+        no índice da capa."""
+        if new_page:
+            self.new_page()
+        else:
+            self.space(120)  # nunca deixa um título sozinho no fim da página
+        if self.y < self.top:
+            self.gap(20)
+        self.contents.append((title, len(self.pages) - 1))
+        self.add(Rule(self.margin, self.y, self.right, self.y, 1.2, "tinta"))
+        self.gap(9)
+        self.text(title, font="F4", size=17, color="tinta", leading=25)
+        if lead:
+            self.paragraph(lead, size=9, color="meta", width=min(self.inner, 470))
+        self.gap(10)
 
-    def section(self, title: str) -> None:
-        """Traço curto em tinta e título serifado em minúsculas."""
-        self.space(70)  # nunca deixa um título sozinho no fim da página
-        self.gap(14)
-        self.add(Rule(self.margin, self.y, self.margin + 22, self.y, 1.6, "tinta"))
-        self.gap(8)
-        self.text(title, font="F4", size=13.5, color="tinta", leading=22)
-        self.gap(2)
+    def subsection(self, title: str, note: str = "") -> None:
+        self.space(60)
+        self.y -= 10
+        self.add(Text("F2", 10, self.margin, self.y, title, color="tinta"))
+        if note:
+            x = self.margin + text_width(title, "F2", 10) + 8
+            self.add(Text("F1", 8, x, self.y, note, color="meta"))
+        self.y -= 7
 
     def tier_marker(self, x: float, baseline: float, tier: str, size: float = 8) -> float:
         """Quadrado com a cor da prioridade e o texto (nunca só a cor). Devolve o x final."""
@@ -352,7 +394,7 @@ class Canvas:
         As partes são proporcionais; uma prioridade a zero não desenha nada, mas fica
         na legenda com 0. Entre partes há um intervalo branco de 1,5 pt."""
         total = sum(counts.get(t, 0) for t in TIERS)
-        height = 12
+        height = 14
         top = self.y
         if total == 0:
             self.add(Rect(x, top - height, width, height, "linha-clara"))
@@ -372,55 +414,168 @@ class Canvas:
             end = self.tier_marker(cx, legend_y, tier, 7.5)
             self.add(Text("F1", 7.5, end + 4, legend_y, TIER_NAMES[tier], color="meta"))
             value = str(counts.get(tier, 0))
-            self.add(Text("F4", 11, cx, legend_y - 15, value, color="tinta"))
-        self.y = legend_y - 22
+            self.add(Text("F4", 13, cx, legend_y - 17, value, color="tinta"))
+        self.y = legend_y - 24
 
-    def headline(self, number: int, label: str, sub: str, counts: Mapping[str, int]) -> None:
-        """Número principal à esquerda e a distribuição por prioridade à direita."""
-        self.space(80)
-        top = self.y
-        value = str(number)
-        self.add(Text("F4", 44, self.margin, top - 40, value, color="tinta"))
-        x = self.margin + max(text_width(value, "F4", 44), 26) + 12
-        self.add(Text("F2", 10.5, x, top - 22, label, color="tinta"))
-        self.add(Text("F1", 8.5, x, top - 36, sub, color="meta"))
-        bar_x = self.margin + self.inner * 0.5
-        self.y = top - 4
-        self.priority_bar(counts, bar_x, self.right - bar_x)
-        self.y = min(self.y, top - 56)
-        self.gap(6)
-        self.add(Rule(self.margin, self.y, self.right, self.y, 0.5, "linha"))
-        self.gap(14)
+    def figures(self, items: Sequence[tuple[str, str, str]], width: float) -> float:
+        """Coluna de números na margem: valor serifado, rótulo e nota, com um filete entre
+        eles. Devolve o y onde acaba (não move o cursor)."""
+        y = self.y
+        for i, (value, label, note) in enumerate(items):
+            if i:
+                self.add(Rule(self.margin, y, self.margin + width, y, 0.5, "linha"))
+                y -= 6
+            y -= 25
+            self.add(Text("F4", 27, self.margin, y, value, color="tinta"))
+            y -= 13
+            self.add(Text("F2", 8.5, self.margin, y, label, color="tinta"))
+            if note:
+                y -= 10.5
+                self.add(Text("F1", 7.5, self.margin, y, note, color="meta"))
+            y -= 11
+        return y
 
-    def _mark(self, items: list[Item], x: float, y: float, size: float) -> None:
+    # Tabelas
+
+    def table_header(self, columns: Sequence[Column]) -> None:
+        self.space(ROW_HEIGHT * 3)
+        self.y -= ROW_HEIGHT - 3
+        x = self.margin
+        for c in columns:
+            tx = x + c.width - _CELL_PAD - text_width(c.title, "F2", 7) if c.right else x
+            self.add(Text("F2", 7, tx, self.y, c.title, color="meta"))
+            x += c.width
+        self.y -= 5
+        self.add(Rule(self.margin, self.y, self.right, self.y, 0.8, "tinta"))
+
+    def table_row(
+        self, columns: Sequence[Column], cells: Sequence[str], *, rule: bool = True
+    ) -> None:
+        """Uma linha; se não couber, abre página e repete o cabeçalho."""
+        if self.space(ROW_HEIGHT):
+            self.table_header(columns)
+        self.y -= ROW_HEIGHT
+        base = self.y + 4.7
+        x = self.margin
+        for value, c in zip(cells, columns, strict=True):
+            if c.kind == "prioridade":
+                if value:
+                    self.tier_marker(x, base, value, TABLE_SIZE)
+            else:
+                size = TABLE_SIZE - 0.5 if c.font == "F3" else TABLE_SIZE
+                text = fit_width(value, c.font, size, c.width - _CELL_PAD)
+                tx = x + c.width - _CELL_PAD - text_width(text, c.font, size) if c.right else x
+                if text:
+                    self.add(Text(c.font, size, tx, base, text, color="texto"))
+            x += c.width
+        if rule:
+            self.add(Rule(self.margin, self.y, self.right, self.y, 0.3, "linha-clara"))
+
+    def code(self, text: str, indent: float = 0) -> None:
+        """Bloco de configuração: Mono sobre papel, com os espaços do original. As linhas
+        compridas partem-se pela largura; o fundo é por linha, para poder mudar de página."""
+        size, step = 7.5, 11.0
+        x = self.margin + indent
+        width = self.inner - indent
+        limit = max(int((width - 16) / text_width("0", "F3", size)), 20)
+        lines: list[str] = []
+        for raw in text.expandtabs(2).split("\n"):
+            rest = raw
+            while len(rest) > limit:  # parte num espaço, se houver um razoável
+                cut = rest.rfind(" ", limit // 2, limit) + 1 or limit
+                lines.append(rest[:cut])
+                rest = "    " + rest[cut:]
+            lines.append(rest)
+        for i, line in enumerate(lines):
+            self.space(step + (6 if i == 0 else 0))
+            self.y -= step
+            self.add(Rect(x, self.y - 3, width, step + 0.2, "papel"))
+            if line.strip():
+                self.add(Text("F3", size, x + 8, self.y, line, preformatted=True, color="tinta"))
+        self.gap(8)
+
+    # Marca, capa, cabeçalho e rodapé
+
+    def _mark(  # noqa: PLR0913, PLR0917 - posicionamento explícito
+        self, items: list[Item], x: float, y: float, size: float, color: str, dot_color: str
+    ) -> None:
         """A marca: um quadrado aberto num canto (o perímetro) e um ponto do lado de
         fora (o que ficou exposto). Só retângulos, como o resto do documento."""
         s, t = size, max(size * 0.14, 1.2)
-        items.append(Rect(x, y, t, s, "tinta"))  # esquerda
-        items.append(Rect(x, y, s, t, "tinta"))  # base
-        items.append(Rect(x + s - t, y, t, s * 0.55, "tinta"))  # direita, metade
-        items.append(Rect(x, y + s - t, s * 0.55, t, "tinta"))  # topo, metade
+        items.append(Rect(x, y, t, s, color))  # esquerda
+        items.append(Rect(x, y, s, t, color))  # base
+        items.append(Rect(x + s - t, y, t, s * 0.55, color))  # direita, metade
+        items.append(Rect(x, y + s - t, s * 0.55, t, color))  # topo, metade
         dot = s * 0.3
-        items.append(Rect(x + s - dot * 0.6, y + s - dot * 0.6, dot, dot, "marca"))
+        items.append(Rect(x + s - dot * 0.6, y + s - dot * 0.6, dot, dot, dot_color))
 
-    def finish(self, note: str) -> list[list[Item]]:
-        total = len(self.pages)
+    def _cover(self, cover: Cover, total: int) -> list[Item]:
+        """Painel escuro com a marca em grande, título, ficha e índice."""
+        items: list[Item] = []
+        m = self.margin
+        portrait = self.width < self.height
+        base = self.height * 0.44
+        panel = self.height - base
+        items.append(Rect(0, base, self.width, panel, "noite"))
+        # Na vertical a marca fica acima do título; na horizontal, ao lado.
+        size, lift = (panel * 0.44, 0.38) if portrait else (panel * 0.62, 0.14)
+        x = self.width - m - size * 1.12
+        self._mark(items, x, base + panel * lift, size, "traco", "sinal")
+        self._mark(items, m, self.height - m - 12, 13, "branco", "sinal")
+        items.append(Text("F2", 13, m + 21, self.height - m - 11, "Perímetro", color="branco"))
+        size_title = 32 if portrait else 36
+        lines = wrap(cover.title, "F4", size_title, self.inner * (0.9 if portrait else 0.55))
+        y = base + 52 + (len(lines) - 1) * size_title * 1.12
+        for line in lines:
+            items.append(Text("F4", size_title, m, y, line, color="branco"))
+            y -= size_title * 1.12
+        items.append(Text("F1", 11, m, base + 28, cover.subtitle, color="noite-texto"))
+
+        split = m + self.inner * (0.56 if portrait else 0.58)
+        y = base - 34
+        items.append(Text("F2", 9, m, y, "Documento", color="tinta"))
+        label_width = max(text_width(label, "F1", 8.5) for label, _ in cover.facts) + 16
+        y -= 22
+        for label, value in cover.facts:
+            items.append(Text("F1", 8.5, m, y, label, color="meta"))
+            for line in wrap(value, "F1", 9.5, split - 24 - m - label_width)[:4]:
+                items.append(Text("F1", 9.5, m + label_width, y, line, color="tinta"))
+                y -= 13
+            y -= 7
+
+        y = base - 34
+        items.append(Text("F2", 9, split, y, "Neste relatório", color="tinta"))
+        y -= 22
+        for title, index in self.contents:
+            items.append(Text("F1", 9.5, split, y, title, color="tinta"))
+            number = str(index + 2)
+            x = self.right - text_width(number, "F1", 9.5)
+            items.append(Text("F1", 9.5, x, y, number, color="meta"))
+            items.append(Rule(split, y - 6, self.right, y - 6, 0.4, "linha"))
+            y -= 20
+
+        note = wrap(CONFIDENTIAL_NOTE, "F1", 7.5, self.inner - 90)
+        for i, line in enumerate(note):
+            items.append(Text("F1", 7.5, m, m + 6 - i * 10, line, color="meta"))
+        page = f"Página 1 de {total}"
+        x = self.right - text_width(page, "F1", 7.5)
+        items.append(Text("F1", 7.5, x, m + 6, page, color="meta"))
+        return items
+
+    def finish(self, cover: Cover) -> list[list[Item]]:
+        total = len(self.pages) + 1
         head = self.height - self.margin + 2
         foot = self.margin - 14
-        for number, items in enumerate(self.pages, start=1):
-            self._mark(items, self.margin, head - 1, 10)
-            items.append(Text("F2", 10, self.margin + 16, head, "Perímetro", color="tinta"))
-            label = f"{self.kind}  ·  {self.organization}"
-            x = self.right - text_width(label, "F1", 7.5)
-            items.append(Text("F1", 7.5, x, head + 1, label, color="meta"))
-            rule_y = head - 10
-            items.append(Rule(self.margin, rule_y, self.right, rule_y, 0.6, "tinta"))
-            items.append(Rule(self.margin, foot + 12, self.right, foot + 12, 0.4, "linha"))
-            items.append(Text("F1", 7, self.margin, foot, note, color="suave"))
+        for number, items in enumerate(self.pages, start=2):
+            self._mark(items, self.margin, head - 1, 9, "tinta", "marca")
+            items.append(Text("F2", 8.5, self.margin + 15, head, self.kind, color="tinta"))
+            x = self.right - text_width(self.organization, "F1", 8)
+            items.append(Text("F1", 8, x, head, self.organization, color="meta"))
+            items.append(Text("F1", 7.5, self.margin, foot, "Confidencial", color="meta"))
             page = f"Página {number} de {total}"
             x = self.right - text_width(page, "F1", 7.5)
             items.append(Text("F1", 7.5, x, foot, page, color="meta"))
-        return self.pages
+        return [self._cover(cover, total), *self.pages]
 
 
 CONFIDENTIAL_NOTE = (
@@ -431,24 +586,71 @@ CONFIDENTIAL_NOTE = (
 
 # --- Relatório técnico ----------------------------------------------------------------
 
+_OPEN = ("aberto", "reaberto")
+_DAYS = {"P1": 3, "P2": 7, "P3": 30, "P4": 90}
+MAX_FIXES = 40
+FIX_HOSTS = 8
+TOP_HOSTS = 10
+
+# A soma cabe na largura útil da A4 horizontal (842 - 2 * 36).
+COLUMNS: tuple[Column, ...] = (
+    Column("Prio.", "F2", 40, kind="prioridade"),
+    Column("Pont.", "F3", 34, right=True),
+    Column("KEV", "F2", 28),
+    Column("EPSS", "F3", 40, right=True),
+    Column("CVSS", "F3", 34, right=True),
+    Column("CVE ou regra", "F3", 126),
+    Column("Host", "F1", 122),
+    Column("IP e porta", "F3", 104),
+    Column("Produto e versão", "F1", 88),
+    Column("Estado", "F1", 54),
+    Column("Prazo", "F3", 50, right=True),
+    Column("Visto a", "F3", 50, right=True),
+)
+
+_HOST_COLUMNS: tuple[Column, ...] = (
+    Column("Nome", "F3", 190),
+    Column("Dono", "F1", 114),
+    Column("Pior", "F2", 48, kind="prioridade"),
+    *(Column(t, "F1", 42, right=True) for t in TIERS),
+    Column("Total", "F2", 50, right=True),
+)
+
+_DECISION_COLUMNS: tuple[Column, ...] = (
+    Column("Prio.", "F2", 40, kind="prioridade"),
+    Column("CVE ou regra", "F3", 140),
+    Column("Host", "F1", 150),
+    Column("Decisão", "F1", 80),
+    Column("Reabre a", "F3", 60),
+    Column("Justificação", "F1", 300),
+)
+
+
+def iso_day(moment: datetime | None) -> str:
+    return "" if moment is None else moment.astimezone(UTC).strftime("%Y-%m-%d")
+
+
+def _where(r: FindingRow) -> str:
+    if r.port is None:  # achado do domínio (DNS e email)
+        return "DNS"
+    address = f"[{r.ip}]:{r.port}" if ":" in r.ip else f"{r.ip}:{r.port}"
+    return f"{address}/{r.protocol}"
+
 
 def _cells(r: FindingRow) -> list[str]:
-    ident = r.cve or r.rule or ""
-    if r.port is None:  # achado do domínio (DNS e email)
-        host_port = "DNS"
-    else:
-        host_port = f"[{r.ip}]:{r.port}" if ":" in r.ip else f"{r.ip}:{r.port}"
-    product = " ".join(p for p in (r.product, r.version) if p) or r.service
     return [
         r.tier,
         decimal_pt(r.score),
         "sim" if r.kev else "",
-        ident,
+        "" if r.epss is None else f"{decimal_pt(r.epss * 100)}%",
+        "" if r.cvss is None else decimal_pt(r.cvss),
+        r.cve or r.rule or "",
         r.hostname,
-        host_port if r.port is None else f"{host_port}/{r.protocol}",
-        product,
+        _where(r),
+        " ".join(p for p in (r.product, r.version) if p) or r.service,
         r.status.replace("_", " "),
-        r.last_seen.astimezone(UTC).strftime("%Y-%m-%d"),
+        iso_day(r.due),
+        iso_day(r.last_seen),
     ]
 
 
@@ -467,68 +669,225 @@ def _notes(export: Export) -> list[str]:
     return lines
 
 
-def _table_header(page: Canvas) -> None:
-    page.space(ROW_HEIGHT * 2 + 4)
-    page.y -= ROW_HEIGHT - 3
-    x = page.margin
-    for title, _, width, right in COLUMNS:
-        tx = x + width - _CELL_PAD - text_width(title, "F2", 7) if right else x
-        page.add(Text("F2", 7, tx, page.y, title, color="meta"))
-        x += width
-    page.y -= 5
-    page.add(Rule(page.margin, page.y, page.right, page.y, 0.8, "tinta"))
+def _summary(page: Canvas, export: Export, open_rows: Sequence[FindingRow]) -> None:
+    """Números na margem; à direita a distribuição e os nomes com mais problemas."""
+    page.section("Resumo")
+    kev = sum(1 for r in open_rows if r.kev)
+    late = sum(1 for r in open_rows if r.due is not None and r.due < export.generated_at)
+    top = page.y
+    end = page.figures(
+        [
+            (str(len(open_rows)), "em aberto", f"de {len(export.rows)} achados no relatório"),
+            (str(late), "fora do prazo", "P1 3 dias, P2 7, P3 30, P4 90"),
+            (str(kev), "com exploração confirmada", "em aberto e na lista KEV da CISA"),
+        ],
+        150,
+    )
+    main = 194.0
+    page.y = top - 4
+    page.priority_bar(Counter(r.tier for r in open_rows), page.margin + main, page.inner - main)
+    page.gap(6)
+    for line in _notes(export):
+        page.paragraph(line, size=8.5, color="meta", indent=main)
+        page.gap(3)
+    page.y = min(page.y, end)
+
+    hosts: dict[str, list[FindingRow]] = {}
+    for r in open_rows:
+        hosts.setdefault(r.hostname, []).append(r)
+    if not hosts:
+        return
+    page.gap(8)
+    page.subsection("Nomes com mais problemas em aberto", f"{len(hosts)} nomes afetados")
+    # Os números de prioridade ocupam a largura toda: o nome fica com o que sobra.
+    spare = page.inner - sum(c.width for c in _HOST_COLUMNS)
+    columns = (replace(_HOST_COLUMNS[0], width=190 + spare), *_HOST_COLUMNS[1:])
+    page.table_header(columns)
+    ranked = sorted(hosts.items(), key=lambda kv: (min(r.tier for r in kv[1]), -len(kv[1]), kv[0]))
+    for name, found in ranked[:TOP_HOSTS]:
+        tiers = Counter(r.tier for r in found)
+        page.table_row(
+            columns,
+            [
+                name,
+                next((r.owner for r in found if r.owner), "sem dono"),
+                min(tiers),
+                *(str(tiers[t]) if tiers[t] else "" for t in TIERS),
+                str(len(found)),
+            ],
+        )
 
 
-def _table_row(page: Canvas, row: FindingRow) -> None:
-    page.y -= ROW_HEIGHT
-    base = page.y + 4
-    x = page.margin
-    for value, (title, font, width, right) in zip(_cells(row), COLUMNS, strict=True):
-        if font == "F2":  # coluna da prioridade: marcador e texto
-            page.tier_marker(x, base, value, TABLE_SIZE)
-        else:
-            text = fit_width(value, font, TABLE_SIZE, width - _CELL_PAD)
-            size = TABLE_SIZE - 0.5 if font == "F3" else TABLE_SIZE
-            tx = x + width - _CELL_PAD - text_width(text, font, size) if right else x
-            bold = "F2" if value == "sim" and title == "KEV" else font
-            page.add(Text(bold, size, tx, base, text, color="texto"))
-        x += width
-    page.add(Rule(page.margin, page.y, page.right, page.y, 0.3, "linha-clara"))
+def _findings(page: Canvas, rows: Sequence[FindingRow]) -> None:
+    page.section(
+        "Achados por prioridade",
+        "Um achado por linha. O prazo conta desde que o problema abriu; sem prazo quando já "
+        "está corrigido ou decidido.",
+        new_page=True,
+    )
+    totals = Counter(r.tier for r in rows)
+    current = ""
+    for row in rows:
+        if row.tier != current:
+            if current:
+                page.gap(14)
+            current = row.tier
+            n = totals[current]
+            note = f"{n} achado{'s' if n != 1 else ''}, prazo de {_DAYS.get(current, 90)} dias"
+            page.subsection(TIER_NAMES.get(current, ""), note)
+            page.table_header(COLUMNS)
+        page.table_row(COLUMNS, _cells(row))
+
+
+def _fixes(page: Canvas, open_rows: Sequence[FindingRow]) -> None:
+    """Uma ficha por problema: onde está, o que se viu, como corrigir e referências."""
+    groups: dict[tuple[str | None, str | None], list[FindingRow]] = {}
+    for r in open_rows:
+        groups.setdefault((r.cve, None if r.cve else r.rule), []).append(r)
+    if not groups:
+        return
+    page.section(
+        "Correções",
+        "Uma ficha por problema em aberto, pela mesma ordem. Os exemplos usam o primeiro nome "
+        "afetado. As variantes para Caddy e Apache estão no painel, em Como corrigir.",
+        new_page=True,
+    )
+    indent = 132.0
+    for (cve, rule), found in list(groups.items())[:MAX_FIXES]:
+        page.keep_together(partial(_fix_card, page, cve, rule, found, indent))
+    if len(groups) > MAX_FIXES:
+        page.paragraph(
+            f"E mais {len(groups) - MAX_FIXES} problemas, com a correção no painel.",
+            size=8.5,
+            color="meta",
+        )
+
+
+def _recipes(page: Canvas, fix: Remedy, indent: float) -> None:
+    for recipe in fix.receitas:
+        if recipe.plataforma == "geral":
+            # Passos em texto; depois de uma linha vazia vêm comandos de exemplo.
+            steps, _, commands = recipe.texto.partition("\n\n")
+            for line in steps.split("\n"):
+                page.paragraph(line, size=8.5, indent=indent)
+            page.gap(4)
+            if commands:
+                page.code(commands, indent)
+        elif recipe.plataforma in _PRINTED:
+            page.space(34)
+            label = _PRINTED[recipe.plataforma]
+            page.text(label, font="F2", size=8, color="meta", indent=indent)
+            page.gap(1)
+            page.code(recipe.texto, indent)
+    if fix.nota:
+        page.paragraph(fix.nota, size=8.5, color="meta", indent=indent)
+
+
+def _fix_card(
+    page: Canvas, cve: str | None, rule: str | None, found: list[FindingRow], indent: float
+) -> None:
+    first = found[0]
+    kev = any(r.kev for r in found)
+    fix = remedy_for(rule, cve, kev=kev, host=first.hostname, dominio=first.domain)
+    page.space(118)
+    page.add(Rule(page.margin, page.y, page.right, page.y, 0.5, "linha"))
+    page.gap(14)
+    top = page.y
+    page.tier_marker(page.margin, top, min(r.tier for r in found), 9)
+    n = len(found)
+    page.add(Text("F1", 7.5, page.margin, top - 14, f"{n} ocorrência{'s' if n != 1 else ''}"))
+    if kev:
+        page.add(Text("F2", 7.5, page.margin, top - 25, "Na lista KEV", color="P1"))
+    ident = fit_width(cve or rule or "", "F3", 9, page.inner - indent)
+    page.add(Text("F3", 9, page.margin + indent, top, ident, color="tinta"))
+    page.y = top - 6
+    if fix is not None:
+        page.paragraph(fix.titulo, font="F2", size=10.5, color="tinta", indent=indent)
+    places = [r.hostname if r.port is None else f"{r.hostname}:{r.port}" for r in found]
+    unique = list(dict.fromkeys(places))
+    more = f" e mais {len(unique) - FIX_HOSTS}" if len(unique) > FIX_HOSTS else ""
+    facts = [("Onde", ", ".join(unique[:FIX_HOSTS]) + more)]
+    products = dict.fromkeys(" ".join(p for p in (r.product, r.version) if p) for r in found)
+    seen = ", ".join([p for p in products if p][:4])
+    if seen:
+        facts.append(("Observado", seen))
+    facts.append(
+        (
+            "Deteção",
+            f"{first.confidence}; visto entre {iso_day(min(r.first_seen for r in found))} e "
+            f"{iso_day(max(r.last_seen for r in found))}",
+        )
+    )
+    controls = mapping(cve, rule, kev)
+    refs = f"ISO 27001 {controls.iso_text()}; NIS2 {controls.nis2_text()}"
+    if cve:
+        refs = f"nvd.nist.gov/vuln/detail/{cve}; {refs}"
+    facts.append(("Referências", refs))
+    for label, value in facts:
+        page.space(12)
+        page.add(Text("F1", 8, page.margin + indent, page.y - 8, label, color="meta"))
+        page.paragraph(value, size=8, indent=indent + 62, leading=11.5)
+    page.gap(5)
+    if fix is None:
+        page.paragraph("Sem receita pronta: siga o aviso do fornecedor.", size=8.5, indent=indent)
+    else:
+        _recipes(page, fix, indent)
+    page.gap(12)
+
+
+_PRINTED = {"nginx": "nginx", "dns": "Zona DNS"}
+
+
+def _decisions(page: Canvas, rows: Sequence[FindingRow]) -> None:
+    decided = [r for r in rows if r.decision_why]
+    if not decided:
+        return
+    page.section(
+        "Riscos aceites e falsos positivos",
+        "Decisões em vigor, com a justificação registada por quem decidiu.",
+    )
+    page.table_header(_DECISION_COLUMNS)
+    for r in decided:
+        # A justificação nunca é cortada: continua nas linhas seguintes.
+        lines = wrap(r.decision_why, "F1", TABLE_SIZE, _DECISION_COLUMNS[-1].width - _CELL_PAD)
+        for i, line in enumerate(lines):
+            head = (
+                [
+                    r.tier,
+                    r.cve or r.rule or "",
+                    r.hostname,
+                    r.status.replace("_", " "),
+                    iso_day(r.decision_until),
+                ]
+                if i == 0
+                else [""] * 5
+            )
+            page.table_row(_DECISION_COLUMNS, [*head, line], rule=i == len(lines) - 1)
 
 
 def _layout(export: Export) -> list[list[Item]]:
     page = Canvas(A4_LANDSCAPE, "Relatório técnico", export.organization)
-    tiers = Counter(r.tier for r in export.rows)
-    open_rows = sum(1 for r in export.rows if r.status in ("aberto", "reaberto"))
-    kev = sum(1 for r in export.rows if r.kev)
-    page.title(
-        "Relatório de exposição externa",
-        [
-            ("Organização", fit(export.organization, 80)),
-            ("Gerado a", long_date(export.generated_at)),
-            ("Achados", f"{len(export.rows)} no total, {open_rows} abertos ou reabertos"),
-        ],
-    )
-    page.headline(
-        len(export.rows),
-        "achados neste relatório",
-        f"{kev} com exploração confirmada (lista KEV da CISA)",
-        tiers,
-    )
-    for line in _notes(export):
-        page.paragraph(line, size=8.5, color="meta")
-
-    if not export.rows:
+    open_rows = [r for r in export.rows if r.status in _OPEN]
+    _summary(page, export, open_rows)
+    if export.rows:
+        _findings(page, export.rows)
+        _fixes(page, open_rows)
+        _decisions(page, export.rows)
+    else:
         page.gap(6)
         page.text("Sem achados registados.")
-        return page.finish(CONFIDENTIAL_NOTE)
-    page.section("Achados por prioridade")
-    _table_header(page)
-    for row in export.rows:
-        if page.space(ROW_HEIGHT):
-            _table_header(page)
-        _table_row(page, row)
-    return page.finish(CONFIDENTIAL_NOTE)
+    return page.finish(
+        Cover(
+            "Relatório técnico de vulnerabilidades",
+            "Relatório de exposição externa",
+            (
+                ("Organização", fit(export.organization, 80)),
+                ("Gerado a", long_date(export.generated_at)),
+                ("Conteúdo", f"{len(export.rows)} achados, {len(open_rows)} em aberto"),
+                ("Destina-se a", "Equipa que vai corrigir"),
+            ),
+        )
+    )
 
 
 # --- Serialização -------------------------------------------------------------------

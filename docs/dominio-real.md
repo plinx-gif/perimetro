@@ -26,7 +26,7 @@ sudo bash deploy/lab/tudo.sh DOMINIO
      token, carrega só em Enter, e ele mostra os registos a criar em cada fase e espera
      que carregues em Enter. O FreeDNS não suporta CAA, por isso esse achado fica.
 2. **Só na opção A:** o token do deSEC. Não o guardes em ficheiro: o script pede-o.
-3. **A VM Mint** do [mint.md](mint.md) com o repositório clonado. Se ainda não construíste
+3. **A VM Mint** do [agentes/mint.md](agentes/mint.md) com o repositório clonado. Se ainda não construíste
    as imagens, o script fá-lo (a primeira vez demora).
 
 ## Correr

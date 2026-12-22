@@ -367,7 +367,10 @@ def main() -> int:
     web = {f["rule"]: f["tier"] for f in findings}
     expected_web = {
         "tls-certificado-autoassinado": "P3",
-        "tls-certificado-a-expirar": "P3",  # o certificado do lab vale 2 dias
+        # O certificado do lab vale 2 dias: última semana, P2 (ADR 0047).
+        "tls-certificado-a-expirar": "P2",
+        # O alvo anuncia nginx/1.18.0, em fim de vida desde 2021 (ADR 0047).
+        "software-fim-de-vida": "P2",
         "http-hsts-em-falta": "P4",
         "http-csp-em-falta": "P4",
     }
@@ -429,6 +432,13 @@ def main() -> int:
         and report.content.startswith(b"%PDF-1.7")
         and report.content.rstrip().endswith(b"%%EOF"),
         "relatório PDF gerado",
+    )
+    surface = c.get(f"/v1/orgs/{org}/report-superficie.pdf", headers=auth("admin-a"))
+    check(
+        surface.status_code == 200
+        and surface.content.startswith(b"%PDF-1.7")
+        and surface.content.rstrip().endswith(b"%%EOF"),
+        "relatório da superfície de ataque gerado",
     )
     executive = c.get(f"/v1/orgs/{org}/report-executivo.pdf", headers=auth("admin-a"))
     # Conteúdo das páginas; os streams das fontes embutidas têm /Length1 e ficam de fora.

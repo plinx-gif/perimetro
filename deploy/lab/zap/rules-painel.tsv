@@ -1,0 +1,9 @@
+# Regras do ZAP ativo contra o painel (pelo Caddy e pelo BFF, com sessão OIDC), revistas
+# (id<TAB>nível<TAB>nome). Qualquer aviso ou falha que não esteja aqui faz falhar o CI.
+#
+# 2: o export CSV traz o IP de cada ativo analisado (é o produto). No laboratório o
+# alvo está em 172.31.250.100, um IP privado; em produção são IP públicos do cliente.
+2	IGNORE	(Private IP Disclosure)
+#
+# 10049: informativo; as respostas levam no-store de propósito.
+10049	IGNORE	(Non-Storable Content)
