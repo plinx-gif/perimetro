@@ -20,6 +20,9 @@ updates:
       # Os tipos acompanham a versão do Node usada no build (22.x), não a mais recente.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # O typescript-eslint só suporta o TypeScript até à 6.0; a 7 entra quando ele a aceitar.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -47,3 +50,7 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    ignore:
+      # A BD do Keycloak incluído: a mesma razão do PostgreSQL dos Dockerfiles.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
