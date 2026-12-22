@@ -3,7 +3,7 @@
 - Estado: Aceite (17/12/2026).
 
 ## Contexto
-A revisão externa (docs/revisao-externa-v1.4.md) notou que o Perímetro olhava sobretudo
+A revisão externa (docs/projeto/revisao-externa-v1.4.md) notou que o Perímetro olhava sobretudo
 para a web. Muitos incidentes em PME começam noutro sítio: RDP atacado por força bruta,
 Redis ou MongoDB sem autenticação, a API do Docker aberta, SMB na Internet. O nmap já
 corria com `-sV`, mas o processador só usava o resultado para produtos com CVE no KEV e

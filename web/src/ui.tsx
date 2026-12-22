@@ -42,10 +42,18 @@ export function PageHeader({
 }
 
 /** Tabela que desliza na horizontal dentro do bloco, em vez de alargar a página. */
-export function TableScroll({ label, children }: { label: string; children: ReactNode }) {
+export function TableScroll({
+  label,
+  children,
+  className,
+}: {
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
     // Em ecrãs estreitos a tabela desliza dentro do bloco: tem de receber foco para o teclado a deslizar.
-    <div className="tabela" role="region" aria-label={label} tabIndex={0}>
+    <div className={className ? `tabela ${className}` : "tabela"} role="region" aria-label={label} tabIndex={0}>
       {children}
     </div>
   );
@@ -104,6 +112,29 @@ export function DistBar({ counts, label }: { counts: { id: string; n: number }[]
       {rects.map((r) => (
         <rect key={r.id} className={`fundo-${r.id.toLowerCase()}`} x={r.x} y={0} width={r.width} height={10} />
       ))}
+    </svg>
+  );
+}
+
+/** Barra por prioridades à escala de um máximo comum, para comparar linhas de uma tabela. */
+export function StackBar({ counts, max }: { counts: { id: string; n: number }[]; max: number }) {
+  const parts = counts.filter((c) => c.n > 0);
+  return (
+    <svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+      <rect className="fundo-vazio" x={0} y={0} width={100} height={8} />
+      {parts.map((c, i) => {
+        const before = parts.slice(0, i).reduce((sum, p) => sum + p.n, 0);
+        return (
+          <rect
+            key={c.id}
+            className={`fundo-${c.id.toLowerCase()}`}
+            x={(100 * before) / max}
+            y={0}
+            width={Math.max((100 * c.n) / max - 0.6, 0.6)}
+            height={8}
+          />
+        );
+      })}
     </svg>
   );
 }
@@ -176,6 +207,22 @@ const diaHora = new Intl.DateTimeFormat("pt-PT", {
 
 export function shortDay(iso: string): string {
   return dia.format(new Date(iso));
+}
+
+const diaAno = new Intl.DateTimeFormat("pt-PT", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+export function longDay(iso: string): string {
+  return diaAno.format(new Date(iso));
+}
+
+/** Nome do ativo com a porta, quando a há. */
+export function where(f: { hostname: string; port: number | null }): string {
+  return f.port === null ? f.hostname : `${f.hostname}:${String(f.port)}`;
 }
 
 export function dayTime(iso: string): string {

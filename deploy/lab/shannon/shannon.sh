@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Liga o Shannon (KeygraphHQ) ao laboratório do Perímetro com a rede fechada (docs/shannon.md).
+# Liga o Shannon (KeygraphHQ) ao laboratório do Perímetro com a rede fechada (docs/agentes/shannon.md).
 #
 #   sudo bash deploy/lab/shannon/shannon.sh rede       # depois de "pentest.sh up" e de "docker compose up -d" no clone do Shannon
 #   sudo bash deploy/lab/shannon/shannon.sh verificar  # prova: lab acessível, Internet e anfitrião fechados

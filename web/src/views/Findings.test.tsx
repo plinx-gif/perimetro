@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Organization } from "../api";
+import { ladder } from "./FindingPanel";
 import { Findings } from "./Findings";
 
 const ORG: Organization = { id: "0b9c2f9e-6a4b-4c51-9a8f-1f2e3d4c5b6a", name: "Exemplo", role: "viewer" };
@@ -26,6 +27,13 @@ function finding(id: string, tier: string, status: string, score = 50) {
     prazo: status === "aberto" || status === "reaberto" ? "2026-12-04T10:00:00Z" : null,
     prazo_ultrapassado: false,
   };
+}
+
+/** Abre a análise do primeiro achado da lista. */
+function openFirst() {
+  const [first] = document.querySelectorAll<HTMLButtonElement>("tbody button.abrir");
+  if (first === undefined) throw new Error("lista vazia");
+  fireEvent.click(first);
 }
 
 function serve(body: unknown) {
@@ -88,11 +96,8 @@ describe("Findings", () => {
     );
     render(<Findings org={{ ...ORG, role: "analyst" }} onUnauthorized={() => undefined} />);
     expect(await screen.findByText(/re-teste: continua/)).toBeTruthy();
-    const buttons = screen.getAllByRole("button", { name: "Re-testar" });
-    expect(buttons).toHaveLength(2);
-    const [first] = buttons;
-    if (first === undefined) throw new Error("sem botão");
-    fireEvent.click(first);
+    openFirst();
+    fireEvent.click(await screen.findByRole("button", { name: "Re-testar" }));
     expect(await screen.findByText(/Re-teste pedido para www.exemplo.pt/)).toBeTruthy();
     expect(calls).toContainEqual({
       url: `/api/v1/orgs/${ORG.id}/findings/0b9c2f9e-6a4b-4c51-9a8f-000000000001/retest`,
@@ -104,6 +109,8 @@ describe("Findings", () => {
     serve([finding("a", "P1", "aberto")]);
     render(<Findings org={ORG} onUnauthorized={() => undefined} />);
     await screen.findByText("achado em aberto");
+    openFirst();
+    expect(await screen.findByRole("heading", { name: "Porquê esta prioridade" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Re-testar" })).toBeNull();
   });
 
@@ -160,6 +167,8 @@ describe("Findings", () => {
       }),
     );
     render(<Findings org={{ ...ORG, role: "admin" }} onUnauthorized={() => undefined} />);
+    await screen.findByText("achado em aberto");
+    openFirst();
     fireEvent.click(await screen.findByRole("button", { name: "Decidir" }));
     const submit = screen.getByRole("button", { name: "Registar decisão" });
     expect((submit as HTMLButtonElement).disabled).toBe(true);
@@ -191,6 +200,8 @@ describe("Findings", () => {
       }),
     );
     render(<Findings org={{ ...ORG, role: "admin" }} onUnauthorized={() => undefined} />);
+    await screen.findByText("achado em aberto");
+    openFirst();
     fireEvent.click(await screen.findByRole("button", { name: "Decidir" }));
     fireEvent.click(screen.getByLabelText("Falso positivo"));
     expect(screen.queryByLabelText(/Volta a abrir em/)).toBeNull();
@@ -212,6 +223,8 @@ describe("Findings", () => {
         const body = url.endsWith(id)
           ? {
               ...finding(id, "P3", "aberto"),
+              first_seen: "2026-12-01T10:00:00Z",
+              last_seen: "2026-12-08T10:00:00Z",
               correcao: {
                 titulo: "Ativar HSTS em www.exemplo.pt",
                 nota: "Comece com max-age=300.",
@@ -226,7 +239,8 @@ describe("Findings", () => {
       }),
     );
     render(<Findings org={ORG} onUnauthorized={() => undefined} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Como corrigir" }));
+    await screen.findByText("achado em aberto");
+    openFirst();
     expect(await screen.findByRole("heading", { name: "Ativar HSTS em www.exemplo.pt" })).toBeTruthy();
     expect(screen.getByText("Comece com max-age=300.")).toBeTruthy();
     // Os passos gerais não têm botão de copiar; a configuração do nginx tem.
@@ -261,5 +275,36 @@ describe("Findings", () => {
     expect(rows()).toBe(1);
     fireEvent.click(screen.getByRole("button", { name: /^P1/ }));
     expect(screen.getByText("Nenhum achado corresponde aos filtros.")).toBeTruthy();
+  });
+
+  it("explica o critério que decidiu a prioridade, com os limites do motor", () => {
+    const f = { ...finding("a", "P2", "aberto"), cve: "CVE-2024-6387", rule: null, kev: false, epss: 0.1, cvss: 8.1 };
+    expect(ladder(f).decisive).toBe(1);
+    expect(ladder({ ...f, kev: true }).decisive).toBe(0);
+    expect(ladder({ ...f, epss: 0.09 }).decisive).toBe(2);
+    expect(ladder({ ...f, epss: null, cvss: 6.9 }).decisive).toBe(-1);
+  });
+
+  it("abre pelo endereço, passa ao seguinte e devolve o foco à lista ao fechar", async () => {
+    const [a, b] = ["0b9c2f9e-6a4b-4c51-9a8f-000000000006", "0b9c2f9e-6a4b-4c51-9a8f-000000000007"];
+    serve([finding(a, "P1", "aberto"), { ...finding(b, "P2", "aberto"), rule: "dns-dmarc-em-falta" }]);
+    const onSelect = vi.fn();
+    render(<Findings org={ORG} onUnauthorized={() => undefined} initialSelected={a} onSelect={onSelect} />);
+    expect(await screen.findByRole("heading", { name: "Repositório .git acessível no site" })).toBe(document.activeElement);
+    fireEvent.click(screen.getByRole("button", { name: "Seguinte" }));
+    expect(screen.getByRole("heading", { name: "DMARC em falta" })).toBeTruthy();
+    expect(onSelect).toHaveBeenLastCalledWith(b);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Seguinte" }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Fechar" }));
+    await waitFor(() => {
+      expect(document.activeElement?.id).toBe(`achado-${b}`);
+    });
+    expect(onSelect).toHaveBeenLastCalledWith(null);
+  });
+
+  it("diz quando o achado do endereço não está na lista", async () => {
+    serve([finding("0b9c2f9e-6a4b-4c51-9a8f-000000000008", "P1", "aberto")]);
+    render(<Findings org={ORG} onUnauthorized={() => undefined} initialSelected="0b9c2f9e-6a4b-4c51-9a8f-000000000999" />);
+    expect(await screen.findByText(/não está na lista/)).toBeTruthy();
   });
 });

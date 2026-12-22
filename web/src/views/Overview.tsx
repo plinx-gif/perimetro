@@ -9,22 +9,27 @@ import {
   Notice,
   PageHeader,
   Prio,
+  StackBar,
   TIERS,
   TableScroll,
   dayTime,
   decimal,
   plural,
+  where,
 } from "../ui";
-import { prazoTexto } from "./Findings";
+import { findingTitle } from "../regras";
+import type { Navigate } from "../route";
+import { Evolucao } from "./Evolucao";
+import { evolutionScans, useEvolution } from "./evolucao";
+import { prazoTexto } from "./findingParts";
+import { MapaDecisao } from "./MapaDecisao";
 import { PrimeiroScan } from "./PrimeiroScan";
 import { useLoad } from "./useLoad";
-
-type Target = "achados" | "ativos" | "scans" | "dominios";
 
 interface Props {
   org: Organization;
   onUnauthorized: () => void;
-  onNavigate: (tab: Target) => void;
+  onNavigate: Navigate;
 }
 
 const ABERTOS = new Set(["aberto", "reaberto"]);
@@ -57,11 +62,7 @@ function tierRank(t: string | null): number {
   return i < 0 ? 99 : i;
 }
 
-function where(f: Finding): string {
-  return f.port === null ? f.hostname : `${f.hostname}:${String(f.port)}`;
-}
-
-function Queue({ open, agora }: { open: Finding[]; agora: number }) {
+function Queue({ open, agora, onOpen }: { open: Finding[]; agora: number; onOpen: (id: string) => void }) {
   if (open.length === 0) {
     return (
       <div className="vazio">
@@ -76,7 +77,15 @@ function Queue({ open, agora }: { open: Finding[]; agora: number }) {
         <li key={f.id}>
           <Prio tier={f.tier} />
           <span className="ident">
-            {f.cve ?? f.rule ?? "—"}
+            <button
+              type="button"
+              className="abrir"
+              onClick={() => {
+                onOpen(f.id);
+              }}
+            >
+              {findingTitle(f)}
+            </button>
             {f.kev && (
               <>
                 {" "}
@@ -128,7 +137,7 @@ function Deadlines({ open, agora }: { open: Finding[]; agora: number }) {
   );
 }
 
-function ExposedAssets({ assets }: { assets: Asset[] }) {
+function ExposedAssets({ assets, open, onOpen }: { assets: Asset[]; open: Finding[]; onOpen: (hostname: string) => void }) {
   const ranked = [...assets]
     .filter((a) => a.achados_abertos > 0)
     .sort(
@@ -156,24 +165,34 @@ function ExposedAssets({ assets }: { assets: Asset[] }) {
             <th>Dono</th>
             <th>Pior</th>
             <th className="num">Em aberto</th>
-            <th aria-hidden="true" />
+            <th>Por prioridade</th>
           </tr>
         </thead>
         <tbody>
           {ranked.map((a) => (
-            <tr key={a.hostname}>
+            <tr key={a.hostname} className="clicavel">
               <td>
-                <span className="linha-ident">{a.hostname}</span>
+                <button
+                  type="button"
+                  className="abrir linha-ident"
+                  onClick={() => {
+                    onOpen(a.hostname);
+                  }}
+                >
+                  {a.hostname}
+                </button>
               </td>
               <td>{a.criticidade}</td>
               <td>{a.dono || <span className="discreto">sem dono</span>}</td>
               <td>{a.pior_prioridade ? <Prio tier={a.pior_prioridade} /> : "—"}</td>
               <td className="num">{a.achados_abertos}</td>
               <td className="barras-celula">
-                <Meter
-                  value={a.achados_abertos}
+                <StackBar
                   max={max}
-                  tone={(a.pior_prioridade ?? "p4").toLowerCase()}
+                  counts={TIERS.map((t) => ({
+                    id: t.id,
+                    n: open.filter((f) => f.hostname === a.hostname && f.tier === t.id).length,
+                  }))}
                 />
               </td>
             </tr>
@@ -198,6 +217,11 @@ export function Overview({ org, onUnauthorized, onNavigate }: Props) {
   const schedules = useLoad(loadSchedules, onUnauthorized);
   const urls = exportUrls(org.id);
   const [agora] = useState(() => Date.now());
+  const evolution = useEvolution(org.id, scans.data, onUnauthorized);
+  const historyError = scans.error ?? evolution.error;
+  const openFinding = (id: string) => {
+    onNavigate("achados", { item: id });
+  };
 
   // Sem nenhum scan concluído, a visão geral é o assistente do primeiro scan (ADR 0044). A API
   // devolve só os 100 scans mais recentes: com a lista cheia, pode haver um concluído antes.
@@ -257,46 +281,71 @@ export function Overview({ org, onUnauthorized, onNavigate }: Props) {
         !findings.error && <Loading what="a visão geral" />
       ) : (
         <>
-          <div className={`veredicto nivel-${v.level}`}>
-            <p>{v.text}</p>
-            {late > 0 && (
-              <span className="discreto">
-                {plural(late, "achado passou", "achados passaram")} o prazo da prioridade.
-              </span>
-            )}
+          <div className={`postura nivel-${v.level}`}>
+            <div className="postura-leitura">
+              <p className="postura-frase">{v.text}</p>
+              {late > 0 && (
+                <p className="postura-prazo">
+                  {plural(late, "achado passou", "achados passaram")} o prazo da prioridade.
+                </p>
+              )}
+            </div>
+            <div className="postura-distribuicao">
+              {open.length === 0 ? (
+                <p className="discreto">Sem achados em aberto.</p>
+              ) : (
+                <>
+                  <DistBar
+                    counts={TIERS.map((t) => ({ id: t.id, n: counts[t.id] ?? 0 }))}
+                    label={`Por prioridade: ${TIERS.map((t) => `${t.id} ${t.name}: ${String(counts[t.id] ?? 0)}`).join(", ")}`}
+                  />
+                  <ul className="distribuicao" aria-hidden="true">
+                    {TIERS.map((t) => (
+                      <li key={t.id}>
+                        <span className={`prio prio-${t.id.toLowerCase()}`}>
+                          {t.id}
+                          <span className="nome">{t.name}</span>
+                        </span>
+                        <span className="valor">{counts[t.id]}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+            <dl className="livro" aria-label="Indicadores">
+              <div>
+                <dt>Em aberto</dt>
+                <dd>{open.length}</dd>
+              </div>
+              <div className={late > 0 ? "alerta" : undefined}>
+                <dt>Fora do prazo</dt>
+                <dd>{late}</dd>
+              </div>
+              {kevKnown ? (
+                <div className={kev > 0 ? "alerta" : undefined}>
+                  <dt>Exploração confirmada (KEV)</dt>
+                  <dd>{kev}</dd>
+                </div>
+              ) : (
+                <div className={counts.P1 ? "alerta" : undefined}>
+                  <dt>Urgentes (P1)</dt>
+                  <dd>{counts.P1}</dd>
+                </div>
+              )}
+              <div>
+                <dt>Ativos com achados</dt>
+                <dd>
+                  {exposedHosts}
+                  {assets.data && <small>de {assets.data.length}</small>}
+                </dd>
+              </div>
+              <div>
+                <dt>Corrigidos</dt>
+                <dd>{fixed}</dd>
+              </div>
+            </dl>
           </div>
-          <dl className="livro" aria-label="Indicadores">
-            <div>
-              <dt>Em aberto</dt>
-              <dd>{open.length}</dd>
-            </div>
-            <div className={late > 0 ? "alerta" : undefined}>
-              <dt>Fora do prazo</dt>
-              <dd>{late}</dd>
-            </div>
-            {kevKnown ? (
-              <div className={kev > 0 ? "alerta" : undefined}>
-                <dt>Exploração confirmada (KEV)</dt>
-                <dd>{kev}</dd>
-              </div>
-            ) : (
-              <div className={counts.P1 ? "alerta" : undefined}>
-                <dt>Urgentes (P1)</dt>
-                <dd>{counts.P1}</dd>
-              </div>
-            )}
-            <div>
-              <dt>Ativos com achados</dt>
-              <dd>
-                {exposedHosts}
-                {assets.data && <small>de {assets.data.length}</small>}
-              </dd>
-            </div>
-            <div>
-              <dt>Corrigidos</dt>
-              <dd>{fixed}</dd>
-            </div>
-          </dl>
           {all.length >= 500 && (
             <p className="discreto">Contas feitas sobre os primeiros 500 achados, por prioridade.</p>
           )}
@@ -319,86 +368,79 @@ export function Overview({ org, onUnauthorized, onNavigate }: Props) {
                 )
               }
             >
-              <Queue open={open} agora={agora} />
+              <Queue open={open} agora={agora} onOpen={openFinding} />
             </Block>
             <div className="coluna-lateral">
-              <Block title="Por prioridade" note={plural(open.length, "em aberto", "em aberto")}>
-                <div className="bloco-corpo">
-                  {open.length === 0 ? (
-                    <p className="discreto">Sem achados em aberto.</p>
-                  ) : (
-                    <>
-                      <DistBar
-                        counts={TIERS.map((t) => ({ id: t.id, n: counts[t.id] ?? 0 }))}
-                        label={`Por prioridade: ${TIERS.map((t) => `${t.id} ${t.name}: ${String(counts[t.id] ?? 0)}`).join(", ")}`}
-                      />
-                      <ul className="distribuicao" aria-hidden="true">
-                        {TIERS.map((t) => (
-                          <li key={t.id}>
-                            <span className={`prio prio-${t.id.toLowerCase()}`}>
-                              {t.id}
-                              <span className="nome">{t.name}</span>
-                            </span>
-                            <span className="valor">{counts[t.id]}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </>
-                  )}
-                </div>
+              <Block title="Mapa de exploração" note="CVE em aberto">
+                <MapaDecisao open={open} onOpen={openFinding} />
               </Block>
               <Block title="Prazos" note="P1 3 dias · P2 7 · P3 30 · P4 90">
                 <div className="bloco-corpo">
                   <Deadlines open={open} agora={agora} />
                 </div>
               </Block>
-              <Block
-                title="Atividade"
-                aside={
-                  <button
-                    type="button"
-                    className="texto"
-                    onClick={() => {
-                      onNavigate("scans");
-                    }}
-                  >
-                    Scans
-                  </button>
-                }
-              >
-                <ul className="lista-simples">
-                  <li>
-                    <span className="principal">Scans em curso</span>
-                    <strong>{scans.data ? running.length : "—"}</strong>
-                  </li>
-                  <li>
-                    <span className="principal">Próximo scan agendado</span>
-                    <span>{nextRun ? dayTime(nextRun) : "nenhum"}</span>
-                  </li>
-                  <li>
-                    <span className="principal">Domínios verificados</span>
-                    <span>
-                      {domains.data ? `${String(verified)} de ${String(domains.data.length)}` : "—"}
-                    </span>
-                  </li>
-                  {scans.error && (
-                    <li>
-                      <span className="principal erro">{scans.error}</span>
-                    </li>
-                  )}
-                  {scans.data?.slice(0, 4).map((s) => (
-                    <li key={s.id}>
-                      <span className="principal">
-                        <span className="mono">{names.get(s.domain_id) ?? "—"}</span>
-                        <span className="discreto"> · {plural(s.hostnames.length, "nome", "nomes")}</span>
-                        {s.retest_of && <span className="discreto"> · re-teste</span>}
-                      </span>
-                      <span className={`estado estado-${s.status}`}>{SCAN_STATUS[s.status] ?? s.status}</span>
-                    </li>
-                  ))}
-                </ul>
-              </Block>
             </div>
+          </div>
+
+          <div className="grelha-visao inversa">
+            <Block title="Evolução" note="o que mudou em cada scan concluído">
+              {historyError ? (
+                <div className="vazio">
+                  <strong>Histórico indisponível.</strong>
+                  {historyError}
+                </div>
+              ) : evolution.data === null || scans.data === null || evolution.data.length !== evolutionScans(scans.data).length ? (
+                <Loading what="o histórico" />
+              ) : (
+                <Evolucao changes={evolution.data} scans={scans.data} names={names} />
+              )}
+            </Block>
+            <Block
+              title="Atividade"
+              aside={
+                <button
+                  type="button"
+                  className="texto"
+                  onClick={() => {
+                    onNavigate("scans");
+                  }}
+                >
+                  Scans
+                </button>
+              }
+            >
+              <ul className="lista-simples">
+                <li>
+                  <span className="principal">Scans em curso</span>
+                  <strong>{scans.data ? running.length : "—"}</strong>
+                </li>
+                <li>
+                  <span className="principal">Próximo scan agendado</span>
+                  <span>{nextRun ? dayTime(nextRun) : "nenhum"}</span>
+                </li>
+                <li>
+                  <span className="principal">Domínios verificados</span>
+                  <span>
+                    {domains.data ? `${String(verified)} de ${String(domains.data.length)}` : "—"}
+                  </span>
+                </li>
+                {scans.error && (
+                  <li>
+                    <span className="principal erro">{scans.error}</span>
+                  </li>
+                )}
+                {scans.data?.slice(0, 4).map((s) => (
+                  <li key={s.id}>
+                    <span className="principal">
+                      <span className="mono">{names.get(s.domain_id) ?? "—"}</span>
+                      <span className="discreto"> · {plural(s.hostnames.length, "nome", "nomes")}</span>
+                      {s.retest_of && <span className="discreto"> · re-teste</span>}
+                    </span>
+                    <span className={`estado estado-${s.status}`}>{SCAN_STATUS[s.status] ?? s.status}</span>
+                  </li>
+                ))}
+              </ul>
+            </Block>
           </div>
 
           <div className="grelha-larga">
@@ -421,7 +463,13 @@ export function Overview({ org, onUnauthorized, onNavigate }: Props) {
               ) : assets.data === null ? (
                 <Loading what="os ativos" />
               ) : (
-                <ExposedAssets assets={assets.data} />
+                <ExposedAssets
+                  assets={assets.data}
+                  open={open}
+                  onOpen={(hostname) => {
+                    onNavigate("achados", { query: hostname });
+                  }}
+                />
               )}
             </Block>
           </div>

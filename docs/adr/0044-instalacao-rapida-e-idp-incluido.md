@@ -3,7 +3,7 @@
 - Estado: Aceite (17/12/2026).
 
 ## Contexto
-Uma revisão externa (docs/revisao-externa-v1.4.md) apontou o risco principal do
+Uma revisão externa (docs/projeto/revisao-externa-v1.4.md) apontou o risco principal do
 Perímetro para uma PME: se a primeira instalação demorar mais de 30 minutos até haver um
 relatório útil, toda a engenharia de segurança passa a ser um custo. Na v1.3.0 a
 instalação tinha passos manuais e, sobretudo, exigia um IdP OIDC com MFA já configurado

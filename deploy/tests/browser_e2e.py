@@ -68,7 +68,7 @@ def new_context(browser: Browser, user: str) -> BrowserContext:
 
 
 # Todas as secções do painel mostram dados que um atacante pode influenciar.
-TABS = ("Visão geral", "Achados", "Ativos", "Scans", "Domínios", "Alertas")
+TABS = ("Visão geral", "Achados", "Ativos", "Conformidade", "Scans", "Domínios", "Alertas")
 
 
 def login(page: Page) -> None:

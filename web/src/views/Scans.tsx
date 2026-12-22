@@ -2,12 +2,15 @@ import { Fragment, useCallback, useState, type SyntheticEvent } from "react";
 
 import { api, parseHostnames, type Frequency, type Organization, type ScanStep } from "../api";
 import { TableScroll, Block, Loading, Notice, PageHeader, dayTime, plural } from "../ui";
+import type { Navigate } from "../route";
+import { evolutionScans, useEvolution } from "./evolucao";
 import { ScanChanges } from "./ScanChanges";
 import { errorMessage, useLoad } from "./useLoad";
 
 interface Props {
   org: Organization;
   onUnauthorized: () => void;
+  onNavigate: Navigate;
 }
 
 const FREQUENCY: Record<Frequency, string> = {
@@ -23,13 +26,17 @@ const STATUS: Record<string, string> = {
   failed: "falhou",
 };
 
+function signed(sign: string, n: number): string {
+  return n === 0 ? "0" : `${sign}${String(n)}`;
+}
+
 function stepClass(p: ScanStep): string | undefined {
   if (p.status === "failed" || p.status === "falhou" || p.status === "erro") return "falhou";
   if (p.status === "ok" || p.status === "done") return "ok";
   return undefined;
 }
 
-export function Scans({ org, onUnauthorized }: Props) {
+export function Scans({ org, onUnauthorized, onNavigate }: Props) {
   const loadScans = useCallback(() => api.scans(org.id), [org.id]);
   const loadDomains = useCallback(() => api.domains(org.id), [org.id]);
   const loadSchedules = useCallback(() => api.schedules(org.id), [org.id]);
@@ -44,6 +51,9 @@ export function Scans({ org, onUnauthorized }: Props) {
   const canScan = org.role === "analyst" || org.role === "admin";
   const verified = domains.data?.filter((d) => d.status === "verified") ?? [];
   const names = new Map(domains.data?.map((d) => [d.id, d.name]));
+  const evolution = useEvolution(org.id, scans.data, onUnauthorized);
+  const delta = new Map(evolution.data?.map((c) => [c.scan_id, c]));
+  const recent = scans.data ? evolutionScans(scans.data).length : 0;
   const active = scans.data?.filter((s) => s.status === "queued" || s.status === "running").length ?? 0;
 
   const create = async (event: SyntheticEvent) => {
@@ -101,9 +111,7 @@ export function Scans({ org, onUnauthorized }: Props) {
                     <th>Domínio e nomes</th>
                     <th>Estado</th>
                     <th>Passos</th>
-                    <th>
-                      <span className="sr">Alterações</span>
-                    </th>
+                    <th>Alterações</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -126,7 +134,8 @@ export function Scans({ org, onUnauthorized }: Props) {
                             <ul className="passos-scan" aria-label="Passos">
                               {s.steps.map((p, i) => (
                                 <li key={`${p.tool}-${String(i)}`} className={stepClass(p)} title={p.reason || undefined}>
-                                  {p.tool}: {p.status}
+                                  {p.tool}
+                                  <span className="sr">: {p.status}</span>
                                 </li>
                               ))}
                             </ul>
@@ -134,6 +143,19 @@ export function Scans({ org, onUnauthorized }: Props) {
                         </td>
                         <td className="acoes">
                           {s.status === "done" ? (
+                            <>
+                            {delta.has(s.id) && (
+                              <span className="saldo">
+                                <span title="Novos e reabertos">
+                                  {signed("+", (delta.get(s.id)?.novos ?? 0) + (delta.get(s.id)?.reabertos ?? 0))}
+                                  <span className="sr"> novos ou reabertos,</span>
+                                </span>{" "}
+                                <span className="saiu" title="Corrigidos">
+                                  {signed("−", delta.get(s.id)?.corrigidos ?? 0)}
+                                  <span className="sr"> corrigidos</span>
+                                </span>
+                              </span>
+                            )}
                             <button
                               type="button"
                               className="texto"
@@ -142,15 +164,16 @@ export function Scans({ org, onUnauthorized }: Props) {
                                 setOpen(open === s.id ? null : s.id);
                               }}
                             >
-                              {open === s.id ? "Fechar" : "Alterações"}
+                              {open === s.id ? "Fechar" : "Ver alterações"}
                             </button>
+                            </>
                           ) : null}
                         </td>
                       </tr>
                       {open === s.id && (
                         <tr className="detalhe">
                           <td colSpan={4}>
-                            <ScanChanges org={org.id} scan={s.id} onUnauthorized={onUnauthorized} />
+                            <ScanChanges org={org.id} scan={s.id} onUnauthorized={onUnauthorized} onNavigate={onNavigate} />
                           </td>
                         </tr>
                       )}
@@ -166,6 +189,11 @@ export function Scans({ org, onUnauthorized }: Props) {
                 </tbody>
               </table>
             </TableScroll>
+          )}
+          {recent > 1 && (
+            <p className="rodape-bloco">
+              Saldo dos {recent} scans concluídos mais recentes: novos e reabertos (+), corrigidos (−).
+            </p>
           )}
         </Block>
 

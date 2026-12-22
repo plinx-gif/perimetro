@@ -1,13 +1,16 @@
 import { useCallback } from "react";
 
 import { api, type Change } from "../api";
-import { Prio, TableScroll } from "../ui";
+import { findingTitle } from "../regras";
+import type { Navigate } from "../route";
+import { Prio, TableScroll, where } from "../ui";
 import { useLoad } from "./useLoad";
 
 interface Props {
   org: string;
   scan: string;
   onUnauthorized: () => void;
+  onNavigate: Navigate;
 }
 
 const KIND: Record<Change["kind"], string> = {
@@ -17,7 +20,7 @@ const KIND: Record<Change["kind"], string> = {
 };
 
 /** O que mudou num scan em relação aos anteriores. */
-export function ScanChanges({ org, scan, onUnauthorized }: Props) {
+export function ScanChanges({ org, scan, onUnauthorized, onNavigate }: Props) {
   const load = useCallback(() => api.scanChanges(org, scan), [org, scan]);
   const changes = useLoad(load, onUnauthorized);
 
@@ -61,8 +64,18 @@ export function ScanChanges({ org, scan, onUnauthorized }: Props) {
                   <td>
                     <Prio tier={c.tier} />
                   </td>
-                  <td className="linha-ident">{c.cve ?? c.rule ?? "—"}</td>
-                  <td className="mono">{c.port === null ? c.hostname : `${c.hostname}:${String(c.port)}`}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="texto"
+                      onClick={() => {
+                        onNavigate("achados", { item: c.finding_id });
+                      }}
+                    >
+                      {findingTitle(c)}
+                    </button>
+                  </td>
+                  <td className="mono">{where(c)}</td>
                 </tr>
               ))}
             </tbody>

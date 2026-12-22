@@ -1,4 +1,4 @@
-# Configuração do Shannon para o laboratório do Perímetro (docs/shannon.md).
+# Configuração do Shannon para o laboratório do Perímetro (docs/agentes/shannon.md).
 description: >-
   Perímetro, plataforma EASM auto-alojada: painel React servido pelo Caddy, BFF FastAPI
   com OIDC (PKCE) e sessão em cookie __Host-, API FastAPI com RBAC por organização e

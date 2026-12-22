@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Liga o ARTEX (BaaRai/ARTEX v0.7.1) ao laboratório do Perímetro com a rede fechada (docs/artex.md).
+# Liga o ARTEX (BaaRai/ARTEX v0.7.1) ao laboratório do Perímetro com a rede fechada (docs/agentes/artex.md).
 #
 #   sudo bash deploy/lab/artex/artex.sh imagem     # imagens do ARTEX passam a confiar na CA do lab
 #   sudo bash deploy/lab/artex/artex.sh rede       # depois de "docker compose up --no-start" no clone do ARTEX

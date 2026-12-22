@@ -3,7 +3,7 @@
 - Estado: Aceite (17/12/2026).
 
 ## Contexto
-A revisão externa (docs/revisao-externa-v1.4.md) apontou três riscos de regressão
+A revisão externa (docs/projeto/revisao-externa-v1.4.md) apontou três riscos de regressão
 silenciosa: uma alteração a um parser ou a uma regra que mude o que o cliente vê sem
 nenhum teste dar por isso; uma tabela nova sem RLS (os testes de dois tenants cobriam as
 tabelas conhecidas, não as futuras); e templates do nuclei fixados só pelo commit Git

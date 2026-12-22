@@ -13,7 +13,7 @@ Requisitos: Linux x86_64 (Ubuntu 22.04 ou 24.04), Docker com Compose v2, Node.js
 pnpm, a GPU com os drivers instalados, e o laboratório do Perímetro já a funcionar
 (`docs/pentest.md`, secção 3). O WSL2 em Windows não foi testado. Para preparar um
 Linux Mint de raiz (firewall, driver, Docker, Node, acesso só de leitura ao repositório),
-começa pelo `docs/mint.md`.
+começa pelo `docs/agentes/mint.md`.
 
 Com o ufw ativo, o `shannon.sh rede` acrescenta a única regra precisa (entrada na porta
 do Ollama, só a partir da bridge do Shannon) e o `shannon.sh limpar` retira-a.

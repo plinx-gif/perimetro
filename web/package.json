@@ -11,7 +11,8 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "demo": "npm run build && node ../tools/painel-preview/servidor.mjs"
   },
   "dependencies": {
     "react": "19.3.1",

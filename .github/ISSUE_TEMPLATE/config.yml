@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Reportar uma vulnerabilidade
+    url: https://github.com/plinx-gif/perimetro/security/advisories/new
+    about: Em privado, nunca numa issue pública.
+  - name: Documentação
+    url: https://github.com/plinx-gif/perimetro/blob/main/docs/README.md
+    about: Instalação, operação e segurança.

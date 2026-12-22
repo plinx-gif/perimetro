@@ -1,0 +1,22 @@
+name: Ideia ou nova deteção
+description: Uma melhoria, uma verificação que falta ou uma integração
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: Que problema resolve
+      description: Quem o tem e como o resolve hoje.
+    validations:
+      required: true
+  - type: textarea
+    id: proposta
+    attributes:
+      label: Proposta
+    validations:
+      required: true
+  - type: textarea
+    id: referencias
+    attributes:
+      label: Referências
+      description: Para uma deteção, a fonte (CVE, RFC, documentação do fabricante) e um exemplo do que deve ser encontrado.

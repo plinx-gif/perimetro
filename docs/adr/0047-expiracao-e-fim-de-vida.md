@@ -3,7 +3,7 @@
 - Estado: Aceite (17/12/2026).
 
 ## Contexto
-A revisão externa (docs/revisao-externa-v1.4.md) apontou três prazos que uma PME perde
+A revisão externa (docs/projeto/revisao-externa-v1.4.md) apontou três prazos que uma PME perde
 de vista e que o Perímetro não seguia: o registo do domínio (se expira, o site e o email
 param e o nome pode ser registado por outra pessoa), o certificado TLS (já havia aviso a
 30 dias, sempre P3) e software que deixou de ter correções de segurança.

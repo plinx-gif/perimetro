@@ -3,7 +3,7 @@
 - Estado: Aceite (17/12/2026).
 
 ## Contexto
-A revisão externa (docs/revisao-externa-v1.4.md) apontou dois pontos de falha de
+A revisão externa (docs/projeto/revisao-externa-v1.4.md) apontou dois pontos de falha de
 operação:
 - os consumidores retiravam as mensagens com BLPOP. Um worker ou o processador que
   morresse a meio (OOM, reinício, atualização) perdia a mensagem, e o scan ficava parado

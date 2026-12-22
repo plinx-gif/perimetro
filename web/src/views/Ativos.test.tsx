@@ -19,7 +19,7 @@ afterEach(() => {
 describe("Ativos", () => {
   it("quem só vê lê a criticidade e o dono, sem campos para mudar", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify(ASSETS), { status: 200 }))));
-    render(<Ativos org={ORG} onUnauthorized={() => undefined} />);
+    render(<Ativos org={ORG} onUnauthorized={() => undefined} onNavigate={() => undefined} />);
     expect(await screen.findByText("loja.exemplo.pt")).toBeTruthy();
     expect(screen.getByText("alta")).toBeTruthy();
     expect(screen.queryByRole("combobox")).toBeNull();
@@ -37,18 +37,28 @@ describe("Ativos", () => {
         return Promise.resolve(new Response(JSON.stringify(reply), { status: 200 }));
       }),
     );
-    render(<Ativos org={{ ...ORG, role: "admin" }} onUnauthorized={() => undefined} />);
+    render(<Ativos org={{ ...ORG, role: "admin" }} onUnauthorized={() => undefined} onNavigate={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Editar teste.exemplo.pt" }));
     const select = await screen.findByLabelText("Criticidade de teste.exemplo.pt");
     fireEvent.change(select, { target: { value: "baixa" } });
     fireEvent.change(screen.getByLabelText("Dono de teste.exemplo.pt"), { target: { value: "Rui" } });
-    const [, save] = screen.getAllByRole("button", { name: "Guardar" });
-    if (save === undefined) throw new Error("sem botão");
-    fireEvent.click(save);
+    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
     expect(await screen.findByText(/teste.exemplo.pt: guardado/)).toBeTruthy();
     expect(calls).toContainEqual({
       url: `/api/v1/orgs/${ORG.id}/assets/context`,
       method: "PUT",
       body: { hostname: "teste.exemplo.pt", criticidade: "baixa", dono: "Rui" },
     });
+  });
+
+  it("leva aos achados do nome e filtra os que não têm dono", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify(ASSETS), { status: 200 }))));
+    const go = vi.fn();
+    render(<Ativos org={ORG} onUnauthorized={() => undefined} onNavigate={go} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ver 3 achados de loja.exemplo.pt" }));
+    expect(go).toHaveBeenCalledWith("achados", { query: "loja.exemplo.pt" });
+    fireEvent.click(screen.getByRole("button", { name: /^Sem dono/ }));
+    expect(screen.queryByText("loja.exemplo.pt")).toBeNull();
+    expect(screen.getByText("teste.exemplo.pt")).toBeTruthy();
   });
 });
