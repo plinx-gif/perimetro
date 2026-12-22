@@ -36,7 +36,12 @@ cd ~/perimetro && git pull
 sudo bash deploy/lab/tudo.sh perimetro-demo.dpdns.org
 ```
 
-O script pede o token (não aparece no ecrã, só fica na memória do processo) e faz:
+O script pede o token (não aparece no ecrã, só fica na memória do processo). Antes de
+cada alteração no deSEC lê o que o domínio já tem, mostra como vai ficar e pede
+confirmação (`s`). Nunca apaga o que não criou: os outros TXT da raiz (verificações de
+outros serviços) e outros CAA ficam, e se o domínio já tiver um SPF, um DMARC ou um nome
+`antigo` próprios, o script para sem mexer. O estado original fica guardado em
+`~/perimetro-resultados/.estado-dns-DOMINIO.json` para o `limpar`. Fases:
 
 | Passo | O quê |
 | --- | --- |
@@ -69,7 +74,7 @@ relatórios DMARC) passam a "corrigido".
 ## Limpar
 
 ```sh
-sudo bash deploy/lab/tudo.sh perimetro-demo.dpdns.org limpar   # apaga os registos no deSEC
+sudo bash deploy/lab/tudo.sh perimetro-demo.dpdns.org limpar   # repõe os registos como estavam
 sudo bash deploy/lab/pentest.sh down                          # para o laboratório
 ```
 

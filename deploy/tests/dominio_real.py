@@ -5,7 +5,7 @@ Normalmente corre através de ``sudo bash deploy/lab/tudo.sh NOME.dedyn.io``. Co
   tudo DOMINIO              pede o token do deSEC (sem eco, nunca gravado), cria os
                             registos "antes", verifica o domínio, scan, corrige, scan
                             outra vez e guarda os relatórios
-  limpar DOMINIO            pede o token e apaga do deSEC os registos que o tudo criou
+  limpar DOMINIO            pede o token e repõe os registos como estavam antes do tudo
   registar DOMINIO          só regista e espera que publiques o TXT à mão
   scan DOMINIO [NOME ...]   só um scan (por omissão aos nomes www, alvo e antigo)
 
@@ -66,13 +66,6 @@ DEPOIS = [
     {"subname": "", "type": "CAA", "ttl": TTL, "records": ['0 issue "letsencrypt.org"']},
     {"subname": "antigo", "type": "CNAME", "records": []},
 ]
-CRIADOS = (
-    ("", "TXT"),
-    ("", "CAA"),
-    ("_dmarc", "TXT"),
-    ("antigo", "CNAME"),
-    ("_perimetro-verify", "TXT"),
-)
 
 
 # --- Perímetro (API local do laboratório) --------------------------------------------
@@ -228,6 +221,107 @@ def scan(name: str, names: list[str]) -> None:
         _run_scan(c, org, name, _hosts(name, names or DEFAULT_NAMES), _base_dir())
 
 
+# --- Fusão com o que já existe no DNS ------------------------------------------------
+#
+# O PATCH em lote do deSEC substitui o RRset inteiro. Por isso nunca se envia um conjunto
+# tal como está em ANTES/DEPOIS: junta-se ao que o domínio já tem (outros TXT da raiz,
+# como verificações de outros serviços, e outros CAA ficam), e o que não é deste script
+# (um DMARC ou um CNAME "antigo" já existentes) trava o script em vez de ser apagado.
+
+Rrsets = dict[tuple[str, str], list[str]]
+
+
+class DnsConflictError(Exception):
+    """Um registo que o script precisa de mudar já existe e não foi criado por ele."""
+
+
+def _ours(subname: str, rtype: str) -> set[str]:
+    return {
+        v
+        for rr in (*ANTES, *DEPOIS)
+        if rr["subname"] == subname and rr["type"] == rtype
+        for v in rr["records"]
+    }
+
+
+def _is_spf(value: str) -> bool:
+    return value.strip('"').strip().lower().startswith("v=spf1")
+
+
+def merge_rrsets(existing: Rrsets, wanted: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Converte o que o script quer no PATCH que preserva o resto do domínio.
+
+    Regras: no TXT da raiz só se troca o SPF, e só se for do próprio script ou não
+    existir (os outros TXT ficam); no
+    ``_perimetro-verify`` acrescenta-se o valor; no CAA acrescenta-se; ``_dmarc`` e
+    ``antigo`` só se mudam ou apagam se estiverem vazios ou tiverem valores do próprio
+    script. Caso contrário, levanta DnsConflictError.
+    """
+    out: list[dict[str, Any]] = []
+    for rr in wanted:
+        key = (rr["subname"], rr["type"])
+        current = list(existing.get(key, []))
+        records: list[str] = list(rr["records"])
+        if key == ("", "TXT"):
+            # Um SPF real do domínio nunca é trocado pelo "?all" de demonstração.
+            foreign = [v for v in current if _is_spf(v) and v not in _ours(*key)]
+            records = [v for v in current if not _is_spf(v)] + records
+        elif rr["type"] == "CAA" or key[0] == "_perimetro-verify":
+            foreign = []
+            records = current + [v for v in records if v not in current]
+        else:
+            foreign = [v for v in current if v not in _ours(*key)]
+        if foreign:
+            host = rr["subname"] or "(raiz)"
+            raise DnsConflictError(
+                f"{rr['type']} {host} já existe com {foreign}: não foi criado por este "
+                "script e não o vou alterar. Usa outro domínio ou apaga-o tu."
+            )
+        if records == current:
+            continue
+        item = {**rr, "records": records}
+        if records and "ttl" not in item:
+            item["ttl"] = TTL
+        out.append(item)
+    return out
+
+
+def restore_rrsets(snapshot: Rrsets, existing: Rrsets) -> list[dict[str, Any]]:
+    """PATCH que repõe cada RRset tocado no estado guardado antes da 1.ª alteração."""
+    out: list[dict[str, Any]] = []
+    for (subname, rtype), records in sorted(snapshot.items()):
+        if existing.get((subname, rtype), []) == records:
+            continue
+        item: dict[str, Any] = {"subname": subname, "type": rtype, "records": records}
+        if records:
+            item["ttl"] = TTL
+        out.append(item)
+    return out
+
+
+def _snapshot_path(name: str) -> Path:
+    # Fora de secrets/lab: tem de sobreviver a um pentest.sh down/up entre "tudo" e "limpar".
+    return _base_dir().parent / f".estado-dns-{name}.json"
+
+
+def _save_snapshot(name: str, existing: Rrsets, keys: set[tuple[str, str]]) -> None:
+    """Guarda (uma vez) o estado original dos RRsets que o script vai tocar."""
+    path = _snapshot_path(name)
+    saved: dict[str, list[str]] = json.loads(path.read_text()) if path.exists() else {}
+    for subname, rtype in keys:
+        saved.setdefault(f"{subname}|{rtype}", existing.get((subname, rtype), []))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(saved, indent=2, sort_keys=True) + "\n")
+
+
+def _load_snapshot(name: str) -> Rrsets | None:
+    path = _snapshot_path(name)
+    if not path.exists():
+        return None
+    raw: dict[str, list[str]] = json.loads(path.read_text())
+    return {tuple(k.split("|", 1)): v for k, v in raw.items()}  # type: ignore[misc]
+
+
 # --- deSEC ---------------------------------------------------------------------------
 
 
@@ -261,14 +355,41 @@ def _desec_check(dc: httpx.Client | None, name: str) -> None:
     raise SystemExit(f"deSEC respondeu {r.status_code}: {r.text[:300]}")
 
 
+def _desec_rrsets(dc: httpx.Client, name: str) -> Rrsets:
+    r = dc.get(f"/domains/{name}/rrsets/")
+    if r.status_code != 200:
+        raise SystemExit(f"deSEC respondeu {r.status_code} ao ler os registos: {r.text[:300]}")
+    return {(x["subname"], x["type"]): list(x["records"]) for x in r.json()}
+
+
+def _confirm(question: str) -> None:
+    if os.environ.get("PERIMETRO_SIM") == "1":  # só para testes automáticos
+        return
+    if input(f"{question} [s/N] ").strip().lower() not in ("s", "sim"):
+        raise SystemExit("Parado: nada foi alterado nesta fase.")
+
+
 def _desec_patch(dc: httpx.Client | None, name: str, rrsets: list[dict[str, Any]]) -> None:
     if dc is None:
         print("\nNo teu serviço de DNS, cria, altera ou apaga estes registos (TTL o mais baixo")
-        print("que o serviço deixar; os TXT sem aspas, a não ser que o serviço as peça):")
+        print("que o serviço deixar; os TXT sem aspas, a não ser que o serviço as peça).")
+        print("Não apagues outros TXT que já lá estejam (só troca o que começa por v=spf1):")
         _show(rrsets, name)
         input("Enter quando estiverem feitos... ")
         return
-    r = dc.patch(f"/domains/{name}/rrsets/", json=rrsets)
+    existing = _desec_rrsets(dc, name)
+    try:
+        patch = merge_rrsets(existing, rrsets)
+    except DnsConflictError as exc:
+        raise SystemExit(str(exc)) from None
+    if not patch:
+        print("  (nada a mudar)")
+        return
+    _save_snapshot(name, existing, {(rr["subname"], rr["type"]) for rr in patch})
+    print("  Vai ficar assim no deSEC (o resto do domínio não muda):")
+    _show(patch, name)
+    _confirm("  Aplicar?")
+    r = dc.patch(f"/domains/{name}/rrsets/", json=patch)
     if r.status_code != 200:
         raise SystemExit(f"deSEC recusou os registos ({r.status_code}): {r.text[:500]}")
 
@@ -296,8 +417,6 @@ def tudo(name: str) -> None:
         _desec_check(dc, name)
         print(f"\n1/6  DNS: registos do 'antes' em {name}")
         _desec_patch(dc, name, ANTES)
-        if dc is not None:
-            _show(ANTES, name)
 
         print("\n2/6  Perímetro: registar e verificar o domínio")
         d = _ensure_domain(c, org, name)
@@ -317,8 +436,6 @@ def tudo(name: str) -> None:
 
         print(f"\n4/6  DNS: correção em {name}")
         _desec_patch(dc, name, DEPOIS)
-        if dc is not None:
-            _show(DEPOIS, name)
 
         _pause(CACHE_WAIT, "o resolver do Perímetro ainda tem as respostas do 'antes'")
         print("\n5/6  Scan 'depois'")
@@ -334,20 +451,27 @@ def tudo(name: str) -> None:
 
 
 def limpar(name: str) -> None:
+    snapshot = _load_snapshot(name)
+    if snapshot is None:
+        raise SystemExit(
+            f"Não há estado guardado para {name} (o 'tudo' não alterou nada aqui). Nada a repor."
+        )
     dc = _desec_client()
     if dc is None:  # sem manual_ok, nunca acontece
         raise SystemExit("Sem token.")
     with dc:
         _desec_check(dc, name)
-        existing = dc.get(f"/domains/{name}/rrsets/")
-        existing.raise_for_status()
-        present = {(r["subname"], r["type"]) for r in existing.json()}
-        gone = [{"subname": s, "type": t, "records": []} for s, t in CRIADOS if (s, t) in present]
-        if gone:
-            _desec_patch(dc, name, gone)
-        _show(gone, name)
+        patch = restore_rrsets(snapshot, _desec_rrsets(dc, name))
+        if patch:
+            print("Repor o estado de antes do 'tudo':")
+            _show(patch, name)
+            _confirm("Aplicar?")
+            r = dc.patch(f"/domains/{name}/rrsets/", json=patch)
+            if r.status_code != 200:
+                raise SystemExit(f"deSEC recusou ({r.status_code}): {r.text[:500]}")
+    _snapshot_path(name).unlink()
     print(
-        "Registos apagados no deSEC. Falta: apagar o token e, se quiseres, o domínio e a "
+        "Registos repostos como estavam. Falta: apagar o token e, se quiseres, o domínio e a "
         "conta no painel do deSEC."
     )
 

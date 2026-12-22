@@ -2,7 +2,7 @@
 # Scan real a um domínio teu, com o DNS no deSEC, do início ao fim (docs/dominio-real.md). Precisa de root.
 #
 #   sudo bash deploy/lab/tudo.sh DOMINIO           # antes, correção, depois e PDF
-#   sudo bash deploy/lab/tudo.sh DOMINIO limpar    # apaga os registos no deSEC
+#   sudo bash deploy/lab/tudo.sh DOMINIO limpar    # repõe os registos como estavam
 #
 # Constrói as imagens e arranca o laboratório se ainda não estiver de pé. O token do deSEC
 # é pedido no terminal, sem eco, e só existe na memória do processo.
