@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Painel (React, build Vite) servido pelo Caddy. Bases fixadas por digest.
 
-FROM node:22.24.0-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS build
+FROM node:22.24.0-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS build
 WORKDIR /web
 COPY web/package.json web/package-lock.json web/.npmrc ./
 # proxy_ca (opcional): CA de um proxy TLS corporativo, só durante a instalação.
