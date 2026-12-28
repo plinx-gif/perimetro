@@ -9,7 +9,7 @@ FROM projectdiscovery/nuclei:v3.11.1@sha256:582d5546902e67052097cb2d07296c642d50
 # conteúdo mudar: SHA-256 da lista ordenada de (sha256, caminho) de todos os ficheiros,
 # calculado depois de tirar .git e .github (ADR 0048). Uma tag reescrita, um commit SHA-1
 # forjado ou um espelho adulterado param a build.
-FROM ubuntu:noble@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS templates
+FROM ubuntu:noble@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS templates
 ARG NUCLEI_TEMPLATES_VERSION=v10.5.3
 ARG NUCLEI_TEMPLATES_COMMIT=06e2a782a9a17331248f1d5b970e155b825213df
 ARG NUCLEI_TEMPLATES_SHA256=7e52307aa082512134f1ae15f889b11b34e71962f5b97f14dc72c46522591202
@@ -27,7 +27,7 @@ RUN got="$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha2
     && if [ "$got" != "$NUCLEI_TEMPLATES_SHA256" ]; then \
          echo "templates nuclei com conteúdo inesperado: $got" >&2; exit 1; fi
 
-FROM ubuntu:noble@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+FROM ubuntu:noble@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PATH=/opt/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # musl: o httpx oficial é um binário musl dinâmico.
